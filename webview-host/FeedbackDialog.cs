@@ -44,7 +44,7 @@ namespace DeepSeekFloat {
         internal FeedbackDialog(Func<string,string> testPoster=null) {
             poster=testPoster;
             using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96f;
-            Text="DeepSeek-Reflex 反馈";Font=PanelTheme.CompactFont();BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;DoubleBuffered=true;
+            Text=Brand.Name+" 反馈";Font=PanelTheme.CompactFont();BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;StartPosition=FormStartPosition.CenterParent;
             AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(S(420),S(408));Padding=Padding.Empty;
             heading.Text="反馈";heading.Font=PanelTheme.CompactFont(PanelTheme.HeadingSize,true);
@@ -81,7 +81,7 @@ namespace DeepSeekFloat {
             status.ForeColor=PanelTheme.Muted;
             issueLink.Text="到 GitHub 仓库提 Issue";
             issueLink.Font=PanelTheme.CompactFont();issueLink.LinkColor=PanelTheme.Accent;issueLink.ActiveLinkColor=PanelTheme.AccentPressed;issueLink.Visible=false;
-            issueLink.Click+=delegate{try{System.Diagnostics.Process.Start("https://github.com/DOIT-Ben/DeepSeek-Reflex/issues");}catch(Exception){}};
+            issueLink.Click+=delegate{try{System.Diagnostics.Process.Start(Brand.Repository+"/issues");}catch(Exception){}};
             thanksMark.Text="✓";thanksMark.Font=PanelTheme.CompactFont(PanelTheme.HeadingSize,true);thanksMark.ForeColor=PanelTheme.Accent;thanksMark.Visible=false;
             thanksText.Text="已收到，感谢你的反馈！";thanksText.Font=PanelTheme.CompactFont(PanelTheme.TitleSize);thanksText.Visible=false;
             thanksTimer.Tick+=delegate{thanksTimer.Stop();DialogResult=DialogResult.OK;Close();};
@@ -237,7 +237,7 @@ namespace DeepSeekFloat {
                 try{System.Net.ServicePointManager.SecurityProtocol|=(System.Net.SecurityProtocolType)3072;}catch(Exception){}
                 var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create(EndpointUrl);
                 request.Method="POST";request.ContentType="application/json; charset=utf-8";
-                request.Timeout=8000;request.ReadWriteTimeout=8000;request.UserAgent="DeepSeek-Reflex";
+                request.Timeout=8000;request.ReadWriteTimeout=8000;request.UserAgent=Brand.Name;
                 var payload=Encoding.UTF8.GetBytes(json);request.ContentLength=payload.Length;
                 using(var stream=request.GetRequestStream())stream.Write(payload,0,payload.Length);
                 using(var response=(System.Net.HttpWebResponse)request.GetResponse()) {

@@ -65,7 +65,7 @@ for($i=0;$i -lt $count;$i++) {
         }
         $width=$right-$left+1;$height=$bottom-$top+1
         if($transparent -lt $size*$size*0.25 -or $visible -lt $size*$size*0.20 -or $width -lt $size*0.85){throw "Invisible, undersized or opaque ${size}px ICO"}
-        if($height -gt $width*0.75 -or $height -lt $width*0.45){throw "Distorted fish aspect ratio in ${size}px ICO"}
+        if($height -gt $width*1.10 -or $height -lt $width*0.88){throw "Distorted pocket mark in ${size}px ICO"}
         Write-Output "PASS transparent ${size}px ICO, subject ${width}x${height}"
     } finally {$bitmap.Dispose();$stream.Dispose()}
 }

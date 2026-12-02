@@ -23,7 +23,7 @@ namespace DeepSeekFloat {
         private SmoothFrame smoothFrame;private float scale;private bool rendering,arranging;
         internal UpdateDialog(UpdateCoordinator coordinator) {
             this.coordinator=coordinator;using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
-            Text="DeepSeek-Reflex 更新";BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;Font=PanelTheme.CompactFont();DoubleBuffered=true;
+            Text=Brand.Name+" 更新";BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;Font=PanelTheme.CompactFont();DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;ShowInTaskbar=false;MaximizeBox=false;MinimizeBox=false;AutoScaleMode=AutoScaleMode.None;
             ClientSize=new Size(S(440),S(448));Controls.Add(surface);surface.Controls.Add(content);
             foreach(var c in new Control[]{heading,versions,status,notesHeading,privacy,notesFrame,auto,progress,action,cancel,releaseLink,close})content.Controls.Add(c);
@@ -35,7 +35,7 @@ namespace DeepSeekFloat {
             releaseLink.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);releaseLink.LinkColor=PanelTheme.Accent;releaseLink.ActiveLinkColor=PanelTheme.AccentPressed;
             releaseLink.Click+=delegate{try{
                 string target=coordinator.Release==null||coordinator.Release.Asset==null?null:coordinator.Release.Asset.browser_download_url;
-                if(string.IsNullOrEmpty(target))target="https://github.com/DOIT-Ben/DeepSeek-Reflex/releases";
+                if(string.IsNullOrEmpty(target))target=Brand.Repository+"/releases";
                 UpdateFeed.ValidateUri(new Uri(target));System.Diagnostics.Process.Start(target);
             }catch(Exception){}};
             auto.Checked=coordinator.Auto;auto.Click+=delegate{if(!rendering)coordinator.SetAuto(auto.Checked);};

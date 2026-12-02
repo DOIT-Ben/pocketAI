@@ -24,9 +24,9 @@ namespace DeepSeekFloat {
         }
         internal static Color Ink{get{return mode==UiTheme.Light?Color.FromArgb(42,49,63):Color.FromArgb(232,234,237);}}
         internal static Color Muted{get{return mode==UiTheme.Light?Color.FromArgb(103,112,130):Color.FromArgb(156,163,174);}}
-        internal static Color Accent{get{return mode==UiTheme.Light?Color.FromArgb(67,102,238):Color.FromArgb(96,131,255);}}
+        internal static Color Accent{get{return mode==UiTheme.Light?Color.FromArgb(82,64,211):Color.FromArgb(128,110,245);}}
         // White light surfaces and one neutral interactive gray family.
-        // Blue is reserved for primary actions, focus and status.
+        // Indigo marks primary actions, focus and status.
         internal static Color Tint{get{return mode==UiTheme.Light?Color.FromArgb(229,229,229):Color.FromArgb(58,58,58);}}
         internal static Color Border{get{return mode==UiTheme.Light?Color.FromArgb(225,225,225):Color.FromArgb(58,58,58);}}
         internal static Color Surface{get{return mode==UiTheme.Light?Color.FromArgb(247,247,247):Color.FromArgb(41,41,41);}}
@@ -37,8 +37,8 @@ namespace DeepSeekFloat {
         // fill and the blue-cast grays read as smudges of extra colors.
         internal static Color Selected{get{return mode==UiTheme.Light?Color.FromArgb(229,229,229):Color.FromArgb(58,58,58);}}
         internal static Color Pressed{get{return mode==UiTheme.Light?Color.FromArgb(216,216,216):Color.FromArgb(38,38,38);}}
-        internal static Color AccentHover{get{return mode==UiTheme.Light?Color.FromArgb(51,82,214):Color.FromArgb(117,148,255);}}
-        internal static Color AccentPressed{get{return mode==UiTheme.Light?Color.FromArgb(42,70,190):Color.FromArgb(80,110,235);}}
+        internal static Color AccentHover{get{return mode==UiTheme.Light?Color.FromArgb(72,54,193):Color.FromArgb(145,129,255);}}
+        internal static Color AccentPressed{get{return mode==UiTheme.Light?Color.FromArgb(59,43,164):Color.FromArgb(112,94,225);}}
         internal static Color Error{get{return mode==UiTheme.Light?Color.FromArgb(177,48,48):Color.FromArgb(248,113,113);}}
         // Shared resting outline for native fields and the DSH bundle.
         internal static Color InputBorder{get{return mode==UiTheme.Light?Color.FromArgb(201,201,201):Color.FromArgb(100,100,100);}}

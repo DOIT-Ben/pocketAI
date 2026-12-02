@@ -23,30 +23,32 @@ Check ($recursiveDeletes.Count -eq 0) 'PowerShell upgrade never recursively dele
 function NsisLiteral([string]$Value){return $Value.Replace('$','$$').Replace('"','$\"')}
 $payload=Assert-InSandbox (Join-Path $OutputDirectory 'payload with spaces')
 New-Item -ItemType Directory -Path $payload | Out-Null
-[IO.File]::WriteAllText((Join-Path $payload 'DeepSeek-Reflex.exe'),'synthetic-new-payload')
+[IO.File]::WriteAllText((Join-Path $payload 'pocketAI.exe'),'synthetic-new-payload')
+[IO.File]::WriteAllText((Join-Path $payload 'pocketAI.exe.config'),'synthetic-exe-config')
 [IO.File]::WriteAllText((Join-Path $payload 'dependency.txt'),'synthetic-dependency')
 
 # Execute the production required section, with every external namespace redirected.
 # Never run the real installer or its shortcut-registration EXE from this harness.
 $source=[IO.File]::ReadAllText([IO.Path]::GetFullPath($SetupPath))
-$match=[regex]::Match($source,'(?ms)^Section "DeepSeek-Reflex[^\r\n]*\r?\n(?<body>.*?)^SectionEnd[ \t]*\r?$')
+$match=[regex]::Match($source,'(?ms)^Section "pocketAI[^\r\n]*\r?\n(?<body>.*?)^SectionEnd[ \t]*\r?$')
 if(-not $match.Success){throw 'Required installation section not found'}
 $body=$match.Groups['body'].Value.Replace('$LOCALAPPDATA','$TestLocalData').Replace('$SMPROGRAMS','$TestStartMenu')
 $safeLines=[Collections.Generic.List[string]]::new()
-$allowed=@('SectionIn','IfFileExists','ClearErrors','FileOpen','IfErrors','FileClose','Goto','MessageBox','SetErrorLevel','Abort','SetOutPath','SetOverwrite','File','WriteUninstaller','CreateDirectory','CreateShortcut','StrCpy','Call','RMDir')
+$allowed=@('SectionIn','IfFileExists','ClearErrors','StrCmp','FileOpen','IfErrors','FileClose','Goto','MessageBox','SetErrorLevel','Abort','SetOutPath','SetOverwrite','File','WriteUninstaller','CreateDirectory','CreateShortcut','StrCpy','Call','RMDir')
 foreach($raw in [regex]::Split($body,'\r?\n')){
     $line=$raw.Trim()
+    if($line -eq 'ExecWait ''"$INSTDIR\$AppExe" --refresh-install'' $1'){$safeLines.Add('  StrCpy $1 0');continue}
     if($line -match '^WriteReg(Str|DWORD)\b'){$safeLines.Add('; registry write suppressed by isolated fixture');continue}
     if($line -eq '' -or $line.StartsWith(';') -or $line -match '^[A-Za-z_]\w*:$'){$safeLines.Add($raw);continue}
     $command=($line -split '\s+',2)[0]
     if($command -notin $allowed){throw "Unexpected instruction: $command"}
     if($line -match '"(?:[A-Za-z]:|\\\\)'){throw 'Literal external file path in fixture section'}
     foreach($variable in [regex]::Matches($line,'\$([A-Za-z_]\w*)')){
-        if($variable.Groups[1].Value -notin @('INSTDIR','TestLocalData','TestStartMenu')){throw "Unmapped variable: $($variable.Value)"}
+        if($variable.Groups[1].Value -notin @('INSTDIR','TestLocalData','TestStartMenu','AppExe')){throw "Unmapped variable: $($variable.Value)"}
     }
     foreach($macro in [regex]::Matches($line,'\$\{([^}]+)\}')){if($macro.Groups[1].Value -ne 'PAYLOAD_DIR'){throw 'Unmapped compile macro'}}
     if($command -eq 'Call' -and $line -ne 'Call RegisterTaskbarShortcut'){throw 'Unexpected external call'}
-    if($command -eq 'StrCpy' -and $line -notmatch '^StrCpy \$0 '){throw 'Fixture namespace mutation'}
+    if($command -eq 'StrCpy' -and $line -notmatch '^StrCpy \$(0|AppExe) '){throw 'Fixture namespace mutation'}
     $safeLines.Add($raw)
 }
 $fixture=Assert-InSandbox (Join-Path $OutputDirectory 'fixture.nsi')
@@ -57,7 +59,7 @@ $header=@(
     ('InstallDir "'+(NsisLiteral (Join-Path $OutputDirectory 'unused'))+'"'),
     ('!define PAYLOAD_DIR "'+(NsisLiteral $payload)+'"'),
     'RequestExecutionLevel user','SilentInstall silent',
-    'Var TestLocalData','Var TestStartMenu','Function .onInit',
+    'Var AppExe','Var TestLocalData','Var TestStartMenu','Function .onInit',
     ' ReadEnvStr $TestLocalData "REFLEX_INSTALLER_TEST_LOCAL"',
     ' StrCmp $TestLocalData "" 0 +2',' Abort',
     ' StrCpy $TestStartMenu "$TestLocalData\shortcuts"','FunctionEnd',
@@ -89,22 +91,26 @@ foreach($case in @('same-old','child-of-old','separate','separate-with-float')){
     if($case -eq 'separate-with-float'){[IO.File]::WriteAllText((Join-Path $legacy 'DeepSeekFloat.exe'),'old synthetic payload')}
     $code=Invoke-Fixture $local $target
     Check ($code -eq 0) "$case exits successfully"
-    Check ((Test-Path -LiteralPath (Join-Path $target 'DeepSeek-Reflex.exe')) -and [IO.File]::ReadAllText((Join-Path $target 'DeepSeek-Reflex.exe')) -eq 'synthetic-new-payload') "$case preserves new executable"
+    Check ((Test-Path -LiteralPath (Join-Path $target 'pocketAI.exe')) -and [IO.File]::ReadAllText((Join-Path $target 'pocketAI.exe')) -eq 'synthetic-new-payload') "$case preserves new executable"
     Check (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe')) "$case preserves new uninstaller"
     Check ((Test-Path -LiteralPath (Join-Path $target 'dependency.txt')) -and [IO.File]::ReadAllText((Join-Path $target 'dependency.txt')) -eq 'synthetic-dependency') "$case preserves new dependency"
     Check ((Test-Path -LiteralPath $note) -and [IO.File]::ReadAllText($note) -eq 'preserve this synthetic user file') "$case preserves unmanaged sentinel"
     if($case -eq 'separate-with-float'){Check (Test-Path -LiteralPath (Join-Path $legacy 'DeepSeekFloat.exe')) "$case retains old managed file by policy"}
 }
 if($Stage -eq 'Upgrade'){
-    foreach($case in @('fresh','old-launcher','both-old','locked-current','locked-float','locked-launcher')){
+    foreach($case in @('fresh','legacy-registered','old-launcher','both-old','locked-current','locked-legacy','locked-float','locked-launcher')){
         $local=Assert-InSandbox (Join-Path $OutputDirectory ($case+'/local'))
         $legacy=Assert-InSandbox (Join-Path $local 'Programs/DeepSeekFloat')
         $target=Assert-InSandbox (Join-Path $local 'Programs/DeepSeek-Reflex')
         New-Item -ItemType Directory -Path $legacy,$target -Force | Out-Null
-        $current=Join-Path $target 'DeepSeek-Reflex.exe';$oldFloat=Join-Path $legacy 'DeepSeekFloat.exe';$oldLauncher=Join-Path $legacy 'DeepSeek.exe'
+        $current=Join-Path $target 'pocketAI.exe';$oldFloat=Join-Path $legacy 'DeepSeekFloat.exe';$oldLauncher=Join-Path $legacy 'DeepSeek.exe'
+        if($case -in @('legacy-registered','locked-legacy')){
+            $current=Join-Path $target 'DeepSeek-Reflex.exe'
+            [IO.File]::WriteAllText($current,'previous installed entry')
+        }
         if($case -in @('old-launcher','both-old','locked-launcher')){[IO.File]::WriteAllText($oldLauncher,'old launcher')}
         if($case -in @('both-old','locked-float')){[IO.File]::WriteAllText($oldFloat,'old float')}
-        $lockedPath=if($case -eq 'locked-current'){$current}elseif($case -eq 'locked-float'){$oldFloat}elseif($case -eq 'locked-launcher'){$oldLauncher}else{$null}
+        $lockedPath=if($case -in @('locked-current','locked-legacy')){$current}elseif($case -eq 'locked-float'){$oldFloat}elseif($case -eq 'locked-launcher'){$oldLauncher}else{$null}
         $lock=$null
         try{
             if($lockedPath){[IO.File]::WriteAllText($lockedPath,'locked sentinel');$lock=[IO.File]::Open($lockedPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)}
@@ -117,6 +123,7 @@ if($Stage -eq 'Upgrade'){
         }else{
             Check ($code -eq 0) "$case permits installation"
             Check ((Test-Path -LiteralPath $current) -and [IO.File]::ReadAllText($current) -eq 'synthetic-new-payload') "$case installs the new payload"
+            Check ([IO.File]::ReadAllText($current+'.config') -eq 'synthetic-exe-config') "$case keeps the adjacent configuration"
             Check (Test-Path -LiteralPath (Join-Path $target 'uninstall.exe')) "$case writes the uninstaller"
         }
     }

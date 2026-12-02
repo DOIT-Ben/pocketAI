@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0 — pocketAI
+
+- Rename the project to pocketAI with a new pocket mark, installer and public links. Open fresh main windows at about 900 × 1200 pixels while retaining saved sizes.
+- Expose automatic selection in Settings with optional clipboard compatibility. Pin up to four modes in Quick Answer and continue in the main window.
+- Enable persistent modes on Qianwen and Kimi. Add client shortcuts and copy unsent text to the next client's empty composer while retaining the source draft.
+- Add screenshot questions, draft-aware Ctrl+N, main-window opacity, and prompt snippet insertion at the caret.
+- Keep the settings editor action row within its viewport when Windows rounds it to a fractional DPI height.
+- Add isolated regressions for clipboard races, composer edits, image paste, draft protection and zero automatic sends. [中文更新说明](docs/releases/1.2.0.md)
+
+## 1.1.4 — Compatibility update
+
+DeepSeek-Reflex v1.1.2 用户通过应用内更新进入本版。重启后可继续通过签名更新安装 pocketAI v1.2.0。
+
 ## 1.1.2 — 2026-11-24
 
 为方便 DeepSeek 当日额度用完后继续提问，本次公开版在浮窗标题栏新增国产模型客户端选择入口，支持 DeepSeek、豆包、千问和 Kimi。各客户端分别保留登录状态，重启恢复上次选择。[中文更新说明](docs/releases/1.1.2.md)

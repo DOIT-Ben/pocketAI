@@ -4,13 +4,15 @@ using System.Windows.Forms;
 namespace DeepSeekFloat {
     internal sealed class HotkeyBox : EditorTextBox {
         private int previous;
+        private readonly bool allowUnbound;
         internal int Combination {get;private set;}
         internal bool Recording {get;private set;}
         internal string Feedback {get;private set;}
         internal bool Invalid {get;private set;}
         internal event EventHandler FeedbackChanged;
         internal event EventHandler ExitCaptureRequested;
-        internal HotkeyBox(int value) {
+        internal HotkeyBox(int value,bool allowUnbound=false) {
+            this.allowUnbound=allowUnbound;
             ReadOnly=true;previous=value;Combination=value;Text=HotkeyBindings.Format(value);
             BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;BorderStyle=BorderStyle.None;
             TextAlign=HorizontalAlignment.Center;HideSelection=true;
@@ -22,7 +24,7 @@ namespace DeepSeekFloat {
         internal void BeginCapture() {
             if(Recording)return;
             previous=Combination;Recording=true;Text="请按组合键…";ForeColor=PanelTheme.Muted;
-            Report("录入中，唤出键暂停；Esc 取消，Tab 切换。",false);
+            Report(allowUnbound?"Esc 取消，Tab 切换，Delete 清除截图键。":"录入中，唤出键暂停；Esc 取消，Tab 切换。",false);
         }
         internal void CancelCapture(bool includeCompleted=false) {
             if(!Recording&&!includeCompleted)return;
@@ -39,10 +41,11 @@ namespace DeepSeekFloat {
             if(key==Keys.Escape){CancelCapture(true);if(ExitCaptureRequested!=null)ExitCaptureRequested(this,EventArgs.Empty);return;}
             BeginCapture();
             if(key==Keys.ControlKey||key==Keys.ShiftKey||key==Keys.Menu||key==Keys.LControlKey||key==Keys.RControlKey||key==Keys.LShiftKey||key==Keys.RShiftKey||key==Keys.LMenu||key==Keys.RMenu)return;
-            if(!HotkeyBindings.ValidKey((int)keys)) {
+            bool unbind=allowUnbound&&keys==Keys.Delete;
+            if(!unbind&&!HotkeyBindings.ValidKey((int)keys)) {
                 Report("请用 Ctrl 或 Alt 搭配字母、数字、空格或功能键。",true);return;
             }
-            Combination=(int)keys;Recording=false;Text=HotkeyBindings.Format(Combination);ForeColor=PanelTheme.Ink;
+            Combination=unbind?0:(int)keys;Recording=false;Text=HotkeyBindings.Format(Combination);ForeColor=PanelTheme.Ink;
             Report("已录入 "+Text+"；Tab 退出录入，保存后生效。",false);
         }
         protected override void OnEnter(EventArgs e){base.OnEnter(e);BeginCapture();}

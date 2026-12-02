@@ -23,6 +23,8 @@ namespace DeepSeekFloat {
         // back to "normal" instead of failing.
         private static ChatModeDefinition[] effective=All;
         internal static ChatModeDefinition[] Effective{get{return effective;}}
+        private static string[] quickModes=ModeCatalog.DefaultQuickModes;
+        internal static ChatModeDefinition[] Quick{get{return quickModes.Select(Find).Where(m=>m.Id!="normal").ToArray();}}
         internal static bool IsBuiltin(string id){return All.Any(m=>m.Id==id);}
         internal static void Apply(ModeCatalog.Catalog catalog) {
             var list=new List<ChatModeDefinition>();
@@ -32,8 +34,9 @@ namespace DeepSeekFloat {
             }
             foreach(var custom in catalog.Custom)list.Add(new ChatModeDefinition(custom.Id,custom.Name,custom.Instruction));
             effective=list.ToArray();
+            quickModes=catalog.QuickModes.ToArray();
         }
-        internal static void Reset(){effective=All;}
+        internal static void Reset(){effective=All;quickModes=ModeCatalog.DefaultQuickModes;}
         internal static ChatModeDefinition Find(string id){return effective.FirstOrDefault(m=>m.Id==id)??effective[0];}
         // ADR-0005 (amended 2026-11-08): task-mode messages open with a
         // single-line directive so stale instructions from earlier turns are

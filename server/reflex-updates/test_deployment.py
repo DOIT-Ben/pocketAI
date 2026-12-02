@@ -26,18 +26,19 @@ class DeploymentTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def prepare(self, version, issue=0):
+    def prepare(self, version, issue=0, manifest='stable.json'):
         task = uuid.uuid4().hex
         incoming = self.root / ('.incoming-' + task)
         incoming.mkdir()
-        name = 'DeepSeek-Reflex-' + version + '-Windows-x64.zip'
+        product = {'stable.json': 'DeepSeek-Reflex', 'stable-pocketai.json': 'pocketAI'}[manifest]
+        name = product + '-' + version + '-Windows-x64.zip'
         data = ('package fixture ' + version).encode()
         digest = hashlib.sha256(data).hexdigest()
         (incoming / name).write_bytes(data)
         doc = dict(issued=int(time.time()) + issue, expires=int(time.time()) + 86400 + issue,
                    release=dict(tag_name='v' + version, assets=[dict(name=name, size=len(data), digest='sha256:' + digest)]))
-        (incoming / 'stable.json').write_text(json.dumps(dict(payload=base64.b64encode(json.dumps(doc).encode()).decode())))
-        return task, version, 'sha256:' + digest
+        (incoming / manifest).write_text(json.dumps(dict(payload=base64.b64encode(json.dumps(doc).encode()).decode())))
+        return task, version, 'sha256:' + digest, manifest
 
     def script(self, extra=''):
         source = REMOTE.replace("'/var/www/reflex-updates'", repr(str(self.root)))
@@ -50,8 +51,17 @@ class DeploymentTests(unittest.TestCase):
     def run_worker(self, args, script=None):
         return subprocess.run([sys.executable, str(script or self.script()), *args], capture_output=True, timeout=8)
 
-    def version(self):
-        return json.loads(base64.b64decode(json.loads((self.root / 'stable.json').read_text())['payload']))['release']['tag_name']
+    def version(self, manifest='stable.json'):
+        return json.loads(base64.b64decode(json.loads((self.root / manifest).read_text())['payload']))['release']['tag_name']
+
+    def test_brand_and_compatibility_channels_publish_independently(self):
+        published = self.run_worker(self.prepare('1.2.0', manifest='stable-pocketai.json'))
+        self.assertEqual(published.returncode, 0, published.stderr.decode())
+        self.assertEqual(self.run_worker(self.prepare('1.1.4')).returncode, 0)
+        self.assertEqual(self.version('stable-pocketai.json'), 'v1.2.0')
+        self.assertEqual(self.version(), 'v1.1.4')
+        self.assertNotEqual(self.run_worker(self.prepare('1.2.0')).returncode, 0)
+        self.assertEqual(self.version(), 'v1.1.4')
 
     def test_crash_before_atomic_version_directory_then_retry(self):
         args = self.prepare('1.0.21')
@@ -160,6 +170,31 @@ class DeploymentTests(unittest.TestCase):
         self.assertIn(b'proxy_pass http://127.0.0.1:18092;', after)
         self.assertEqual(site.read_bytes(), after)
         self.assertEqual(calls.count(('systemctl', 'reload', 'nginx')), 1)
+
+    def test_existing_route_update_changes_only_snippet_and_can_recover(self):
+        namespace, site, _, snippet = self.route_fixture()
+        install = namespace['install']
+        install.__globals__['run'] = lambda *args: None
+        install()
+        prior_site, prior_snippet = site.read_bytes(), snippet.read_bytes()
+        desired = self.root / 'updated.conf'
+        desired.write_bytes(prior_snippet + b'\nlocation = /reflex/updates/stable-pocketai.json { return 404; }\n')
+        expected = hashlib.sha256(prior_snippet).hexdigest()
+        with self.assertRaises(RuntimeError):
+            install('bad-hash', desired)
+        remaining_failures = [True]
+        def fail_once(*args):
+            if args == ('nginx', '-t') and remaining_failures:
+                remaining_failures.pop()
+                raise RuntimeError('injected failure')
+        install.__globals__['run'] = fail_once
+        with self.assertRaises(RuntimeError):
+            install(expected, desired)
+        self.assertEqual(site.read_bytes(), prior_site)
+        self.assertEqual(snippet.read_bytes(), prior_snippet)
+        install(expected, desired)
+        self.assertEqual(site.read_bytes(), prior_site)
+        self.assertEqual(snippet.read_bytes(), desired.read_bytes())
 
 
 if __name__ == '__main__':

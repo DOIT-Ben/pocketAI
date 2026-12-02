@@ -117,6 +117,16 @@ namespace DeepSeekFloat {
    }
   }
   static void Core() {
+   var screenArea=Screen.PrimaryScreen.WorkingArea;
+   var expectedDefault=new Size(Math.Min(900,screenArea.Width),Math.Min(1200,screenArea.Height));
+   var defaultBounds=Preferences.Bounds(1.5f);
+   Check(defaultBounds.Size==expectedDefault&&screenArea.Contains(defaultBounds),"fresh main window uses the 900 by 1200 pixel default and fits the work area");
+   var savedBounds=new Rectangle(screenArea.Left,screenArea.Top,Math.Min(680,screenArea.Width),Math.Min(800,screenArea.Height));
+   var boundsFile=Path.Combine(root,"webview-bounds.txt");
+   try {
+    File.WriteAllText(boundsFile,string.Join(",",savedBounds.X,savedBounds.Y,savedBounds.Width,savedBounds.Height));
+    Check(Preferences.Bounds(1f)==savedBounds,"an existing main window keeps its saved size and placement");
+   } finally {File.Delete(boundsFile);}
    Check(BrowserRecovery.For(CoreWebView2ProcessFailedKind.BrowserProcessExited)==RecoveryAction.Recreate,"browser exit requires recreation");
    Check(BrowserRecovery.For(CoreWebView2ProcessFailedKind.RenderProcessExited)==RecoveryAction.Reload,"renderer exit permits reload");
    Check(BrowserRecovery.For(CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)==RecoveryAction.Reload,"unresponsive renderer offers reload");
@@ -129,6 +139,25 @@ namespace DeepSeekFloat {
    var settings=WindowSettings.Defaults();settings.Save();Check(WindowSettings.Load().ToggleKeys==settings.ToggleKeys,"isolated preferences round trip");
    Check(HotkeyBindings.Validate(settings.ToggleKeys,settings.ToggleKeys)!=null,"shortcut collision validation");
    Check(settings.ChatMode=="normal","new settings default to ordinary conversation");
+   Check(settings.AutomaticSelection==false&&!settings.SelectionClipboardFallback,"fresh settings keep both selection options off");
+   var legacy=settings.Clone();legacy.AutomaticSelection=null;legacy.Save();
+   Preferences.Write("selection-popup-disabled.json","false");
+   var migrated=WindowSettings.Load();
+   Check(migrated.AutomaticSelection==true&&!migrated.SelectionClipboardFallback,"older opt-in enables UI Automation only");
+   migrated.AutomaticSelection=false;migrated.SelectionClipboardFallback=true;migrated.Save();
+   var savedSelection=WindowSettings.Load();
+   Check(savedSelection.AutomaticSelection==false&&savedSelection.SelectionClipboardFallback
+     &&Preferences.ReadText("selection-popup-disabled.json")=="false","explicit general settings override the old opt-in without rewriting it");
+   Check(settings.ScreenshotKeys==0&&settings.OpacityPercent==100,"old settings stay opaque with no screenshot shortcut");
+   var screenshotKey=(int)(Keys.Control|Keys.Shift|Keys.F18);
+   var appearance=savedSelection.Clone();appearance.ScreenshotKeys=screenshotKey;appearance.OpacityPercent=70;appearance.Save();
+   Check(WindowSettings.Load().ScreenshotKeys==screenshotKey&&WindowSettings.Load().OpacityPercent==70,"screenshot binding and transparency persist");
+   appearance.ScreenshotKeys=appearance.CaptureKeys;appearance.OpacityPercent=20;appearance.Save();
+   Check(WindowSettings.Load().ScreenshotKeys==0&&WindowSettings.Load().OpacityPercent==100
+     &&WindowSettings.Load().CaptureKeys==appearance.CaptureKeys,"invalid new settings preserve legacy hotkeys");
+   Check(HotkeyBindings.Validate(settings.ToggleKeys,settings.CaptureKeys,(int)(Keys.Control|Keys.N))!=null,"global screenshot cannot shadow new-conversation");
+   var cropped=ScreenshotOverlay.SelectionBounds(new Point(75,85),new Point(-10,120),new Size(100,100));
+   Check(cropped==new Rectangle(0,85,75,15),"reverse screenshot drag clamps to its monitor");
    settings.ChatMode="translate";settings.Save();Check(WindowSettings.Load().ChatMode=="translate","chat mode persists separately from window size");
    settings.ChatMode="future-unknown";settings.Save();Check(WindowSettings.Load().ChatMode=="normal"&&WindowSettings.Load().ToggleKeys==settings.ToggleKeys,"unknown mode falls back without resetting other settings");
    settings.ChatMode=null;settings.Save();Check(WindowSettings.Load().ChatMode=="normal","legacy missing mode uses ordinary conversation");
@@ -147,7 +176,29 @@ namespace DeepSeekFloat {
    Check(customMode.Contains("边界指令。")&&customMode.Contains("m-boundary"),"custom modes join the injector catalog under their own id");
    Export("chat-mode-override.json",overridden);
    Export("chat-mode-custom.json",customMode);
+   var pins=new ModeCatalog.Catalog();
+   pins.Custom.Add(new CustomChatMode{Id="m-pinned",Name="置顶测试",Instruction="置顶动作。"});
+   pins.QuickModes.Insert(0,"m-pinned");pins.QuickModes.Add("normal");pins.QuickModes.Add("translate");
+   Check(ModeCatalog.Save(pins)==null,"save quick actions together with the mode catalog");
+   ChatModes.Apply(ModeCatalog.Load());
+   Check(ChatModes.Quick.Select(m=>m.Id).SequenceEqual(new[]{"m-pinned","translate","explain","question"}),"quick actions preserve order, custom mode, and four-item cap");
    ChatModes.Reset();
+   Check(ChatClient.All.All(c=>c.SupportsModes),"all four providers expose persistent modes");
+   Check(ChatClient.DeepSeek.Continuation("https://chat.deepseek.com/a/chat/s/123?state=private").AbsoluteUri=="https://chat.deepseek.com/a/chat/s/123"
+     &&ChatClient.DeepSeek.Continuation("https://chat.deepseek.com.evil.test/a/chat/s/123")==null
+     &&ChatClient.DeepSeek.Continuation("https://chat.deepseek.com/")==null,"quick continuation admits only a pinned conversation path");
+   foreach(var client in ChatClient.All) {
+    Export("composer-"+client.Id+"-draft.json",ComposerScripts.DraftScript(client));
+    Export("composer-"+client.Id+"-image-watch.json",ComposerScripts.WatchNativeImagePaste(client,"fixture-token"));
+    Export("composer-"+client.Id+"-image-state.json",ComposerScripts.NativeImagePasteState(client,"fixture-token"));
+    Export("composer-"+client.Id+"-new.json",ComposerScripts.NewChat(client));
+    Export("composer-"+client.Id+"-snippet.json",ComposerScripts.InsertSnippet(client,"[片段]"));
+    Export("composer-"+client.Id+"-image.json",ComposerScripts.PasteImage(client,"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxioAAAAASUVORK5CYII="));
+    Export("composer-"+client.Id+"-normal.json",ChatModeInjector.Script("normal",client));
+    Export("composer-"+client.Id+"-translate.json",ChatModeInjector.Script("translate",client));
+    Export("composer-"+client.Id+"-explain.json",ChatModeInjector.Script("explain",client));
+    Export("composer-"+client.Id+"-insert.json","("+client.OriginCheck+"?"+PromptInserter.Script("已转入草稿",null,client)+":'wrong-host')");
+   }
    Export("prompt-first.json",PromptInserter.Script("PRIOR REQUEST",null));Export("prompt-second.json",PromptInserter.Script("NEXT REQUEST","PRIOR REQUEST"));Export("focus-script.json",ComposerFocus.Script);
   }
   static void Wait(System.Threading.Tasks.Task task){

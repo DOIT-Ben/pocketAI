@@ -1,6 +1,6 @@
-# DeepSeek-Reflex 标识
+# pocketAI 标识
 
-蓝鱼与小窗的组合表达“随时打开问答窗口”。鱼头朝左，身体饱满，尾柄上弯；身体、腹部和鱼鳍统一蓝色，保留白色窗口与内部线条。图形由 AI 辅助制作，没有直接使用 DeepSeek 官方 Logo 文件或字标。
+品牌写作 **pocketAI**。靛蓝轮廓和青绿色折角组成一个带开口的口袋，表达 AI 工具可以随手调出。图形留出透明内外空间，在浅色和深色托盘上都能读取轮廓。
 
 ## 图标素材
 
@@ -16,7 +16,7 @@ pwsh -NoProfile -File .\tools\export-icon.ps1
 
 ## 任务栏与升级
 
-原生宿主和快捷方式共用固定的 `DOITBen.DeepSeekReflex.Windows` AppUserModelID，升级时继续复用。安装脚本与安装器创建 `DeepSeek-Reflex.lnk`；旧 `DeepSeek.exe` 保留为使用同一图标的兼容启动入口。
+应用与快捷方式共用固定的 Windows AppUserModelID，以保留已有任务栏关联。新建快捷方式显示为 pocketAI，原位升级继续用原来的程序路径打开。
 
 本机安装脚本只迁移明确指向本程序的旧快捷方式，并在更新目录中保留回滚副本。图标与链接更新后发送定向 Shell 通知，不清空全局图标缓存或重启资源管理器。图标资源、快捷方式关联和任务栏实际显示需要分别验证。
 
@@ -24,4 +24,4 @@ pwsh -NoProfile -File .\tools\export-icon.ps1
 
 项目以 MIT 许可提供自身拥有权利的代码、文档和图形。AI 辅助制作或开源许可不代表取得第三方商标授权。
 
-DeepSeek-Reflex 是独立社区项目，与 DeepSeek 官方没有隶属或背书关系。官网在 WebView 中展示的标识属于网页内容，不用项目图标替换。第三方权利说明见 [第三方声明](../THIRD-PARTY-NOTICES.md)；本页不构成商标清查或法律结论。
+pocketAI 是独立社区项目。嵌入的官网继续显示各站点自己的标识。第三方权利说明见 [第三方声明](../THIRD-PARTY-NOTICES.md)。

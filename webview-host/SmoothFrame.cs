@@ -133,7 +133,7 @@ namespace DeepSeekFloat {
         internal void InvalidateTheme(){Uploaded=false;}
         internal CornerSurface(Form owner,float dpiScale,bool allowResize) {
             host=owner;scale=dpiScale;resizable=allowResize;AutoScaleMode=AutoScaleMode.None;FormBorderStyle=FormBorderStyle.None;
-            ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;Text="DeepSeek-Reflex 圆角绘制层";
+            ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;Text=Brand.Name+" 圆角绘制层";
         }
         protected override bool ShowWithoutActivation {get{return true;}}
         protected override CreateParams CreateParams {get{var value=base.CreateParams;value.ExStyle|=0x80000|0x8000000|0x80;return value;}}
@@ -150,7 +150,7 @@ namespace DeepSeekFloat {
             try {
                 image=bitmap.GetHbitmap(Color.FromArgb(0));previous=Native.SelectObject(dc,image);
                 var destination=new Native.POINT{x=position.X,y=position.Y};var source=new Native.POINT();var size=new Native.SIZE{cx=bitmap.Width,cy=bitmap.Height};
-                var blend=new Native.BLENDFUNCTION{SourceConstantAlpha=255,AlphaFormat=1};
+                var blend=new Native.BLENDFUNCTION{SourceConstantAlpha=(byte)Math.Round(host.Opacity*255),AlphaFormat=1};
                 if(!Native.UpdateLayeredWindow(Handle,IntPtr.Zero,ref destination,ref size,dc,ref source,0,ref blend,2))throw new Win32Exception();
                 RefreshGeometry(new Rectangle(position,bitmap.Size));Uploaded=true;
             }finally {

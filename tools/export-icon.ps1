@@ -37,7 +37,7 @@ try {
             $Graphics.CompositingMode = [Drawing.Drawing2D.CompositingMode]::SourceCopy
             $Graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
             $Graphics.Clear([Drawing.Color]::Transparent)
-            # Fit the alpha bounds, not the square source canvas. Preserve the fish's aspect ratio.
+            # Fit the alpha bounds and preserve the pocket mark's proportions.
             $Padding = [Math]::Max(0.5,$Size*0.02)
             $Scale = ($Size-2*$Padding)/[Math]::Max($Bounds.Width,$Bounds.Height)
             $Width = [float]($Bounds.Width*$Scale); $Height = [float]($Bounds.Height*$Scale)

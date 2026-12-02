@@ -23,18 +23,37 @@ namespace DeepSeekFloat
                 return;
             }
             string install=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+            string exe=Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location);
+            if(args.Length==1&&args[0]=="--refresh-install") {
+                Environment.ExitCode=RefreshInstalledShell(install,exe)?0:1;return;
+            }
             if(UpdateTransaction.Bootstrap(install))return;
             using (var mutex = new Mutex(false, UpdateTransaction.HostMutex))
             {
                 bool acquired;try{acquired=mutex.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}
                 if (!acquired)
                 {
-                    var previous = Native.FindWindow(null, "DeepSeek-Reflex");
+                    var previous = Native.FindWindow(null, Brand.Name);
+                    if(previous==IntPtr.Zero)previous=Native.FindWindow(null,Brand.LegacyName);
                     if(previous==IntPtr.Zero)previous=Native.FindWindow(null,"DeepSeek 小窗");
                     if (previous != IntPtr.Zero) Native.PostMessage(previous, Native.OpenMessage, IntPtr.Zero, IntPtr.Zero);
                     return;
                 }
-                try{if(UpdateTransaction.Bootstrap(install))return;RunUi(args);}finally{mutex.ReleaseMutex();}
+                try{
+                    if(UpdateTransaction.Bootstrap(install))return;
+                    RefreshInstalledShell(install,exe);
+                    RunUi(args);
+                }finally{mutex.ReleaseMutex();}
+            }
+        }
+        private static bool RefreshInstalledShell(string install,string exe)
+        {
+            if(!Brand.IsExecutable(exe))return false;
+            try {
+                UpdateTransaction.SyncShell(install,System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(install,exe)).ProductVersion,exe);
+                return true;
+            } catch(Exception error) {
+                LogError(error,"Installed shell");return false;
             }
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -65,7 +84,7 @@ namespace DeepSeekFloat
         private static void ShowError(Exception error)
         {
             LogError(error);
-            MessageBox.Show("小窗遇到问题，请重新打开。\n" + error.GetType().Name, "DeepSeek-Reflex", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("小窗遇到问题，请重新打开。\n" + error.GetType().Name, Brand.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

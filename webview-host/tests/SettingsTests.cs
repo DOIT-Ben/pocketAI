@@ -115,7 +115,14 @@ internal static class SettingsTests {
    PressKey(buttons[1],Keys.End);Check(choices.SelectedIndex==2,"segmented choices support End without moving the panel geometry");
    Check(buttons[0].BackColor==PanelTheme.Back,"segmented choices blend into the page without per-option boxes");
    var dialogScale=(float)Field(dialog,"scale");
-   Check(dialog.ClientSize.Height==(int)Math.Round(636*dialogScale),"general page auto-fits the dialog height");
+   int generalHeight=(int)Math.Round(824*dialogScale);
+   Check(dialog.ClientSize.Height==Math.Min(generalHeight,Screen.FromControl(dialog).WorkingArea.Height),"general page fits the dialog to the work area");
+   var autoSelection=(PanelSwitch)Field(dialog,"automaticSelection");
+   var clipboardFallback=(PanelSwitch)Field(dialog,"clipboardFallback");
+   Check(!autoSelection.Checked&&!clipboardFallback.Checked&&!clipboardFallback.Enabled,"clipboard compatibility is off and disabled without automatic selection");
+   autoSelection.PerformClick();Check(clipboardFallback.Enabled&&dialog.UpdateBlockReason!=null,"enabling selection unlocks compatibility and marks preferences dirty");
+   clipboardFallback.PerformClick();Check(clipboardFallback.Checked,"clipboard compatibility requires a separate opt-in");
+   clipboardFallback.PerformClick();autoSelection.PerformClick();
    var themeChoice=(PanelChoices)Field(dialog,"themeChoice");
    Check(themeChoice.SelectedIndex==0&&themeChoice.Controls.OfType<PanelButton>().Count()==3,"theme row defaults to following the system with three choices");
    float scale=(float)Field(dialog,"scale");var body=(Panel)Field(dialog,"body");var footer=(Panel)Field(dialog,"footer");
@@ -885,7 +892,7 @@ internal static class SettingsTests {
      var key=(Label)Field(dialog,"key");Check(key.BackColor==key.Parent.BackColor&&key.Parent.BackColor==dialog.BackColor,"help shortcut has no separate card surface: "+theme);
      dialog.Close();
     }
-    using(var window=new QuickAnswerWindow("这是隔离检查的示例文字。",new Point(100,100))) {
+    using(var window=new QuickAnswerWindow("这是隔离检查的示例文字。",new Point(100,100),null)) {
      SurfaceScreenshot(window,prefix+"selection.png");
      Com(window,"Expand",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);SurfaceScreenshot(window,prefix+"selection-expanded.png");window.Close();
     }
@@ -980,7 +987,9 @@ internal static class SettingsTests {
       var viewport=(Panel)Field(dialog,"body");
       viewport.ScrollControlIntoView(prompt);Application.DoEvents();prompt.Focus();Application.DoEvents();
       Check(prompt.Focused&&((InputPanel)prompt.Parent).Accent,"scrolling a short editor retains the input focus: "+sample);
-      Check(!viewport.HorizontalScroll.Visible&&actions.All(button=>button.Parent.ClientRectangle.Contains(button.Bounds)),"narrow editor keeps all actions inside the viewport: "+sample);
+      Check(!viewport.HorizontalScroll.Visible&&actions.All(button=>button.Parent.ClientRectangle.Contains(button.Bounds)),
+       "narrow editor keeps all actions inside the viewport: "+sample+" scroll="+viewport.HorizontalScroll.Visible+" area="+viewport.ClientRectangle+
+       " page="+page.Bounds+" actions="+string.Join(", ",actions.Select(button=>button.Bounds.ToString())));
       viewport.ScrollControlIntoView(actions.Last());Application.DoEvents();
       Check(actions.All(button=>viewport.ClientRectangle.Contains(viewport.RectangleToClient(button.RectangleToScreen(button.ClientRectangle)))),"all editor actions remain reachable by scrolling: "+sample);
       foreach(var field in new[]{name,prompt})Check(field.Parent.ClientRectangle.Contains(field.Bounds),"input remains inside its surface after resize and scroll: "+sample);

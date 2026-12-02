@@ -170,7 +170,7 @@ namespace DeepSeekFloat
             diagnostics = args.FirstOrDefault(a => a.StartsWith("--diagnostics=",StringComparison.Ordinal)||a.StartsWith("--window-diagnostics=",StringComparison.Ordinal));
             pageDiagnostics=diagnostics!=null&&diagnostics.StartsWith("--diagnostics=",StringComparison.Ordinal);
             if (diagnostics != null) diagnostics = Path.GetFullPath(diagnostics.Substring(diagnostics.IndexOf('=')+1));
-            Text = "DeepSeek-Reflex";
+            Text = Brand.Name;
             AutoScaleMode = AutoScaleMode.None;
             using (var graphics = Graphics.FromHwnd(IntPtr.Zero)) dpiScale = graphics.DpiX / 96f;
             // Resolve the theme before any control captures a color, and load
@@ -180,8 +180,10 @@ namespace DeepSeekFloat
             BackColor = PanelTheme.Back;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            MinimumSize = new Size(S(360),S(480));
-            Bounds = Preferences.Bounds(dpiScale);
+            var initialBounds = Preferences.Bounds(dpiScale);
+            var workArea = Screen.FromRectangle(initialBounds).WorkingArea;
+            MinimumSize = new Size(Math.Min(S(360),workArea.Width),Math.Min(S(480),workArea.Height));
+            Bounds = initialBounds;
             try {
                 var iconPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"icon.ico");
                 windowIcon=new Icon(iconPath,SystemInformation.IconSize);
@@ -206,6 +208,7 @@ namespace DeepSeekFloat
             foregroundHandler=OnForegroundChanged;
             foregroundHook=Native.SetWinEventHook(0x0003,0x0003,IntPtr.Zero,foregroundHandler,0,0,0); // EVENT_SYSTEM_FOREGROUND, out of context
             settings = WindowSettings.Load();
+            ApplyWindowOpacity(settings.OpacityPercent);
             UpdateThemeSubscription();
             // Field initializers ran before the theme resolved; recolor now.
             ApplyTheme();
@@ -302,7 +305,7 @@ namespace DeepSeekFloat
                 else SaveBounds();
             };
             tray.Icon = trayIcon ?? Icon;
-            tray.Text = "DeepSeek-Reflex";
+            tray.Text = Brand.Name;
             // NotifyIcon supplies the foreground owner and taskbar menu lifecycle.
             // Showing a standalone dropdown here bypasses outside-click dismissal.
             tray.ContextMenuStrip = BuildMenu();
@@ -329,7 +332,7 @@ namespace DeepSeekFloat
         }
         // Edge-dock controller hooks; kept internal for the controller and tests.
         internal WindowSettings Settings {get{return settings;}}
-        internal bool ModalOpen {get{return settingsOpen||guideOpen||updatePreparing;}}
+        internal bool ModalOpen {get{return settingsOpen||guideOpen||updatePreparing||pickingScreenshot;}}
         internal float DockScale {get{return dpiScale;}}
         internal Icon AppIcon {get{return Icon;}}
         internal void WakeFromDock() {
@@ -698,12 +701,15 @@ namespace DeepSeekFloat
             WindowFrame.ConfigureNativeBorder(Handle);
             frame.UpdateShape(this,dpiScale);
             if(smoothFrame!=null)smoothFrame.SyncOwner();
-            hotkeys=new HotkeyBindings(Handle,settings.ToggleKeys,settings.CaptureKeys);
-            string shortcutError=hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys);
+            hotkeys=new HotkeyBindings(Handle,settings.ToggleKeys,settings.CaptureKeys,settings.ScreenshotKeys);
+            string shortcutError=hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys,settings.ScreenshotKeys);
+            if(shortcutError!=null&&settings.ScreenshotKeys!=0)
+                hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys);
             if(settingsOpen)shortcutError=hotkeys.SetAvailability(activeSettings!=null&&activeSettings.ShortcutEntryFocused?HotkeyAvailability.None:HotkeyAvailability.ToggleOnly)??shortcutError;
             tips.SetToolTip(more,shortcutError ?? "设置 · 快捷键与窗口");
             if(autoSelection==null)autoSelection=new AutoSelectionController(this);
-            autoSelection.SetEnabled(Preferences.AutomaticSelectionEnabled());
+            if(!autoSelection.SetEnabled(settings.AutomaticSelection==true,settings.SelectionClipboardFallback))
+                tips.SetToolTip(more,"全局划词监听未能启动，可在设置中重试");
             ReloadCommands();
             if(!background||allowShow)QueueBrowserStart();
         }
@@ -773,8 +779,8 @@ namespace DeepSeekFloat
             chatModeError=null;
             chatModeButton.Text=current.Name;chatModeButton.Chosen=current.Id!="normal";
             if(IsHandleCreated)LayoutContent();
-            chatModeButton.AccessibleDescription=current.Name+(current.Id=="normal"?"，发送时附模式声明头":"，每次输入自动应用；检查后发送");
-            tips.SetToolTip(chatModeButton,current.Id=="normal"?"发送时在消息开头声明当前模式，使此前消息里的模式指令过期；不添加任务提示词。":current.Instruction+"\n每条消息都会在输入框中自动填入提示词，可检查后发送。取词请求单独处理一次。");
+            chatModeButton.AccessibleDescription=current.Name+(current.Id=="normal"?"，保留输入原文":"，每次输入自动应用；检查后发送");
+            tips.SetToolTip(chatModeButton,current.Id=="normal"?"保留输入原文。":current.Instruction+"\n每条消息都会在输入框中自动填入提示词，可检查后发送。取词请求单独处理一次。");
         }
         private void SetChatModeError(string message){chatModeError=message;chatModeButton.AccessibleDescription=message;tips.SetToolTip(chatModeButton,message);}
         private void ShowChatModeMenu() {
@@ -824,6 +830,8 @@ namespace DeepSeekFloat
                 if(choice.Id==settings.ChatMode)row.Checked=true;
             }
             menu.AddDivider();
+            menu.AddAction("插入快捷 Prompt…",delegate{BeginInvoke(new Action(ShowPromptSnippets));});
+            menu.AddAction("窗口不透明度…",delegate{BeginInvoke(new Action(ShowOpacityMenu));});
             menu.AddAction("自定义提示词…",delegate{ShowSettingsPage("modes");});
             TrackTitleMenu(menu,chatModeButton);
             return menu;
@@ -851,9 +859,11 @@ namespace DeepSeekFloat
             var menu=new TrayMenu(dpiScale);
             foreach(var client in ChatClient.All){
                 var choice=client;
-                var item=menu.AddAction(choice.Name,async delegate{await SwitchClient(choice);});
+                var item=menu.AddAction(choice.Name,async delegate{if(!composerAction)await SwitchClient(choice);});
                 item.Checked=choice==page.Client;
             }
+            menu.AddDivider();
+            menu.AddAction("带当前草稿切换到下一家",async delegate{await TransferDraftToNextClient();});
             TrackTitleMenu(menu,clientButton);
             menu.Show(clientButton,new Point(0,clientButton.Height));
         }
@@ -865,7 +875,7 @@ namespace DeepSeekFloat
             try{Preferences.Write("chat-client.txt",client.Id);}
             catch(Exception error){
                 if(!Preferences.IsStorageFailure(error))throw;
-                MessageBox.Show(this,"客户端选择未能保存，请重试。","DeepSeek-Reflex");return;
+                MessageBox.Show(this,"客户端选择未能保存，请重试。",Brand.Name);return;
             }
             foreach(var popup in OwnedForms.OfType<PopupWindow>().ToArray())popup.Close();
             selectionVersion++;focusVersion++;selectedText=null;lastInserted=null;selectionBar.Hide();
@@ -952,22 +962,30 @@ namespace DeepSeekFloat
         {
             var next=settings.Clone();next.Mode=value;
             try { next.Save();settings=next;ApplyMode(value);RefreshMode();WriteHealth(); }
-            catch(Exception error) {if(!Preferences.IsStorageFailure(error))throw;MessageBox.Show(this,"尺寸设置未能保存，请重试。","DeepSeek-Reflex");}
+            catch(Exception error) {if(!Preferences.IsStorageFailure(error))throw;MessageBox.Show(this,"尺寸设置未能保存，请重试。",Brand.Name);}
         }
         private string ApplySettings(WindowSettings next)
         {
             // Mode management can change this while the general form stays
             // open. Its older snapshot must not restore a deleted mode ID.
             next.ChatMode=settings.ChatMode;
-            string error=hotkeys.Apply(next.ToggleKeys,next.CaptureKeys);if(error!=null)return error;
+            string error=hotkeys.Apply(next.ToggleKeys,next.CaptureKeys,next.ScreenshotKeys);if(error!=null)return error;
+            bool enableSelection=next.AutomaticSelection==true;
+            if(enableSelection&&!autoSelection.SetEnabled(true,next.SelectionClipboardFallback)) {
+                string rollback=hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys,settings.ScreenshotKeys);
+                return "全局划词监听未能启动，请重试。"+(rollback??"");
+            }
             try { next.Save(); }
             catch(Exception failure) {
                 if(!Preferences.IsStorageFailure(failure))throw;
-                string rollback=hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys);
+                autoSelection.SetEnabled(settings.AutomaticSelection==true,settings.SelectionClipboardFallback);
+                string rollback=hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys,settings.ScreenshotKeys);
                 return rollback==null ? "设置未能保存，原快捷键已恢复，请重试。" : "设置未能保存，原快捷键恢复失败："+rollback;
             }
+            if(!enableSelection)autoSelection.SetEnabled(false,next.SelectionClipboardFallback);
             string previousMode=settings.Mode;settings=next;
             if(previousMode!=settings.Mode)ApplyMode(settings.Mode);
+            ApplyWindowOpacity(settings.OpacityPercent);
             ApplyThemeFromSettings();
             UpdateThemeSubscription();
             RefreshMode();WriteHealth();return null;
@@ -1070,13 +1088,21 @@ namespace DeepSeekFloat
             string error=hotkeys.SetAvailability(recording?HotkeyAvailability.None:HotkeyAvailability.ToggleOnly);
             if(error!=null)activeSettings.ShowSessionError(error);
         }
+        private string ResumeWindowHotkeys()
+        {
+            string error=hotkeys.Resume();
+            if(error!=null&&settings.ScreenshotKeys!=0&&hotkeys.Apply(settings.ToggleKeys,settings.CaptureKeys)==null)
+                hotkeys.Resume();
+            return error;
+        }
+
         private void FinishSettingsSession(SettingsDialog dialog) {
             if(dialog!=activeSettings)return;
             activeSettings=null;settingsOpen=false;settingsGroupHidden=false;
             foreach(var pair in settingsControlStates)if(!pair.Key.IsDisposed)pair.Key.Enabled=pair.Value;
             settingsControlStates.Clear();
             if(resourcesDisposed||quitting||IsDisposed||!IsHandleCreated)return;
-            string error=hotkeys.Resume();tips.SetToolTip(more,error??"设置 · 快捷键与窗口");
+            string error=ResumeWindowHotkeys();tips.SetToolTip(more,error??"设置 · 快捷键与窗口");
             if(error!=null){status.Text=error;status.Show();status.BringToFront();chrome.BringToFront();}
             WriteHealth();
         }
@@ -1106,7 +1132,7 @@ namespace DeepSeekFloat
             try {using(var guide=new GettingStartedDialog(settings)){guide.Icon=Icon;guide.ShowDialog(this);}GettingStarted.Acknowledge();}
             finally {
                 guideOpen=false;
-                if(!resourcesDisposed&&!quitting&&!IsDisposed&&IsHandleCreated){string error=hotkeys.Resume();tips.SetToolTip(more,error??"设置 · 快捷键与窗口");RequestComposerFocus();WriteHealth();}
+                if(!resourcesDisposed&&!quitting&&!IsDisposed&&IsHandleCreated){string error=ResumeWindowHotkeys();tips.SetToolTip(more,error??"设置 · 快捷键与窗口");RequestComposerFocus();WriteHealth();}
             }
         }
         // The window only supplies lifecycle/unsaved checks. Network, package
@@ -1114,15 +1140,15 @@ namespace DeepSeekFloat
         private void EnsureUpdater() {
             if(updater!=null)return;
             updater=new UpdateCoordinator(UpdateBlockReason,FreezeForUpdate,delegate{quitting=true;Close();});
-            updater.NewVersion+=delegate(string version){if(resourcesDisposed||quitting)return;tray.ShowBalloonTip(5000,"DeepSeek-Reflex 有新版本","v"+version+" 已发布，点击查看。",ToolTipIcon.Info);};
+            updater.NewVersion+=delegate(string version){if(resourcesDisposed||quitting)return;tray.ShowBalloonTip(5000,Brand.Name+" 有新版本","v"+version+" 已发布，点击查看。",ToolTipIcon.Info);};
             tray.BalloonTipClicked+=delegate{if(!resourcesDisposed&&!quitting)ShowUpdates();};
         }
         private async void StartUpdateChecks() {
             // Existing source-based regression executables never contact the
             // public feed. The actual branded application is the only caller.
-            if(!string.Equals(Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location),"DeepSeek-Reflex.exe",StringComparison.OrdinalIgnoreCase))return;
+            if(!Brand.IsExecutable(Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location)))return;
             EnsureUpdater();string result=UpdateCoordinator.LastResult(AppDomain.CurrentDomain.BaseDirectory);
-            if(result!=null)tray.ShowBalloonTip(5000,"DeepSeek-Reflex 更新结果",result,ToolTipIcon.Info);
+            if(result!=null)tray.ShowBalloonTip(5000,Brand.Name+" 更新结果",result,ToolTipIcon.Info);
             await Task.Delay(2500);if(resourcesDisposed||quitting)return;await updater.CheckAsync(true);
         }
         private void ShowUpdates() {
@@ -1133,16 +1159,20 @@ namespace DeepSeekFloat
             var dialog=new UpdateDialog(updater){Icon=Icon,TopMost=TopMost};updateDialog=dialog;
             dialog.FormClosed+=delegate{if(updateDialog==dialog)updateDialog=null;dialog.Dispose();};dialog.Show(this);
         }
-        internal const string UpdateDraftScript=@"(()=>{
-if(location.origin!=='https://chat.deepseek.com'||document.readyState!=='complete')return 'unknown';
-const editors=Array.from(document.querySelectorAll('textarea,[contenteditable=true]')).filter(e=>!e.disabled&&!e.readOnly&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
+        internal static readonly string UpdateDraftScript=VerifyEmptyDraft(ChatClient.DeepSeek);
+        private static string VerifyEmptyDraft(ChatClient client)
+        {
+            return "(()=>{if(!("+client.OriginCheck+@")||document.readyState!=='complete'||window.__deepSeekFloatChatMode?.composing)return 'unknown';
+const editors="+ComposerScripts.Editors(client,client==ChatClient.DeepSeek)+@";
 if(editors.length!==1)return 'unknown';
-return String(editors[0].value===undefined?editors[0].textContent:editors[0].value).length>0?'dirty':'clean';})()";
+return editors.some("+ComposerScripts.HasProtectedDraft(client)+@")?'dirty':'clean';})()";
+        }
         private async Task<string> UpdateBlockReason() {
             if(resourcesDisposed||quitting)return "程序正在退出，请重新打开后更新。";
             if(activeSettings!=null){string reason=activeSettings.UpdateBlockReason;if(reason!=null)return reason;}
+            if(autoSelection!=null&&autoSelection.Expanded)return "请先处理划词浮窗中的内容，再安装更新。";
             if(guideOpen||OwnedForms.Any(f=>!f.IsDisposed&&!(f is CornerSurface)&&f!=activeSettings&&f!=updateDialog))return "请先关闭帮助、反馈或登录等其它窗口，再安装更新。";
-            if(bridgeInFlight||inserting||capturing||initializing||updatingChatMode)return "当前操作尚未完成，请稍后安装更新。";
+            if(bridgeInFlight||inserting||capturing||initializing||updatingChatMode||composerAction||pickingScreenshot)return "当前操作尚未完成，请稍后安装更新。";
             if(!string.IsNullOrEmpty(selectedText)&&selectionBar.Visible)return "取词栏还有未处理的文字，请先处理或关闭取词栏。";
             foreach(var other in pages.Values.ToArray()){
                 if(other==page||other.View.IsDisposed)continue;
@@ -1160,8 +1190,7 @@ return String(editors[0].value===undefined?editors[0].textContent:editors[0].val
         internal static async Task<string> ProbeUpdateDraft(CoreWebView2 core, ChatClient client = null) {
             if(core==null)return "聊天页面尚未就绪，无法确认未保存内容，请稍后重试。";
             try {
-                string script=UpdateDraftScript;
-                if(client!=null&&client!=ChatClient.DeepSeek)script="(()=>{if(!("+client.OriginCheck+")||document.readyState!=='complete')return 'unknown';const editors=Array.from(document.querySelectorAll("+PromptInserter.Json(client.EditorSelector)+")).filter(e=>!e.disabled&&!e.readOnly&&e.getClientRects().length);if(editors.length!==1)return 'unknown';return editors.some("+client.HasDraftScript+")?'dirty':'clean';})()";
+                string script=client==null||client==ChatClient.DeepSeek?UpdateDraftScript:VerifyEmptyDraft(client);
                 string draft=(await core.ExecuteScriptAsync(script)).Trim('"');
                 if(draft=="dirty")return "聊天输入框有未发送内容，请先发送或清空，再安装更新。";
                 return draft=="clean"?null:"无法确认聊天草稿，请先回到当前客户端聊天页，待页面就绪后重试。";
@@ -1197,7 +1226,7 @@ return String(editors[0].value===undefined?editors[0].textContent:editors[0].val
             if(contextMenu!=null)return contextMenu;
             var menu=new TrayMenu(dpiScale);
             // Finish the dropdown click before opening a modal window or disposing the host.
-            menu.AddAction("打开 DeepSeek-Reflex",delegate { var target=captureWakeTarget();BeginInvoke(new Action(delegate{ShowChatAt(target);})); });
+            menu.AddAction("打开 "+Brand.Name,delegate { var target=captureWakeTarget();BeginInvoke(new Action(delegate{ShowChatAt(target);})); });
             var pinItem=menu.AddAction(pinned?"取消置顶":"置顶窗口",delegate { BeginInvoke(new Action(delegate { SetPinned(!pinned); })); });
             menu.AddDivider();
             menu.AddAction("设置",delegate { BeginInvoke(new Action(ShowSettings)); });
@@ -1291,6 +1320,7 @@ return 'release';})()";
                 if(resourcesDisposed||quitting||owner.View.IsDisposed)return;
                 owner.View.ZoomFactor=WindowFrame.DefaultZoom;
                 var core=owner.View.CoreWebView2;
+                owner.View.KeyDown+=ComposerKeyDown;
                 ApplyWebProfileTheme(core);
                 core.Settings.AreHostObjectsAllowed=false;
                 core.Settings.IsWebMessageEnabled=false;
@@ -1517,9 +1547,10 @@ for(const event of ['paste','drop'])addEventListener(event,e=>{const d=e.clipboa
                 var cursor=WindowResize.CursorFor((int)(m.LParam.ToInt64()&0xffff));
                 if(cursor!=null){Cursor.Current=cursor;m.Result=new IntPtr(1);return;}
             }
-            if(m.Msg==0x312&&guideOpen)return;
+            if(m.Msg==0x312&&(guideOpen||pickingScreenshot))return;
             if(m.Msg==0x312 && m.WParam.ToInt32()==Native.HotkeyId) { ToggleWindow(); return; }
             if(m.Msg==0x312 && m.WParam.ToInt32()==Native.CaptureHotkeyId) { if(!settingsOpen)CaptureSelection(); return; }
+            if(m.Msg==0x312 && m.WParam.ToInt32()==Native.ScreenshotHotkeyId) { if(!ModalOpen)BeginInvoke(new Action(CaptureScreenshot)); return; }
             if(m.Msg==Native.OpenMessage) { ShowChat(); return; }
             base.WndProc(ref m);
         }

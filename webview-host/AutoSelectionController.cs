@@ -14,26 +14,38 @@ namespace DeepSeekFloat
         private IntPtr hook, source;
         private Point point;
         private int revision;
-        private bool disposed;
+        private bool disposed, clipboardFallback;
         internal bool Enabled { get; private set; }
         internal bool Registered { get { return hook!=IntPtr.Zero; } }
+        internal bool Expanded {get{return popup!=null&&!popup.IsDisposed&&popup.Expanded;}}
         internal AutoSelectionController(Control dispatcher)
         {
             this.dispatcher=dispatcher;callback=OnMouse;
             settle.Tick+=async delegate {
                 settle.Stop();int version=revision;var window=source;var anchor=point;
-                var result=await SelectionCapture.ReadOnlyAsync(window,anchor);
-                if(disposed || !Enabled || version!=revision || result==null || result.Text==null) return;
+                if(!IsCurrent(version))return;
+                var probe=await SelectionCapture.ReadOnlyAsync(window,anchor);
+                var result=await SelectionCapture.CompleteAutomaticAsync(window,probe,clipboardFallback,delegate{return IsCurrent(version);});
+                if(!IsCurrent(version)||result==null||result.Text==null)return;
                 ShowSelection(result,anchor);
             };
         }
-        internal void SetEnabled(bool value)
+        private bool IsCurrent(int version)
         {
+            if(disposed||!Enabled||version!=revision||dispatcher.IsDisposed)return false;
+            var chat=dispatcher as ChatWindow;
+            return (chat==null||!chat.ModalOpen) && (popup==null||popup.IsDisposed||!popup.Expanded);
+        }
+        internal bool SetEnabled(bool value,bool allowClipboardFallback)
+        {
+            if(disposed)return false;
             revision++;settle.Stop();
-            if(hook!=IntPtr.Zero) { Native.UnhookWindowsHookEx(hook);hook=IntPtr.Zero; }
-            Enabled=value;
-            if(value) hook=Native.SetWindowsHookEx(14,callback,Native.GetModuleHandle(null),0);
-            else if(popup!=null && !popup.IsDisposed) popup.Close();
+            if(value&&hook==IntPtr.Zero)hook=Native.SetWindowsHookEx(14,callback,Native.GetModuleHandle(null),0);
+            if(!value&&hook!=IntPtr.Zero){Native.UnhookWindowsHookEx(hook);hook=IntPtr.Zero;}
+            Enabled=value&&Registered;
+            clipboardFallback=allowClipboardFallback;
+            if(!Enabled&&popup!=null&&!popup.IsDisposed&&!popup.Expanded)popup.Close();
+            return Enabled==value;
         }
         private IntPtr OnMouse(int code,IntPtr message,IntPtr data)
         {
@@ -64,7 +76,7 @@ namespace DeepSeekFloat
                 if(popup.Expanded && popup.Visible) return;
                 popup.Close();
             }
-            popup=new QuickAnswerWindow(result.Text,anchor);
+            popup=new QuickAnswerWindow(result.Text,anchor,chat);
             var owner=dispatcher.FindForm();if(owner!=null)popup.Icon=owner.Icon;
             popup.Show();
         }

@@ -20,7 +20,7 @@ namespace DeepSeekFloat {
             // Match the initial creation surface, like the other dialogs.
             // The owner may be on another monitor; its DPI transition follows.
             using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96f;
-            Text="DeepSeek-Reflex · 登录或链接";Font=PanelTheme.TextFont();BackColor=PanelTheme.Back;AutoScaleMode=AutoScaleMode.None;
+            Text=Brand.Name+" · 登录或链接";Font=PanelTheme.TextFont();BackColor=PanelTheme.Back;AutoScaleMode=AutoScaleMode.None;
             FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
             Size=new Size(S(440),S(640));MinimumSize=new Size(S(320),S(360));
             origin.Text=uri.Scheme=="about"?"正在打开…":uri.Host;origin.AccessibleName="当前页面域名";

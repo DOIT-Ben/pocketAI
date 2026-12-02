@@ -7,6 +7,7 @@ namespace DeepSeekFloat
     {
         internal const int HotkeyId = 1;
         internal const int CaptureHotkeyId = 2;
+        internal const int ScreenshotHotkeyId = 3;
         internal delegate IntPtr MouseHook(int code,IntPtr message,IntPtr data);
         [DllImport("user32.dll",SetLastError=true)] internal static extern IntPtr SetWindowsHookEx(int id,MouseHook callback,IntPtr module,uint thread);
         [DllImport("user32.dll")] internal static extern bool UnhookWindowsHookEx(IntPtr hook);

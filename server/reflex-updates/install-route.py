@@ -1,4 +1,5 @@
 """Install only the Reflex static route; run on the authorized HK host."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -12,8 +13,18 @@ def run(*args):
     subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
-def install():
-    source = Path('/opt/reflex-updates/nginx.conf')
+def replace_snippet(snippet, data):
+    temporary = snippet.with_name('.reflex-route-' + uuid.uuid4().hex)
+    try:
+        temporary.write_bytes(data)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, snippet)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def install(expected_snippet_hash=None, source=None):
+    source = source or Path('/opt/reflex-updates/nginx.conf')
     snippet = Path('/etc/nginx/reflex-updates.conf')
     site = Path('/etc/nginx/sites-enabled/test-doitbenai').resolve(strict=True)
     if not str(site).startswith('/etc/nginx/') or site.is_symlink():
@@ -23,9 +34,26 @@ def install():
     if 'server_name test.doitbenai.cloud;' not in text:
         raise RuntimeError('Wrong virtual host')
     incoming = source.read_bytes()
-    if snippet.exists() and snippet.read_bytes() != incoming:
-        raise RuntimeError('Existing snippet differs; refusing overwrite')
     include = 'include /etc/nginx/reflex-updates.conf;'
+    if snippet.is_symlink():
+        raise RuntimeError('Unexpected nginx snippet link')
+    if snippet.exists() and snippet.read_bytes() != incoming:
+        previous = snippet.read_bytes()
+        if include not in text or hashlib.sha256(previous).hexdigest() != expected_snippet_hash:
+            raise RuntimeError('Existing snippet differs; refusing overwrite')
+        backup = Path('/opt/reflex-updates') / ('snippet-before-' + uuid.uuid4().hex + '.conf')
+        backup.write_bytes(previous)
+        replace_snippet(snippet, incoming)
+        try:
+            run('nginx', '-t')
+            run('systemctl', 'reload', 'nginx')
+        except Exception:
+            replace_snippet(snippet, previous)
+            run('nginx', '-t')
+            run('systemctl', 'reload', 'nginx')
+            raise
+        print('PASS only static routes updated; backup=' + str(backup))
+        return
     if include in text:
         run('nginx', '-t')
         print('PASS route already installed; no reload needed')
@@ -65,4 +93,8 @@ def install():
 
 
 if __name__ == '__main__':
-    install()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--expected-snippet-sha256')
+    parser.add_argument('--source', type=Path)
+    args = parser.parse_args()
+    install(args.expected_snippet_sha256, args.source)

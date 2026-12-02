@@ -5,7 +5,7 @@ namespace DeepSeekFloat {
   static byte[] Json<T>(T value){using(var s=new MemoryStream()){new DataContractJsonSerializer(typeof(T)).WriteObject(s,value);return s.ToArray();}}
   static void Check(bool ok,string name){if(!ok)throw new Exception(name);passed++;Console.WriteLine("PASS "+name);}
   static void Reject(Action call,string name){bool failed=false;try{call();}catch(Exception){failed=true;}Check(failed,name);}
-  static UpdateRelease Release(string version="1.0.21"){return new UpdateRelease{tag_name="v"+version,body="fixture",assets=new[]{new UpdateAsset{name="DeepSeek-Reflex-"+version+"-Windows-x64.zip",size=123,digest="sha256:"+new string('a',64),browser_download_url=SignedUpdateFeed.Root+"releases/"+version+"/DeepSeek-Reflex-"+version+"-Windows-x64.zip"}}};}
+  static UpdateRelease Release(string version="1.0.21"){return new UpdateRelease{tag_name="v"+version,body="fixture",assets=new[]{new UpdateAsset{name="pocketAI-"+version+"-Windows-x64.zip",size=123,digest="sha256:"+new string('a',64),browser_download_url=SignedUpdateFeed.Root+"releases/"+version+"/pocketAI-"+version+"-Windows-x64.zip"}}};}
   static byte[] Envelope(byte[] payload){return Json(new UpdateEnvelope{payload=Convert.ToBase64String(payload),signature=Convert.ToBase64String(rsa.SignData(payload,CryptoConfig.MapNameToOID("SHA256")))});}
   static SignedUpdateDocument Doc(){return new SignedUpdateDocument{schema=1,issued=now-60,expires=now+86400,release=Release()};}
   static SignedUpdateDocument Parse(byte[] bytes){return SignedUpdateFeed.Parse(bytes,rsa.ToXmlString(false),DateTime.UtcNow);}

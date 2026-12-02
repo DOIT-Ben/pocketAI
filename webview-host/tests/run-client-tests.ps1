@@ -4,10 +4,10 @@ $source=Split-Path -Parent $PSScriptRoot
 if(-not $CandidateDirectory){$CandidateDirectory=Join-Path $source 'dist'}
 if(Test-Path -LiteralPath $OutputDirectory){throw 'Choose a new client QA directory'}
 $dir=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
-foreach($name in @('DeepSeek-Reflex.exe','DeepSeek-Reflex.exe.config','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','icon.ico')){
+foreach($name in @('pocketAI.exe','pocketAI.exe.config','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','icon.ico')){
     Copy-Item -LiteralPath (Join-Path $CandidateDirectory $name) -Destination $dir
 }
-$app=Join-Path $dir 'DeepSeek-Reflex.exe'
+$app=Join-Path $dir 'pocketAI.exe'
 $driver=Join-Path $dir 'ClientSwitchTests.exe'
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $oldLib=$env:LIB

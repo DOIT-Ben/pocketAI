@@ -11,22 +11,29 @@ Unicode true
 !ifndef OUTPUT_FILE
   !error "OUTPUT_FILE is required"
 !endif
+!ifndef UNINSTALLER_OUT
+  !error "UNINSTALLER_OUT is required"
+!endif
+!uninstfinalize 'copy /Y "%1" "${UNINSTALLER_OUT}" >nul' = 0
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex"
+Var AppExe
 
 ; Modern UI macros set their own icon during page generation. Configure
 ; those sources as well so they cannot replace the Reflex executable icon.
 !define MUI_ICON "${PAYLOAD_DIR}\icon.ico"
 !define MUI_UNICON "${PAYLOAD_DIR}\icon.ico"
-Name "DeepSeek-Reflex ${APP_VERSION}"
+Name "pocketAI ${APP_VERSION}"
 OutFile "${OUTPUT_FILE}"
-InstallDir "$LOCALAPPDATA\Programs\DeepSeek-Reflex"
+InstallDir "$LOCALAPPDATA\Programs\pocketAI"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 CRCCheck on
 Icon "${PAYLOAD_DIR}\icon.ico"
 UninstallIcon "${PAYLOAD_DIR}\icon.ico"
 VIProductVersion "${APP_VERSION}.0"
-VIAddVersionKey "ProductName" "DeepSeek-Reflex"
-VIAddVersionKey "FileDescription" "DeepSeek-Reflex installer"
+VIAddVersionKey "ProductName" "pocketAI"
+VIAddVersionKey "FileDescription" "pocketAI installer"
 VIAddVersionKey "FileVersion" "${APP_VERSION}.0"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 DOIT-Ben and contributors"
@@ -36,7 +43,8 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 DOIT-Ben and contributors"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\DeepSeek-Reflex.exe"
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchPocketAI
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -72,14 +80,22 @@ Function .onInit
   SetRegView 64
 FunctionEnd
 
-Section "DeepSeek-Reflex (必需 / required)"
+Function LaunchPocketAI
+  Exec '"$INSTDIR\$AppExe"'
+FunctionEnd
+
+Section "pocketAI (必需 / required)"
   SectionIn RO
   ; A still-running copy would hold the single-instance mutex, so a launch
   ; after setup would exit silently. Check the current install and the
   ; pre-rename legacy copies alike.
+  StrCpy $AppExe "pocketAI.exe"
+  IfFileExists "$INSTDIR\pocketAI.exe" check_current 0
   IfFileExists "$INSTDIR\DeepSeek-Reflex.exe" 0 check_legacy_float
+  StrCpy $AppExe "DeepSeek-Reflex.exe"
+check_current:
   ClearErrors
-  FileOpen $0 "$INSTDIR\DeepSeek-Reflex.exe" a
+  FileOpen $0 "$INSTDIR\$AppExe" a
   IfErrors install_busy
   FileClose $0
 check_legacy_float:
@@ -102,41 +118,47 @@ install_busy:
 install_files:
   SetOutPath "$INSTDIR"
   SetOverwrite on
-  File /r "${PAYLOAD_DIR}\*"
+  File /r /x pocketAI.exe /x pocketAI.exe.config "${PAYLOAD_DIR}\*"
+  File "/oname=$AppExe" "${PAYLOAD_DIR}\pocketAI.exe"
+  File "/oname=$AppExe.config" "${PAYLOAD_DIR}\pocketAI.exe.config"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateDirectory "$SMPROGRAMS\DeepSeek-Reflex"
-  CreateShortcut "$SMPROGRAMS\DeepSeek-Reflex\DeepSeek-Reflex.lnk" "$INSTDIR\DeepSeek-Reflex.exe"
-  StrCpy $0 "$SMPROGRAMS\DeepSeek-Reflex\DeepSeek-Reflex.lnk"
-  Call RegisterTaskbarShortcut
   ; Keep pre-rename program files. The chosen install directory may be the
   ; old directory or one of its descendants, and it may contain user files.
   ; Automatic legacy cleanup requires a separate, exact migration policy.
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "DisplayName" "DeepSeek-Reflex"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "DisplayVersion" "${APP_VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "Publisher" "DOIT-Ben and contributors"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "QuietUninstallString" '$\"$INSTDIR\uninstall.exe$\" /S'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "DisplayIcon" "$INSTDIR\DeepSeek-Reflex.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "URLInfoAbout" "https://github.com/DOIT-Ben/DeepSeek-Reflex"
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex" "NoRepair" 1
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "pocketAI"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "DOIT-Ben and contributors"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '$\"$INSTDIR\uninstall.exe$\" /S'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\$AppExe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/DOIT-Ben/pocketAI"
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ExecWait '"$INSTDIR\$AppExe" --refresh-install' $1
+  StrCmp $1 0 install_shortcut
+  MessageBox MB_OK|MB_ICONSTOP "Shortcut migration failed / 快捷方式迁移尚未完成，下次启动时会重试。" /SD IDOK
+install_shortcut:
+  CreateDirectory "$SMPROGRAMS\pocketAI"
+  CreateShortcut "$SMPROGRAMS\pocketAI\pocketAI.lnk" "$INSTDIR\$AppExe"
+  StrCpy $0 "$SMPROGRAMS\pocketAI\pocketAI.lnk"
+  Call RegisterTaskbarShortcut
 SectionEnd
 
 Section /o "桌面快捷方式 / Desktop shortcut"
-  CreateShortcut "$DESKTOP\DeepSeek-Reflex.lnk" "$INSTDIR\DeepSeek-Reflex.exe"
-  StrCpy $0 "$DESKTOP\DeepSeek-Reflex.lnk"
+  CreateShortcut "$DESKTOP\pocketAI.lnk" "$INSTDIR\$AppExe"
+  StrCpy $0 "$DESKTOP\pocketAI.lnk"
   Call RegisterTaskbarShortcut
 SectionEnd
 
 Section /o "登录后驻留托盘 / Start on sign-in"
-  CreateShortcut "$SMSTARTUP\DeepSeek-Reflex.lnk" "$INSTDIR\DeepSeek-Reflex.exe" "--background"
-  StrCpy $0 "$SMSTARTUP\DeepSeek-Reflex.lnk"
+  CreateShortcut "$SMSTARTUP\pocketAI.lnk" "$INSTDIR\$AppExe" "--background"
+  StrCpy $0 "$SMSTARTUP\pocketAI.lnk"
   Call RegisterTaskbarShortcut
 SectionEnd
 
 Function RegisterTaskbarShortcut
-  ExecWait '"$INSTDIR\DeepSeek-Reflex.exe" "--register-shortcut=$0"' $1
+  ExecWait '"$INSTDIR\$AppExe" "--register-shortcut=$0"' $1
   StrCmp $1 0 registered
   MessageBox MB_OK|MB_ICONSTOP "Shortcut registration failed / 快捷方式注册失败，请重试安装。" /SD IDOK
   SetErrorLevel 1
@@ -147,9 +169,13 @@ FunctionEnd
 Function un.onInit
   SetShellVarContext current
   SetRegView 64
+  StrCpy $AppExe "pocketAI.exe"
+  IfFileExists "$INSTDIR\pocketAI.exe" uninstall_current 0
   IfFileExists "$INSTDIR\DeepSeek-Reflex.exe" 0 uninstall_ready
+  StrCpy $AppExe "DeepSeek-Reflex.exe"
+uninstall_current:
   ClearErrors
-  FileOpen $0 "$INSTDIR\DeepSeek-Reflex.exe" a
+  FileOpen $0 "$INSTDIR\$AppExe" a
   IfErrors uninstall_busy
   FileClose $0
   Return
@@ -162,12 +188,17 @@ FunctionEnd
 
 Section "Uninstall"
   !include "${PAYLOAD_DIR}\..\uninstall-files.nsh"
+  Delete "$INSTDIR\$AppExe"
+  Delete "$INSTDIR\$AppExe.config"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\DeepSeek-Reflex\DeepSeek-Reflex.lnk"
-  RMDir "$SMPROGRAMS\DeepSeek-Reflex"
-  Delete "$DESKTOP\DeepSeek-Reflex.lnk"
-  Delete "$SMSTARTUP\DeepSeek-Reflex.lnk"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex"
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+    Delete "$SMPROGRAMS\pocketAI\pocketAI.lnk"
+    RMDir "$SMPROGRAMS\pocketAI"
+    Delete "$DESKTOP\pocketAI.lnk"
+    Delete "$SMSTARTUP\pocketAI.lnk"
+    DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ${EndIf}
   ; Never delete the APPDATA preferences / WebView2 profile, or recurse through user files.
 SectionEnd

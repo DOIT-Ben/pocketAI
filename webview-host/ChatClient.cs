@@ -10,13 +10,23 @@ namespace DeepSeekFloat
     {
         internal static readonly ChatClient DeepSeek = new ChatClient("deepseek", "DeepSeek", "https://chat.deepseek.com/", "deepseek.com", "textarea#chat-input,textarea[placeholder*=\"发送消息\"],#chat-input[contenteditable=true]", true);
         internal static readonly ChatClient Doubao = new ChatClient("doubao", "豆包", "https://www.doubao.com/chat/", "doubao.com", "textarea[data-testid=\"chat_input_input\"]", true);
-        internal static readonly ChatClient Qianwen = new ChatClient("qianwen", "千问", "https://www.qianwen.com/", "qianwen.com", "[contenteditable=true][role=textbox][data-slate-editor=true]", false);
-        internal static readonly ChatClient Kimi = new ChatClient("kimi", "Kimi", "https://www.kimi.com/", "kimi.com", ".chat-input-editor[contenteditable=true][role=textbox]", false);
+        internal static readonly ChatClient Qianwen = new ChatClient("qianwen", "千问", "https://www.qianwen.com/", "qianwen.com", "[contenteditable=true][role=textbox][data-slate-editor=true]", true);
+        internal static readonly ChatClient Kimi = new ChatClient("kimi", "Kimi", "https://www.kimi.com/", "kimi.com", ".chat-input-editor[contenteditable=true][role=textbox]", true);
         internal static readonly ChatClient[] All = { DeepSeek, Doubao, Qianwen, Kimi };
 
         internal readonly string Id, Name, Domain, EditorSelector;
         internal readonly Uri Home;
         internal readonly bool SupportsModes;
+        internal string NewChatSelector
+        {
+            get {
+                if(this==Doubao)return "[data-testid=create_conversation_button]";
+                if(this==Kimi)return "a[data-testid=sidebar-new-chat]";
+                if(this==Qianwen)return "[data-testid=new-chat],[aria-label='新建对话'],[title='新建会话']";
+                return "[aria-label='开启新对话'],[aria-label='新建对话'],[data-testid=new-chat]";
+            }
+        }
+        internal bool RichEditor {get{return this==Qianwen||this==Kimi;}}
 
         private ChatClient(string id, string name, string home, string domain, string editor, bool supportsModes)
         {
@@ -76,6 +86,13 @@ namespace DeepSeekFloat
                 ? uri.GetLeftPart(UriPartial.Path) : Home.AbsoluteUri;
         }
 
+        internal Uri Continuation(string source)
+        {
+            Uri uri;
+            return Uri.TryCreate(source,UriKind.Absolute,out uri)&&IsConversation(uri)&&uri.AbsolutePath!=Home.AbsolutePath
+                ? new Uri(uri.GetLeftPart(UriPartial.Path)):null;
+        }
+
         internal void RememberPage(Uri uri)
         {
             if (IsConversation(uri)) Preferences.Write(LastPageFile, uri.GetLeftPart(UriPartial.Path));
@@ -88,7 +105,7 @@ namespace DeepSeekFloat
             get {
                 if (this == Qianwen)
                     return "e=>{const copy=e.cloneNode(true);copy.querySelectorAll('[data-slate-placeholder],[data-slate-zero-width]').forEach(n=>n.remove());return !!(copy.textContent.length||copy.querySelector('img,[contenteditable=false],[data-slate-void]'));}";
-                return "e=>e.value!==undefined ? e.value.length>0 : !!(e.textContent.length||e.querySelector('img,[contenteditable=false]'))";
+                return "e=>e.tagName==='TEXTAREA' ? e.value.length>0 : !!(e.textContent.length||e.querySelector('img,[contenteditable=false]'))";
             }
         }
 

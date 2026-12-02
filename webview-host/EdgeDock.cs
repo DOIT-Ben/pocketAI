@@ -52,14 +52,14 @@ namespace DeepSeekFloat {
         internal EdgeDockTab(DockSide dockSide,float dpiScale,Icon icon) {
             side=dockSide;scale=dpiScale;appIcon=icon;
             FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
-            ShowInTaskbar=false;AutoScaleMode=AutoScaleMode.None;Text="DeepSeek-Reflex";
+            ShowInTaskbar=false;AutoScaleMode=AutoScaleMode.None;Text=Brand.Name;
             BackColor=PanelTheme.Back;Cursor=Cursors.Hand;
-            AccessibleName="展开 DeepSeek-Reflex";
+            AccessibleName="展开 "+Brand.Name;
             int width=Dip(DockGeometry.TabWidthDip),height=Dip(DockGeometry.TabHeightDip);
             Size=new Size(width,height);MinimumSize=Size;MaximumSize=Size;
             MouseEnter+=delegate{hover=true;Invalidate();};
             MouseLeave+=delegate{hover=false;Invalidate();};
-            var tabTips=new ToolTip();tabTips.SetToolTip(this,"点击展开 DeepSeek-Reflex，按唤起键同样有效");
+            var tabTips=new ToolTip();tabTips.SetToolTip(this,"点击展开 "+Brand.Name+"，按唤起键同样有效");
             Click+=delegate{if(ActivateRequested!=null)ActivateRequested(this,EventArgs.Empty);};
             Paint+=PaintTab;
         }

@@ -13,6 +13,9 @@ namespace DeepSeekFloat {
         [DataMember] public string Id,Target,Zip,ZipHash,Version,OldHash,Worker,WorkerHash;
         [DataMember] public int Parent;
         [DataMember] public long ParentStart;
+        // Omitted by the v1.1.2 worker. Its own recovery worker still reads that record.
+        [DataMember(EmitDefaultValue=false)] public string Executable;
+        [DataMember(EmitDefaultValue=false)] public bool ManageUninstaller;
     }
     [DataContract] internal sealed class UpdateItem {
         [DataMember] public string Name,OldHash,NewHash;
@@ -28,7 +31,7 @@ namespace DeepSeekFloat {
     internal static class UpdateTransaction {
         internal const string HostMutex=@"Local\DeepSeek-Reflex.Host";
         internal const string BarrierMutex=@"Local\DeepSeek-Reflex.Update";
-        internal const string Exe="DeepSeek-Reflex.exe";
+        internal const string UninstallKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex";
         internal static string TaskRoot {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeepSeek-Reflex","updates");}}
         internal static Action<string> TestHook=null;
         internal static void Hook(string name){if(TestHook!=null)TestHook(name);}
@@ -51,6 +54,16 @@ namespace DeepSeekFloat {
         internal static string TransactionRoot(UpdatePlan p){return Path.Combine(p.Target,".update-"+p.Id);}
         internal static string Signal(string plan,string name){return Path.Combine(Path.GetDirectoryName(plan),name);}
         internal static string Active(string target){return Path.Combine(target,".reflex-update.json");}
+        private static string Executable(UpdatePlan plan){return plan.Executable??Brand.LegacyExecutable;}
+        internal static string InstalledName(string name,string exe) {
+            if(name==Brand.Executable)return exe;
+            if(name==Brand.Executable+".config")return exe+".config";
+            return name;
+        }
+        private static string[] Managed(UpdatePlan plan) {
+            return UpdatePackage.Managed.Where(name=>plan.ManageUninstaller||name!=UpdatePackage.Uninstaller)
+                .Select(name=>InstalledName(name,Executable(plan))).ToArray();
+        }
         internal static UpdatePlan Validate(string planPath) {
             var p=Read<UpdatePlan>(planPath);Guid id;
             if(p==null||!Guid.TryParseExact(p.Id,"N",out id)||p.Target==null||p.Worker==null||p.Zip==null||!UpdateFeed.ValidHash(p.OldHash)||!UpdateFeed.ValidHash(p.WorkerHash)||!UpdateFeed.ValidHash(p.ZipHash))throw new InvalidDataException("更新计划无效。");
@@ -62,20 +75,22 @@ namespace DeepSeekFloat {
             }
             string roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData).TrimEnd(Path.DirectorySeparatorChar)+"\\";
             if(target.StartsWith(roaming,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("不能更新个人资料目录。");
-            if(Path.GetFileName(task)!=p.Id||Path.GetFileName(planPath)!="plan.json"||p.Worker!=Path.Combine(task,Exe)||p.Zip!=Path.Combine(task,"package.zip")||task.StartsWith(target.TrimEnd(Path.DirectorySeparatorChar)+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("任务位置无效。");
+            if(!Brand.IsExecutable(Executable(p))||p.ManageUninstaller&&p.Executable==null||Path.GetFileName(task)!=p.Id||Path.GetFileName(planPath)!="plan.json"||p.Worker!=Path.Combine(task,Executable(p))||p.Zip!=Path.Combine(task,"package.zip")||task.StartsWith(target.TrimEnd(Path.DirectorySeparatorChar)+"\\",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("任务位置无效。");
             UpdatePackage.NoLinks(target);UpdatePackage.NoLinks(task);
             if(!string.Equals(UpdateFeed.Hash(p.Worker),p.WorkerHash,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("更新器校验失败。");
-            foreach(var name in UpdatePackage.Managed) {string path=Path.Combine(target,name);UpdatePackage.NoLinks(path);if(Directory.Exists(path))throw new InvalidDataException("程序文件与目录冲突。");}
+            foreach(var name in Managed(p)) {string path=Path.Combine(target,name);UpdatePackage.NoLinks(path);if(Directory.Exists(path))throw new InvalidDataException("程序文件与目录冲突。");}
             return p;
         }
-        internal static UpdatePlan CreatePlan(string zip,string version,string zipHash,string target,string workerSource) {
+        internal static UpdatePlan CreatePlan(string zip,string version,string zipHash,string target,string workerSource,string exe) {
+            if(!Brand.IsExecutable(exe))throw new InvalidDataException("不支持此程序文件名，无法原位更新。");
             string id=Guid.NewGuid().ToString("N"),dir=Path.Combine(TaskRoot,id);UpdatePackage.NoLinks(dir);Directory.CreateDirectory(dir);
-            foreach(string name in new[]{Exe,Exe+".config","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll"}) {
+            foreach(string name in new[]{exe,exe+".config","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.WinForms.dll","WebView2Loader.dll"}) {
                 string from=Path.Combine(workerSource,name);if(File.Exists(from))CopyDurable(from,Path.Combine(dir,name));
             }
             CopyDurable(zip,Path.Combine(dir,"package.zip"));
             using(var process=Process.GetCurrentProcess()) {
-                var plan=new UpdatePlan{Id=id,Target=Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar),Zip=Path.Combine(dir,"package.zip"),ZipHash=zipHash,Version=version,OldHash=UpdateFeed.Hash(Path.Combine(target,Exe)),Worker=Path.Combine(dir,Exe),Parent=process.Id,ParentStart=process.StartTime.ToUniversalTime().Ticks};
+                var plan=new UpdatePlan{Id=id,Target=Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar),Zip=Path.Combine(dir,"package.zip"),ZipHash=zipHash,Version=version,OldHash=UpdateFeed.Hash(Path.Combine(target,exe)),Worker=Path.Combine(dir,exe),Executable=exe,Parent=process.Id,ParentStart=process.StartTime.ToUniversalTime().Ticks};
+                using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey))plan.ManageUninstaller=MatchesInstall(key,plan.Target);
                 plan.WorkerHash=UpdateFeed.Hash(plan.Worker);Write(Path.Combine(dir,"plan.json"),plan);return plan;
             }
         }
@@ -115,16 +130,24 @@ namespace DeepSeekFloat {
             j.State=ok?"RolledBack":"RecoveryRequired";SaveJournal(root,j);return ok;
         }
         private static bool Restart(UpdatePlan p,string expected) {
-            try{string exe=Path.Combine(p.Target,Exe);if(CurrentHash(exe)!=expected)return false;using(var process=Start(exe,"")){return process!=null;}}catch(Exception){return false;}
+            try{string exe=Path.Combine(p.Target,Executable(p));if(CurrentHash(exe)!=expected)return false;using(var process=Start(exe,"")){return process!=null;}}catch(Exception){return false;}
         }
-        private static void SyncVersion(UpdatePlan p) {
-            using(var key=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex",true)) {
-                SyncVersionIfMatched(key,p.Target,p.Version);
+        internal static void SyncShell(string target,string version,string exe) {
+            using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey,true)) {
+                SyncShellIfMatched(key,target,version,exe);
             }
         }
-        internal static void SyncVersionIfMatched(RegistryKey key,string target,string version) {
-            if(key==null)return;var location=key.GetValue("InstallLocation") as string;
-            if(location!=null&&string.Equals(Path.GetFullPath(location).TrimEnd(Path.DirectorySeparatorChar),target.TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))key.SetValue("DisplayVersion",version,RegistryValueKind.String);
+        private static bool MatchesInstall(RegistryKey key,string target) {
+            var location=key==null?null:key.GetValue("InstallLocation") as string;
+            return !string.IsNullOrEmpty(location)&&string.Equals(Path.GetFullPath(location).TrimEnd(Path.DirectorySeparatorChar),target.TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase);
+        }
+        internal static void SyncShellIfMatched(RegistryKey key,string target,string version,string exe) {
+            if(!MatchesInstall(key,target))return;
+            string fullExe=Path.Combine(target,exe);
+            ShellIdentity.MigrateInstalledShortcuts(fullExe);
+            foreach(var value in new[]{new[]{ "DisplayVersion",version },new[]{ "DisplayName",Brand.PocketName },new[]{ "DisplayIcon",fullExe },new[]{ "URLInfoAbout",Brand.Repository }}) {
+                if(!Equals(key.GetValue(value[0]),value[1]))key.SetValue(value[0],value[1],RegistryValueKind.String);
+            }
         }
         internal static int Run(string planPath,bool recover,int recoveryPid=0,long recoveryTicks=0) {
             UpdatePlan p=null;UpdateJournal journal=null;Mutex barrier=null,host=null;bool ownBarrier=false,ownHost=false,parentExited=false,activated=false;
@@ -132,20 +155,26 @@ namespace DeepSeekFloat {
                 p=Validate(planPath);
                 if(!string.Equals(Process.GetCurrentProcess().MainModule.FileName,p.Worker,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("更新器位置不匹配。");
                 barrier=new Mutex(false,BarrierMutex);try{ownBarrier=barrier.WaitOne(0);}catch(AbandonedMutexException){ownBarrier=true;}if(!ownBarrier)throw new IOException("另一个更新正在进行。");
-                string root=TransactionRoot(p),targetExe=Path.Combine(p.Target,Exe);
+                string exe=Executable(p),root=TransactionRoot(p),targetExe=Path.Combine(p.Target,exe);
+                var managed=Managed(p);
                 using(var parent=Parent(recover?recoveryPid:p.Parent,recover?recoveryTicks:p.ParentStart,targetExe)) {
                     if(recover) {
                         var pointer=Read<UpdatePointer>(Active(p.Target));if(pointer.Plan!=planPath||pointer.Hash!=UpdateFeed.Hash(planPath))throw new InvalidDataException("恢复计划不匹配。");activated=true;
-                        journal=Read<UpdateJournal>(Path.Combine(root,"journal.json"));ValidateJournal(journal);
+                        journal=Read<UpdateJournal>(Path.Combine(root,"journal.json"));ValidateJournal(journal,managed);
                         Write(Signal(planPath,"recovery-ready"),recoveryPid.ToString()+":"+recoveryTicks);
                         if(!WaitExit(parent,planPath,30000))throw new IOException("恢复启动进程未退出。");parentExited=true;
                     } else {
-                        if(File.Exists(Active(p.Target))||Directory.Exists(root)||CurrentHash(targetExe)!=p.OldHash)throw new InvalidDataException("安装已变化或有未完成的更新。");
-                        var oldVersion=UpdateFeed.ParseVersion(FileVersionInfo.GetVersionInfo(targetExe).ProductVersion);UpdatePackage.VerifyBrand(targetExe,oldVersion);
+                        if(p.Executable==null||File.Exists(Active(p.Target))||Directory.Exists(root)||CurrentHash(targetExe)!=p.OldHash)throw new InvalidDataException("安装已变化或有未完成的更新。");
+                        using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey))if(p.ManageUninstaller&&!MatchesInstall(key,p.Target))throw new InvalidDataException("应用安装登记已变化。");
+                        var oldVersion=UpdateFeed.ParseVersion(FileVersionInfo.GetVersionInfo(targetExe).ProductVersion);UpdatePackage.VerifyBrand(targetExe,oldVersion,exe==Brand.LegacyExecutable);
                         if(UpdateFeed.ParseVersion(p.Version)<=oldVersion)throw new InvalidDataException("不能降级更新。");
                         Directory.CreateDirectory(root);string staging=Path.Combine(root,"staging"),backup=Path.Combine(root,"backup");Directory.CreateDirectory(backup);
                         UpdatePackage.Extract(p.Zip,staging,UpdateFeed.ParseVersion(p.Version),p.ZipHash);
-                        journal=new UpdateJournal{State="Prepared",Items=UpdatePackage.Managed.Select(name=>new UpdateItem{Name=name,OldHash=CurrentHash(Path.Combine(p.Target,name)),NewHash=CurrentHash(Path.Combine(staging,name))}).ToArray()};
+                        if(exe!=Brand.Executable) {
+                            File.Move(Path.Combine(staging,Brand.Executable),Path.Combine(staging,exe));
+                            File.Move(Path.Combine(staging,Brand.Executable+".config"),Path.Combine(staging,exe+".config"));
+                        }
+                        journal=new UpdateJournal{State="Prepared",Items=managed.Select(name=>new UpdateItem{Name=name,OldHash=CurrentHash(Path.Combine(p.Target,name)),NewHash=CurrentHash(Path.Combine(staging,name))}).ToArray()};
                         foreach(var item in journal.Items)if(item.OldHash!=null){CopyDurable(Path.Combine(p.Target,item.Name),Path.Combine(backup,item.Name));if(CurrentHash(Path.Combine(backup,item.Name))!=item.OldHash)throw new IOException("备份期间文件变化。");}
                         SaveJournal(root,journal);Write(Active(p.Target),new UpdatePointer{Plan=planPath,Hash=UpdateFeed.Hash(planPath)});activated=true;
                         Write(Signal(planPath,"ready"),"ready");Hook("ready");
@@ -155,9 +184,10 @@ namespace DeepSeekFloat {
                 host=new Mutex(false,HostMutex);try{ownHost=host.WaitOne(0);}catch(AbandonedMutexException){ownHost=true;}
                 if(!ownHost)throw new IOException("另一个主程序正在运行，未替换文件。");
                 if(recover) {
-                    if(journal.State=="Committed"){ClearActive(p,planPath);activated=false;Write(Signal(planPath,"result"),"更新已安装。");}
-                    else if(Rollback(p,journal)){ClearActive(p,planPath);activated=false;Write(Signal(planPath,"result"),"上次更新中断，已恢复旧版。");}
-                    else throw new IOException("恢复未完成，备份已保留。");
+                    if(journal.State!="Committed") {
+                        if(!Rollback(p,journal))throw new IOException("恢复未完成，备份已保留。");
+                        ClearActive(p,planPath);activated=false;Write(Signal(planPath,"result"),"上次更新中断，已恢复旧版。");
+                    }
                 } else {
                     journal.State="Applying";SaveJournal(root,journal);
                     foreach(var item in journal.Items) {
@@ -167,8 +197,15 @@ namespace DeepSeekFloat {
                         if(CurrentHash(Path.Combine(p.Target,item.Name))!=item.NewHash)throw new IOException("写入校验失败。");Hook("after:"+item.Name);
                     }
                     UpdatePackage.VerifyBrand(targetExe,UpdateFeed.ParseVersion(p.Version));journal.State="Committed";SaveJournal(root,journal);Hook("committed");
-                    ClearActive(p,planPath);activated=false;string result="更新已安装。";
-                    try{SyncVersion(p);}catch(Exception){result+="系统版本登记未同步。";}Write(Signal(planPath,"result"),result);
+                }
+                if(journal.State=="Committed") {
+                    string result="更新已安装。";
+                    if(p.Executable!=null) {
+                        if(CurrentHash(targetExe)!=journal.Items.Last().NewHash)throw new InvalidDataException("更新后启动文件的校验不匹配。");
+                        UpdatePackage.VerifyBrand(targetExe,UpdateFeed.ParseVersion(p.Version));
+                        try{SyncShell(p.Target,p.Version,exe);}catch(Exception){result+="系统版本登记未同步，将在下次启动时重试。";}
+                    }
+                    ClearActive(p,planPath);activated=false;Write(Signal(planPath,"result"),result);
                 }
                 if(ownHost){host.ReleaseMutex();ownHost=false;}if(host!=null){host.Dispose();host=null;}
                 if(ownBarrier){barrier.ReleaseMutex();ownBarrier=false;}if(barrier!=null){barrier.Dispose();barrier=null;}
@@ -189,9 +226,9 @@ namespace DeepSeekFloat {
                 if(restored)Restart(p,p.OldHash);return 1;
             } finally {if(ownHost)host.ReleaseMutex();if(ownBarrier)barrier.ReleaseMutex();if(host!=null)host.Dispose();if(barrier!=null)barrier.Dispose();}
         }
-        private static void ValidateJournal(UpdateJournal j) {
-            if(j==null||j.Items==null||j.Items.Length!=UpdatePackage.Managed.Length)throw new InvalidDataException("恢复记录无效。");
-            for(int i=0;i<j.Items.Length;i++){var item=j.Items[i];if(item==null||item.Name!=UpdatePackage.Managed[i]||!UpdateFeed.ValidHash(item.NewHash)||(item.OldHash!=null&&!UpdateFeed.ValidHash(item.OldHash)))throw new InvalidDataException("恢复文件记录无效。");}
+        private static void ValidateJournal(UpdateJournal j,string[] managed) {
+            if(j==null||j.Items==null||j.Items.Length!=managed.Length)throw new InvalidDataException("恢复记录无效。");
+            for(int i=0;i<j.Items.Length;i++){var item=j.Items[i];if(item==null||item.Name!=managed[i]||!UpdateFeed.ValidHash(item.NewHash)||(item.OldHash!=null&&!UpdateFeed.ValidHash(item.OldHash)))throw new InvalidDataException("恢复文件记录无效。");}
         }
         internal static bool Bootstrap(string target) {
             if(BarrierActive())return true;string active=Active(target);if(!File.Exists(active))return false;
@@ -205,7 +242,7 @@ namespace DeepSeekFloat {
                     while(timer.ElapsedMilliseconds<5000&&!child.HasExited){if(File.Exists(ready)&&Read<string>(ready)==identity){accepted=true;break;}Thread.Sleep(40);}
                     if(!accepted)throw new IOException("恢复程序未确认交接。");
                 }
-            }catch(Exception){System.Windows.Forms.MessageBox.Show("上次更新尚未恢复，已保留程序备份。请勿删除安装目录中的 .update 文件夹。","DeepSeek-Reflex 更新恢复");}return true;
+            }catch(Exception){System.Windows.Forms.MessageBox.Show("上次更新尚未恢复，已保留程序备份。请勿删除安装目录中的 .update 文件夹。",Brand.Name+" 更新恢复");}return true;
         }
     }
 }

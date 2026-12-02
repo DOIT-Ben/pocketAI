@@ -1,6 +1,6 @@
 # Reflex 官网小窗 · DSH 插件试用版
 
-本目录属于 DeepSeek-Reflex 仓库，可作为独立 DSH bundle 安装，不另建项目、不修改 DSH 源码、不复制小窗实现。
+本目录属于 pocketAI 仓库，可作为独立 DSH bundle 安装，不另建项目、不修改 DSH 源码、不复制小窗实现。
 
 当前是 **0.2.0 本地开发原型**，不是已发布插件。它在输入框原有工具行增加 `Reflex ▾`，复用小窗的普通、翻译、解释、理解提问、润色、总结六种模式。菜单关闭时不占额外高度。
 
@@ -25,12 +25,12 @@
 
 支持 DSH `0.1.5-rc.2` 及其后兼容版本。已在本机原有 `0.1.5-rc.2` 程序的隔离数据目录中安装，并验证真实页面入口、六种模式、小窗唤起、手动预览回填与草稿冲突保护；另有 `0.2.1-alpha.1` checkout 现有构建产物的宿主挂载证据。声明版本范围不是所有版本均已验收。系统剪贴板权限和官网登录后的完整往返仍待实测。
 
-先正常安装 [DeepSeek-Reflex](https://github.com/DOIT-Ben/DeepSeek-Reflex/releases/latest)，按官网流程登录。默认定位 `%LOCALAPPDATA%\Programs\DeepSeek-Reflex\DeepSeek-Reflex.exe`；ZIP 用户可在 **启动 DSH 的环境**中设置 `REFLEX_EXECUTABLE` 为真实 `DeepSeek-Reflex.exe` 的绝对路径。升级前的 `DeepSeekFloat.exe` 仍可作为该变量的值。插件不会安装或替换小窗。
+先正常安装 [pocketAI](https://github.com/DOIT-Ben/pocketAI/releases/latest)，按所选官网的流程登录。插件查找 \`%LOCALAPPDATA%\Programs\pocketAI\pocketAI.exe\` 和原位升级的旧路径。自定义安装或 ZIP 用户可在启动 DSH 的环境中将 \`REFLEX_EXECUTABLE\` 设为程序的绝对路径。
 
 在终端执行以下命令，`web` 必须替换为实际运行 HTTP 页面的 profile 名称：
 
 ```powershell
-dsh plugin --profile web add "E:\desktop\AI\11_Products\prod\DeepSeek-Reflex\plugins\dsh-reflex"
+dsh plugin --profile web add ".\plugins\dsh-reflex"
 ```
 
 然后正常重启对应 DSH 入口并刷新页面，检查插件已启用和输入工具行的 `Reflex ▾`。旧版插件列表可能显示 `include:reflex-window`。入口需要先选工作区，建立草稿会话后才出现。本轮安装在隔离数据目录的 web profile 中，没有向原个人 profile 安装插件；卸载可使用 DSH 插件管理界面移除该 bundle。
@@ -46,7 +46,7 @@ dsh plugin --profile web add "E:\desktop\AI\11_Products\prod\DeepSeek-Reflex\plu
 ## 开发与验证
 
 ```powershell
-cd E:\desktop\AI\11_Products\prod\DeepSeek-Reflex\plugins\dsh-reflex
+cd .\plugins\dsh-reflex
 npm ci --ignore-scripts
 npm run build
 npm test

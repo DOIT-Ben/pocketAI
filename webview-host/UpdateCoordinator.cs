@@ -33,7 +33,8 @@ namespace DeepSeekFloat {
         internal virtual void Verify(UpdateRelease release,string path){UpdatePackage.Extract(path,path+".verified",release.Version,release.Asset.digest.Substring(7));}
         internal virtual UpdateHandoff Prepare(UpdateRelease release,string path) {
             string install=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
-            var plan=UpdateTransaction.CreatePlan(path,release.Version.ToString(),release.Asset.digest.Substring(7),install,install);
+            string executable=Path.GetFileName(System.Reflection.Assembly.GetEntryAssembly().Location);
+            var plan=UpdateTransaction.CreatePlan(path,release.Version.ToString(),release.Asset.digest.Substring(7),install,install,executable);
             string planPath=UpdateTransaction.PlanPath(plan);
             // One bounded local receipt, read at next launch. No user preferences
             // or browser profile is part of the worker protocol.

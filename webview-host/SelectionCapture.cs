@@ -13,15 +13,17 @@ namespace DeepSeekFloat
     internal sealed class SelectionResult
     {
         internal string Text, Error, Method;
+        internal bool NoSelection;
         internal static SelectionResult Fail(string error) { return new SelectionResult { Error=error }; }
     }
     internal static class SelectionCapture
     {
         internal const int Limit=20000;
-        private static int automationBusy;
+        private static int automationBusy, clipboardBusy;
         private static SelectionResult Validate(string text, string method)
         {
-            if (string.IsNullOrWhiteSpace(text)) return SelectionResult.Fail("没有取到文字。请先选中文字，再按取词快捷键。");
+            if(string.IsNullOrWhiteSpace(text))
+                return new SelectionResult { NoSelection=true, Error="没有取到文字。请先选中文字，再按取词快捷键。" };
             if (text.Length>Limit) return SelectionResult.Fail("这段文字太长，请选择不超过 20,000 字的内容。");
             return new SelectionResult { Text=text, Method=method };
         }
@@ -73,17 +75,30 @@ namespace DeepSeekFloat
             var task=Task.Run(delegate {
                 try {
                     var focused=AutomationElement.FocusedElement;
-                    if(focused!=null && focused.Current.IsPassword) return null;
-                    SelectionResult result=null;
-                    if(focused!=null && focused.Current.ProcessId==(int)pid) result=ReadElement(focused);
-                    if(result!=null && result.Text!=null) return result;
+                    if(focused!=null&&focused.Current.IsPassword)return null;
+                    bool knownFocus=focused!=null&&focused.Current.ProcessId==(int)pid;
+                    var fromFocus=knownFocus?ReadElement(focused):null;
+                    if(fromFocus!=null&&!fromFocus.NoSelection)return fromFocus;
+
                     var atPoint=AutomationElement.FromPoint(new System.Windows.Point(point.X,point.Y));
-                    return atPoint!=null && atPoint.Current.ProcessId==(int)pid ? ReadElement(atPoint) : null;
+                    if(atPoint==null||atPoint.Current.ProcessId!=(int)pid)return null;
+                    var fromPoint=ReadElement(atPoint);
+                    if(fromPoint!=null&&!fromPoint.NoSelection)return fromPoint;
+                    // An empty selection can permit copying. An unverified focus cannot.
+                    if(!knownFocus||!Object.Equals(focused.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty,true),false))
+                        return null;
+                    return new SelectionResult { NoSelection=true };
                 }catch(Exception) { return null; }
                 finally { Interlocked.Exchange(ref automationBusy,0); }
             });
             if(await Task.WhenAny(task,Task.Delay(900))!=task || !SameWindow(source)) return null;
             return await task;
+        }
+        internal static async Task<SelectionResult> CompleteAutomaticAsync(IntPtr source,SelectionResult probe,bool compatibility,Func<bool> current)
+        {
+            if(!current()||!SameWindow(source)||probe==null)return null;
+            if(!compatibility||!probe.NoSelection)return probe;
+            return await CopySelectionAsync(source,current);
         }
         internal static SelectionResult FromClipboard()
         {
@@ -115,38 +130,96 @@ namespace DeepSeekFloat
             }
             return target;
         }
-        internal static async Task<SelectionResult> CopySelectionAsync(IntPtr source)
+        internal static async Task<SelectionResult> CopySelectionAsync(IntPtr source,Func<bool> current=null)
         {
-            DataObject previous;
-            uint before=Native.GetClipboardSequenceNumber(), copied=0;
-            try { previous=Snapshot(); }
-            catch(Exception) { return SelectionResult.Fail("当前剪贴板无法安全保留。请手动复制后，从设置导入。"); }
-            if(!SameWindow(source) || ModifierDown() || Native.GetClipboardSequenceNumber()!=before) return SelectionResult.Fail("取词环境已变化，请重试。");
-            var input=new[]{Native.Key(0x11,false),Native.Key(0x43,false),Native.Key(0x43,true),Native.Key(0x11,true)};
-            if(Native.SendInput(4,input,Marshal.SizeOf(typeof(Native.INPUT)))!=4) return SelectionResult.Fail("此窗口不支持快捷取词，请手动复制后导入。");
+            if(Interlocked.CompareExchange(ref clipboardBusy,1,0)!=0)
+                return SelectionResult.Fail("上一次剪贴板取词尚未结束，请稍后重试。");
+
+            uint before=0,copied=0;
+            DataObject previous=null;
             try {
+                if(!CanCopy(source,current))return SelectionResult.Fail("取词环境已变化，请重试。");
+                before=Native.GetClipboardSequenceNumber();
+                try { previous=Snapshot(); }
+                catch(Exception) { return SelectionResult.Fail("当前剪贴板无法安全保留。请手动复制后，从设置导入。"); }
+                if(!CanCopy(source,current)||Native.GetClipboardSequenceNumber()!=before)
+                    return SelectionResult.Fail("取词环境已变化，请重试。");
+
+                var input=new[]{Native.Key(0x11,false),Native.Key(0x43,false),Native.Key(0x43,true),Native.Key(0x11,true)};
+                if(Native.SendInput(4,input,Marshal.SizeOf(typeof(Native.INPUT)))!=4)
+                    return SelectionResult.Fail("此窗口不支持快捷取词，请手动复制后导入。");
                 for(int i=0;i<25;i++) {
                     await Task.Delay(20);
-                    copied=Native.GetClipboardSequenceNumber();
-                    if(copied!=before&&!CopyOwnedBy(source))return SelectionResult.Fail("剪贴板已被其他应用更新，取词已取消。");
-                    if(!SameWindow(source)) return SelectionResult.Fail("当前窗口已切换，取词已取消。");
-                    if(copied!=before) break;
+                    uint sequence=Native.GetClipboardSequenceNumber();
+                    if(sequence==before)continue;
+                    if(!CopyOwnedBy(source))return SelectionResult.Fail("剪贴板已被其他应用更新，取词已取消。");
+                    copied=sequence;
+                    break;
                 }
-                if(copied==before) return SelectionResult.Fail("没有检测到复制结果。请先选中文字，或手动复制后导入。");
-                return FromClipboard();
+                if(copied==0)return SelectionResult.Fail("没有检测到复制结果。请先选中文字，或手动复制后导入。");
+                if(!SameWindow(source)||(current!=null&&!current()))
+                    return SelectionResult.Fail("当前窗口已切换，取词已取消。");
+                if(Native.GetClipboardSequenceNumber()!=copied||!CopyOwnedBy(source))
+                    return SelectionResult.Fail("剪贴板已被其他应用更新，取词已取消。");
+                var result=FromClipboard();
+                if(Native.GetClipboardSequenceNumber()!=copied||!CopyOwnedBy(source))
+                    return SelectionResult.Fail("剪贴板已被其他应用更新，取词已取消。");
+                return result;
             } finally {
-                if(copied!=0 && copied!=before && Native.GetClipboardSequenceNumber()==copied && CopyOwnedBy(source)) {
-                    try { if(previous==null) Clipboard.Clear(); else Clipboard.SetDataObject(previous,true); }
-                    catch(ExternalException) { }
-                }
+                if(copied!=0&&Native.GetClipboardSequenceNumber()==copied&&CopyOwnedBy(source))
+                    RestoreClipboard(previous);
+                Interlocked.Exchange(ref clipboardBusy,0);
             }
         }
-        private static bool CopyOwnedBy(IntPtr source) {
-            uint expected,actual;
+        internal static async Task<string> WithTemporaryClipboardAsync(DataObject data,Func<bool> current,Func<Func<bool>,Task<string>> paste)
+        {
+            if(!current()||ModifierDown()||Interlocked.CompareExchange(ref clipboardBusy,1,0)!=0)return "busy";
+            uint ownedSequence=0;
+            DataObject previous=null;
+            uint process=(uint)Process.GetCurrentProcess().Id;
+            try {
+                uint before=Native.GetClipboardSequenceNumber();
+                try{previous=Snapshot();}catch(Exception){return "clipboard-unavailable";}
+                if(!current()||ModifierDown()||Native.GetClipboardSequenceNumber()!=before)return "busy";
+                try{Clipboard.SetDataObject(data,true);}catch(ExternalException){return "clipboard-unavailable";}
+                uint sequence=Native.GetClipboardSequenceNumber();
+                if(!ClipboardOwnedBy(process)||sequence==before)return "busy";
+                ownedSequence=sequence;
+                if(!current()||ModifierDown())return "busy";
+                return await paste(delegate {
+                    return current()&&!ModifierDown()&&Native.GetClipboardSequenceNumber()==ownedSequence&&ClipboardOwnedBy(process);
+                });
+            } finally {
+                if(ownedSequence!=0&&Native.GetClipboardSequenceNumber()==ownedSequence&&ClipboardOwnedBy(process))
+                    RestoreClipboard(previous);
+                Interlocked.Exchange(ref clipboardBusy,0);
+            }
+        }
+
+        private static void RestoreClipboard(DataObject previous)
+        {
+            try{if(previous==null)Clipboard.Clear();else Clipboard.SetDataObject(previous,true);}
+            catch(ExternalException){}
+        }
+
+        private static bool CanCopy(IntPtr source,Func<bool> current)
+        {
+            return SameWindow(source)&&!ModifierDown()&&(current==null||current());
+        }
+        private static bool CopyOwnedBy(IntPtr source)
+        {
+            uint expected;
+            if(source==IntPtr.Zero)return false;
+            Native.GetWindowThreadProcessId(source,out expected);
+            return ClipboardOwnedBy(expected);
+        }
+        private static bool ClipboardOwnedBy(uint expected)
+        {
+            uint actual;
             var owner=Native.GetClipboardOwner();
-            if(owner==IntPtr.Zero||source==IntPtr.Zero)return false;
-            Native.GetWindowThreadProcessId(source,out expected);Native.GetWindowThreadProcessId(owner,out actual);
-            return expected!=0&&expected==actual;
+            if(owner==IntPtr.Zero||expected==0)return false;
+            Native.GetWindowThreadProcessId(owner,out actual);
+            return expected==actual;
         }
     }
 }

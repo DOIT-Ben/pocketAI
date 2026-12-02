@@ -16,6 +16,7 @@ function fixture(value='') {
  class Editor {
   constructor(text=''){this.tagName='TEXTAREA';this.value=text;this.selectionStart=text.length;this.selectionEnd=text.length;this.selectionDirection='none';this.handlers={};}
   getClientRects(){return [{}];}focus(){document.activeElement=this;}
+  querySelectorAll(){return [];}querySelector(){return null;}closest(){return null;}
   setSelectionRange(start,end,direction){this.selectionStart=Math.min(this.value.length,start);this.selectionEnd=Math.min(this.value.length,end);this.selectionDirection=direction;}
   addEventListener(name,callback){(this.handlers[name]??=[]).push(callback);}
   removeEventListener(name,callback){this.handlers[name]=(this.handlers[name]??[]).filter(h=>h!==callback);}

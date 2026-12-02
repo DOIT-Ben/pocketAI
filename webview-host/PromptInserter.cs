@@ -15,7 +15,10 @@ namespace DeepSeekFloat
             // instructions verbatim and open with the same ADR-0005 directive:
             // one wording per intent, whichever entry point fires it, so the
             // two surfaces never drift apart again.
-            var mode=ChatModes.Find(action==1?"explain":action==2?"question":"translate");
+            return Compose(text,ChatModes.Find(action==1?"explain":action==2?"question":"translate"));
+        }
+        internal static string Compose(string text,ChatModeDefinition mode)
+        {
             return ChatModes.Directive(mode)+"\n"+ComposeInstruction(mode.Instruction,text);
         }
         // One envelope for builtin and custom instructions alike; the material
@@ -33,12 +36,14 @@ namespace DeepSeekFloat
         }
         internal static string Script(string prompt, string previous, ChatClient client = null)
         {
+            client=client??ChatClient.DeepSeek;
             return "(()=>{const text="+Json(prompt)+", previous="+Json(previous)+";"+@"
-const editors=Array.from(document.querySelectorAll("+Json(client==null||client==ChatClient.DeepSeek ? "textarea,[contenteditable=true]" : client.EditorSelector)+@")).filter(e=>!e.disabled&&!e.readOnly&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
+const editors="+ComposerScripts.Editors(client,client==ChatClient.DeepSeek)+@";
 if(!editors.length)return 'no-editor';if(editors.length!==1)return 'ambiguous';
 const e=editors[0],old=e.tagName==='TEXTAREA'?e.value:e.innerText;
 const owned=window.__deepSeekFloatDraft;
-if("+(client==ChatClient.Qianwen ? "("+client.HasDraftScript+")(e)" : "old.trim()")+@" && !(owned&&owned.element===e&&owned.url===location.href&&owned.prompt===previous&&owned.actual===old&&owned.valid))return 'draft';
+if(window.__deepSeekFloatChatMode?.composing)return 'busy';
+if(("+ComposerScripts.HasProtectedDraft(client)+@")(e) && !(owned&&previous!==null&&owned.element===e&&owned.url===location.href&&owned.prompt===previous&&owned.actual===old&&owned.valid))return 'draft';
 if(owned){owned.valid=false;if(owned.revoke)owned.revoke();}
 const mode=window.__deepSeekFloatChatMode;if(mode)mode.suspended=true;
 try{

@@ -22,6 +22,6 @@ https://nsis.sourceforge.io/Docs/AppendixI.html
 
 ## DeepSeek website and trademarks
 
-DeepSeek-Reflex is an independent community desktop client and is not an official DeepSeek application or endorsed by DeepSeek. It directly displays the official website at https://chat.deepseek.com. The website, service, models and DeepSeek marks remain subject to their owners' terms and rights. MIT licenses this client, not the hosted service.
+pocketAI is an independent community desktop client and is not an official DeepSeek application or endorsed by DeepSeek. It directly displays the official website at https://chat.deepseek.com. The website, service, models and DeepSeek marks remain subject to their owners' terms and rights. MIT licenses this client, not the hosted service.
 
 The project icon is an AI-assisted blue fish with an integrated floating window. It is not the official DeepSeek logo. Artwork provenance and rights boundaries are documented in `docs/branding.md`.

@@ -7,6 +7,7 @@ function fixture(value='') {
  class Editor {
   constructor(){this.tagName='TEXTAREA';this.value=value;this.handlers={};}
   getClientRects(){return [{}];}focus(){}
+  querySelectorAll(){return [];}querySelector(){return null;}closest(){return null;}
   addEventListener(name,callback,options){(this.handlers[name]??=[]).push({callback,once:options?.once});}
   removeEventListener(name,callback){this.handlers[name]=(this.handlers[name]??[]).filter(h=>h.callback!==callback);}
   dispatchEvent(event){for(const h of [...(this.handlers[event.type]??[])]){h.callback(event);if(h.once)this.handlers[event.type]=this.handlers[event.type].filter(x=>x!==h);}}
@@ -27,5 +28,5 @@ check('cleared editor permits a new draft',()=>{const f=fixture();f.run(first);f
 check('Enter after an unrelated key still revokes ownership',()=>{const f=fixture();f.run(first);f.editor.dispatchEvent({type:'keydown',key:'ArrowLeft'});f.editor.dispatchEvent({type:'keydown',key:'Enter',shiftKey:false});assert.equal(f.run(second),'draft');});
 check('replacement removes obsolete ownership listeners',()=>{const f=fixture();f.run(first);f.run(second);assert.equal(f.editor.handlers.input.length,1);assert.equal(f.editor.handlers.keydown.length,1);});
 check('ambiguous editors remain untouched',()=>{const f=fixture();f.context.document.querySelectorAll=()=>[f.editor,new f.Editor()];assert.equal(f.run(first),'ambiguous');assert.equal(f.editor.value,'');});
-check('contenteditable personal draft is preserved',()=>{const f=fixture();f.editor.tagName='DIV';f.editor.innerText='PRIOR REQUEST';assert.equal(f.run(second),'draft');assert.equal(f.editor.innerText,'PRIOR REQUEST');});
+check('contenteditable personal draft is preserved',()=>{const f=fixture();f.editor.tagName='DIV';f.editor.innerText=f.editor.textContent='PRIOR REQUEST';assert.equal(f.run(second),'draft');assert.equal(f.editor.innerText,'PRIOR REQUEST');});
 console.log('TOTAL '+passed+' draft checks; simulated DOM, no website or user data');

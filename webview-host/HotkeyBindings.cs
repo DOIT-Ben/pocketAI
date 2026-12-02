@@ -9,13 +9,26 @@ namespace DeepSeekFloat
         internal HotkeyAvailability Availability {get;private set;}
         internal int ToggleKeys { get; private set; }
         internal int CaptureKeys { get; private set; }
+        internal int ScreenshotKeys { get; private set; }
         internal bool ToggleRegistered { get; private set; }
         internal bool CaptureRegistered { get; private set; }
-        internal HotkeyBindings(IntPtr window,int toggle,int capture) { this.window=window;ToggleKeys=toggle;CaptureKeys=capture; }
-        internal static string Validate(int toggle,int capture)
+        internal bool ScreenshotRegistered { get; private set; }
+        internal HotkeyBindings(IntPtr window,int toggle,int capture,int screenshot=0)
+        {
+            this.window=window;ToggleKeys=toggle;CaptureKeys=capture;ScreenshotKeys=screenshot;
+        }
+        internal static string Validate(int toggle,int capture,int screenshot=0)
         {
             if(!ValidKey(toggle)||!ValidKey(capture))return "快捷键需要 Ctrl 或 Alt，再配合字母、数字或功能键。";
             if(toggle==capture)return "唤出键和取词键不能相同。";
+            if(screenshot!=0) {
+                if(!ValidKey(screenshot))return "截图键需要 Ctrl 或 Alt 搭配字母、数字或功能键。";
+                if(screenshot==toggle||screenshot==capture)return "截图键不能与唤出键或取词键相同。";
+                var keys=(Keys)screenshot;
+                var code=keys&Keys.KeyCode;
+                if((keys&Keys.Modifiers)==Keys.Control&&(code==Keys.N||code>=Keys.D1&&code<=Keys.D4))
+                    return "该组合键用于小窗内的新建对话或客户端切换。";
+            }
             return null;
         }
         internal static bool ValidKey(int value)
@@ -27,6 +40,7 @@ namespace DeepSeekFloat
         }
         internal static string Format(int value)
         {
+            if(value==0)return "未绑定";
             var keys=(Keys)value;string result="";
             if((keys&Keys.Control)!=0)result+="Ctrl+";
             if((keys&Keys.Alt)!=0)result+="Alt+";
@@ -45,34 +59,54 @@ namespace DeepSeekFloat
         }
         private void Release()
         {
-            Native.UnregisterHotKey(window,Native.HotkeyId);Native.UnregisterHotKey(window,Native.CaptureHotkeyId);
-            ToggleRegistered=CaptureRegistered=false;
+            Native.UnregisterHotKey(window,Native.HotkeyId);
+            ReleaseCaptureKeys();
+            ToggleRegistered=false;
         }
-        internal string Apply(int toggle,int capture)
+        private void ReleaseCaptureKeys()
         {
-            string error=Validate(toggle,capture);if(error!=null)return error;
-            int oldToggle=ToggleKeys,oldCapture=CaptureKeys;bool toggleActive=ToggleRegistered,captureActive=CaptureRegistered;
+            Native.UnregisterHotKey(window,Native.CaptureHotkeyId);
+            Native.UnregisterHotKey(window,Native.ScreenshotHotkeyId);
+            CaptureRegistered=ScreenshotRegistered=false;
+        }
+        private bool Restore(bool toggle,bool capture,bool screenshot)
+        {
             Release();
-            bool first=Register(Native.HotkeyId,toggle),second=first && Register(Native.CaptureHotkeyId,capture);
-            if(!second) {
-                Release();ToggleRegistered=toggleActive&&Register(Native.HotkeyId,oldToggle);CaptureRegistered=captureActive&&Register(Native.CaptureHotkeyId,oldCapture);
-                string restored=(!toggleActive||ToggleRegistered)&&(!captureActive||CaptureRegistered) ? "原来的设置已保留。" : "原快捷键恢复失败，请重新设置。";
-                return HotkeyBindings.Format(first?capture:toggle)+" 已被占用，请换一组。"+restored;
+            ToggleRegistered=toggle&&Register(Native.HotkeyId,ToggleKeys);
+            CaptureRegistered=capture&&Register(Native.CaptureHotkeyId,CaptureKeys);
+            ScreenshotRegistered=screenshot&&Register(Native.ScreenshotHotkeyId,ScreenshotKeys);
+            return ToggleRegistered==toggle&&CaptureRegistered==capture&&ScreenshotRegistered==screenshot;
+        }
+        internal string Apply(int toggle,int capture,int screenshot=0)
+        {
+            string error=Validate(toggle,capture,screenshot);if(error!=null)return error;
+            bool toggleActive=ToggleRegistered,captureActive=CaptureRegistered,screenshotActive=ScreenshotRegistered;
+            Release();
+            ToggleRegistered=Register(Native.HotkeyId,toggle);
+            CaptureRegistered=ToggleRegistered&&Register(Native.CaptureHotkeyId,capture);
+            ScreenshotRegistered=CaptureRegistered&&screenshot!=0&&Register(Native.ScreenshotHotkeyId,screenshot);
+            if(!CaptureRegistered||(screenshot!=0&&!ScreenshotRegistered)) {
+                int failedKey=!ToggleRegistered?toggle:!CaptureRegistered?capture:screenshot;
+                string restored=Restore(toggleActive,captureActive,screenshotActive)?"原来的设置已保留。":"原快捷键恢复失败，请重新设置。";
+                return Format(failedKey)+" 已被占用，请换一组。"+restored;
             }
-            ToggleKeys=toggle;CaptureKeys=capture;ToggleRegistered=CaptureRegistered=true;
+            ToggleKeys=toggle;CaptureKeys=capture;ScreenshotKeys=screenshot;
             if(Availability==HotkeyAvailability.None)Release();
-            else if(Availability==HotkeyAvailability.ToggleOnly){Native.UnregisterHotKey(window,Native.CaptureHotkeyId);CaptureRegistered=false;}
+            else if(Availability==HotkeyAvailability.ToggleOnly)ReleaseCaptureKeys();
             return null;
         }
         internal string SetAvailability(HotkeyAvailability value) {
             bool wantToggle=value!=HotkeyAvailability.None,wantCapture=value==HotkeyAvailability.All;
-            var previous=Availability;bool oldToggle=ToggleRegistered,oldCapture=CaptureRegistered;
-            if(!wantCapture&&CaptureRegistered){Native.UnregisterHotKey(window,Native.CaptureHotkeyId);CaptureRegistered=false;}
+            bool wantScreenshot=wantCapture&&ScreenshotKeys!=0;
+            bool oldToggle=ToggleRegistered,oldCapture=CaptureRegistered,oldScreenshot=ScreenshotRegistered;
+            if(!wantCapture&&(CaptureRegistered||ScreenshotRegistered))ReleaseCaptureKeys();
             if(!wantToggle&&ToggleRegistered){Native.UnregisterHotKey(window,Native.HotkeyId);ToggleRegistered=false;}
             if(wantToggle&&!ToggleRegistered)ToggleRegistered=Register(Native.HotkeyId,ToggleKeys);
             if(wantCapture&&ToggleRegistered&&!CaptureRegistered)CaptureRegistered=Register(Native.CaptureHotkeyId,CaptureKeys);
-            if((wantToggle&&!ToggleRegistered)||(wantCapture&&!CaptureRegistered)) {
-                Release();ToggleRegistered=oldToggle&&Register(Native.HotkeyId,ToggleKeys);CaptureRegistered=oldCapture&&Register(Native.CaptureHotkeyId,CaptureKeys);Availability=previous;
+            if(wantScreenshot&&CaptureRegistered&&!ScreenshotRegistered)
+                ScreenshotRegistered=Register(Native.ScreenshotHotkeyId,ScreenshotKeys);
+            if((wantToggle&&!ToggleRegistered)||(wantCapture&&!CaptureRegistered)||(wantScreenshot&&!ScreenshotRegistered)) {
+                Restore(oldToggle,oldCapture,oldScreenshot);
                 return "快捷键恢复失败，请检查是否被其他应用占用。";
             }
             Availability=value;return null;

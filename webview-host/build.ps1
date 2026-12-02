@@ -30,6 +30,7 @@ if ($Missing.Count -gt 0) {
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $Compiler)) { throw '.NET Framework C# compiler unavailable' }
 $Output = Join-Path $Root 'dist'
+$Executable = 'pocketAI.exe'
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
 $VersionSource = Join-Path $Output 'Version.g.cs'
 Set-Content -LiteralPath $VersionSource -Encoding utf8 -Value ('[assembly: System.Reflection.AssemblyVersion("'+$AppVersion+'.0")][assembly: System.Reflection.AssemblyFileVersion("'+$AppVersion+'.0")][assembly: System.Reflection.AssemblyInformationalVersion("'+$AppVersion+'")]')
@@ -40,17 +41,17 @@ $PreviousLib = $env:LIB
 try {
     # This managed build does not use stale machine-wide MSVC library paths.
     $env:LIB = ''
-    & $Compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ "/out:$Output\DeepSeek-Reflex.exe" "/win32icon:$Root\assets\icon.ico" "/win32manifest:$Root\app.manifest" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Runtime.Serialization.dll "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" "/reference:$Core" "/reference:$Forms" $Sources
+    & $Compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ "/out:$Output\$Executable" "/win32icon:$Root\assets\icon.ico" "/win32manifest:$Root\app.manifest" /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Runtime.Serialization.dll "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll" "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll" "/reference:$Core" "/reference:$Forms" $Sources
 } finally { $env:LIB = $PreviousLib }
 if ($LASTEXITCODE -ne 0) { throw "C# build failed: $LASTEXITCODE" }
 foreach ($File in @($Core,$Forms,(Join-Path $Vendor 'runtimes\win-x64\native\WebView2Loader.dll'))) {
     Copy-Item -LiteralPath $File -Destination $Output -Force
 }
-Copy-Item -LiteralPath (Join-Path $Root 'app.config') -Destination (Join-Path $Output 'DeepSeek-Reflex.exe.config') -Force
+Copy-Item -LiteralPath (Join-Path $Root 'app.config') -Destination (Join-Path $Output "$Executable.config") -Force
 Copy-Item -LiteralPath (Join-Path $Vendor 'LICENSE.txt') -Destination (Join-Path $Output 'WebView2-LICENSE.txt') -Force
 Copy-Item -LiteralPath (Join-Path $Vendor 'NOTICE.txt') -Destination (Join-Path $Output 'WebView2-NOTICE.txt') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'assets\icon.ico') -Destination $Output -Force
 foreach ($Name in @('LICENSE','THIRD-PARTY-NOTICES.md','VERSION')) {
     Copy-Item -LiteralPath (Join-Path $Project $Name) -Destination $Output -Force
 }
-Write-Output "built: $Output\DeepSeek-Reflex.exe"
+Write-Output "built: $Output\$Executable"

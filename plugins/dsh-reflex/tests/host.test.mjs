@@ -27,7 +27,9 @@ test('launch error is propagated; unsupported OS and missing file have explicit 
   assert.equal((await findExecutable({ platform: 'win32', env: { REFLEX_EXECUTABLE: 'relative.exe' } })).available, false);
   assert.equal((await findExecutable({ platform: 'win32', env: { REFLEX_EXECUTABLE: 'C:\\Test\\DeepSeekFloat.exe' }, inspect: async () => ({ isFile: () => false }) })).available, false);
   const located = await findExecutable({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' }, inspect: async () => ({ isFile: () => true }) });
-  assert.ok(located.executable.endsWith('Programs\\DeepSeek-Reflex\\DeepSeek-Reflex.exe'));
+  assert.ok(located.executable.endsWith('Programs\\pocketAI\\pocketAI.exe'));
+  const upgraded = await findExecutable({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' }, inspect: async (candidate) => ({ isFile: () => candidate.endsWith('Programs\\DeepSeek-Reflex\\DeepSeek-Reflex.exe') }) });
+  assert.ok(upgraded.executable.endsWith('Programs\\DeepSeek-Reflex\\DeepSeek-Reflex.exe'));
   const renamed = await findExecutable({ platform: 'win32', env: { REFLEX_EXECUTABLE: 'C:\\Apps\\DeepSeek-Reflex.exe' }, inspect: async () => ({ isFile: () => true }) });
   assert.equal(renamed.available, true);
   const legacy = await findExecutable({ platform: 'win32', env: { REFLEX_EXECUTABLE: 'C:\\Apps\\DeepSeekFloat.exe' }, inspect: async () => ({ isFile: () => true }) });

@@ -30,13 +30,14 @@ jobs:
         shell: pwsh
         run: |
           $version=(Get-Content VERSION -Raw).Trim()
-          ./packaging/test-package.ps1 -ZipPath "release/DeepSeek-Reflex-$version-Windows-x64.zip"
+          ./packaging/test-package.ps1 -ZipPath "release/pocketAI-$version-Windows-x64.zip"
       - name: Core behavior gates
         shell: pwsh
         run: |
           ./webview-host/tests/run-boundary-tests.ps1 -CoreOnly
           ./webview-host/tests/run-audit-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-audit"
           ./webview-host/tests/run-update-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-updates"
+          ./webview-host/tests/run-update-tests.ps1 -PocketLayout -OutputDirectory "$env:RUNNER_TEMP/pocketai-updates"
           ./webview-host/tests/run-signed-feed-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-signed-feed"
           ./webview-host/tests/run-bridge-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-bridge"
           ./packaging/tests/test-installer-flow.ps1 -Stage Upgrade -OutputDirectory "$env:RUNNER_TEMP/reflex-installer"
@@ -60,7 +61,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Feedback receiver boundaries failed' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: DeepSeek-Reflex-Windows-x64
+          name: pocketAI-Windows-x64
           path: |
             release/*.exe
             release/*.zip

@@ -1,20 +1,20 @@
 简体中文 · [English](README.en.md)
 
 <p align="center">
-  <img src="docs/assets/logo.png" width="240" alt="DeepSeek-Reflex 蓝鱼与小窗标识" />
+  <img src="docs/assets/logo.png" width="160" alt="pocketAI 口袋标识" />
 </p>
 
-<h1 align="center">DeepSeek-Reflex</h1>
+<h1 align="center">pocketAI</h1>
 <p align="center"><strong>用快捷键打开常用的 AI 客户端。</strong><br>一个轻巧、可置顶、可用全局快捷键唤出的 Windows AI 聊天小窗。</p>
 <p align="center">
-  <a href="https://github.com/DOIT-Ben/DeepSeek-Reflex/releases"><img src="https://img.shields.io/github/v/release/DOIT-Ben/DeepSeek-Reflex" alt="Release" /></a>
+  <a href="https://github.com/DOIT-Ben/pocketAI/releases"><img src="https://img.shields.io/github/v/release/DOIT-Ben/pocketAI" alt="Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-4563F5" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-5240D3" alt="Windows x64" />
 </p>
 
-看文档、备课或写代码时，按一下快捷键就能打开 DeepSeek-Reflex；问完再按一下，继续手头的工作。Reflex 意为“快速响应”，让一次按键代替寻找浏览器标签页。
+看文档、备课或写代码时，按一下快捷键就能打开 pocketAI。问完再按一下，回到手头的工作。
 
-**[下载最新版 →](https://github.com/DOIT-Ben/DeepSeek-Reflex/releases/latest)** · [问题反馈](https://github.com/DOIT-Ben/DeepSeek-Reflex/issues) · [更新记录](CHANGELOG.md)
+**[下载最新版 →](https://github.com/DOIT-Ben/pocketAI/releases/latest)** · [问题反馈](https://github.com/DOIT-Ben/pocketAI/issues) · [更新记录](CHANGELOG.md)
 
 这是独立的社区开源工具。标题栏可以切换 DeepSeek、豆包、千问和 Kimi，直接打开各自的官方聊天网页。
 
@@ -39,12 +39,12 @@
 
 ## 临时问题留在小窗，主任务保持专注
 
-写代码时临时问一个概念、翻译一段资料或润色一段需求，可以在 Reflex 中完成，再回到 DSH（DeepSeek Harness）等主任务工具继续工作。当前小窗独立运行，不会主动读取或写入 DSH 会话；只有你手动把内容带回主任务，它才会成为主任务的输入。
+写代码时临时问一个概念、翻译一段资料或润色一段需求，可以在 pocketAI 中完成，再回到 DSH（DeepSeek Harness）等主任务工具继续工作。当前小窗独立运行，不会主动读取或写入 DSH 会话；只有你手动把内容带回主任务，它才会成为主任务的输入。
 
-- **无需 API Key，不消耗 DSH 配置的 API 额度。** 当前使用官网聊天入口，不通过 DSH 的模型渠道发起请求，也不由 Reflex 按 token 计费。这不代表模型不处理 token、官网永久免费或没有使用限制；实际可用性与收费规则以官网为准。
+- **无需 API Key，不消耗 DSH 配置的 API 额度。** 当前使用官网聊天入口，不通过 DSH 的模型渠道发起请求，也不由 pocketAI 按 token 计费。这不代表模型不处理 token、官网永久免费或没有使用限制；实际可用性与收费规则以官网为准。
 - **临时问答与主任务上下文分开。** 留在小窗里的问题和回答不会自动追加到主任务历史，避免后续主任务请求反复携带无关内容。小窗自身仍保留官网聊天历史，需要隔离不同话题时可在官网新建对话。
 - **减少不必要的上下文增长。** 将旁支问题移出主会话，有助于控制后续输入量；实际 API 费用与缓存命中取决于模型渠道和请求内容。追加一条问题不一定使已有前缀缓存失效，也不承诺固定节省比例，参见 [DeepSeek 官方缓存说明](https://api-docs.deepseek.com/guides/kv_cache/)。
-- **直接加载官网，省去项目自建转发。** Reflex 不在聊天链路中增加项目自建模型网关或中转服务器；仍受本机网络、官网负载、登录状态与页面变化影响，不承诺“完全稳定”或“延迟最低”。
+- **直接加载官网，省去项目自建转发。** pocketAI 不在聊天链路中增加项目自建模型网关或中转服务器；仍受本机网络、官网负载、登录状态与页面变化影响，不承诺“完全稳定”或“延迟最低”。
 
 ### DSH 插件方向（规划中，当前版本未提供）
 
@@ -56,25 +56,25 @@
 
 ## 适用范围与限制
 
-它解决的是“问一个问题，还要切换到浏览器找聊天标签页”的小麻烦：快捷键随时唤出同一个窗口，问完收起，继续工作。它提供窗口和取词交互，回答、账户与历史对话由 DeepSeek 官网提供。
+它解决的是“问一个问题，还要切换到浏览器找聊天标签页”的小麻烦：快捷键随时唤出同一个窗口，问完收起，继续工作。它提供窗口和取词交互，回答、账号与历史对话由当前选中的官网提供。
 
 - **目前仅支持 Windows x64，暂不支持 macOS。** 当前使用 WinForms、WebView2 和 Windows 原生窗口接口；Mac 需要另做窗口宿主，不能直接安装这个 EXE。
 - 需要联网和官网账号；不提供离线模型、独立 API 服务或其他模型切换。官网调整、网络或服务繁忙仍会影响使用。
 - 取词只在你主动操作时执行。填入不会自动发送；已有个人草稿会保留，可改用复制请求。各应用的取词兼容性不同，失败时可手动复制后导入。
-- 当前发行包未签名。跨显示器不同缩放比例的实体设备验收仍待补充；确认问题与修复证据见[缺陷档案](https://github.com/DOIT-Ben/DeepSeek-Reflex/tree/main/docs/bug-records)。
+- 当前发行包未签名。跨显示器不同缩放比例的实体设备验收仍待补充；确认问题与修复证据见[缺陷档案](https://github.com/DOIT-Ben/pocketAI/tree/main/docs/bug-records)。
 
 ## 一起把小窗磨好
 
-欢迎分享你在哪种工作场景用它，以及哪里还不顺手。报告问题时请附应用版本、Windows 版本、缩放比例、复现步骤和期望结果；截图请去掉私人对话。先搜索[已有 Issue](https://github.com/DOIT-Ben/DeepSeek-Reflex/issues)，也欢迎提交小范围修复、文档改进和兼容性测试结果。参与方式见[贡献指南](CONTRIBUTING.md)。
+欢迎分享你在哪种工作场景用它，以及哪里还不顺手。报告问题时请附应用版本、Windows 版本、缩放比例、复现步骤和期望结果；截图请去掉私人对话。先搜索[已有 Issue](https://github.com/DOIT-Ben/pocketAI/issues)，也欢迎提交小范围修复、文档改进和兼容性测试结果。参与方式见[贡献指南](CONTRIBUTING.md)。
 
 ## 看看实际界面
 
-小窗随手问，长回答切到阅读模式。下面的图片是 v1.0.16 的真实界面，登录后的新对话与演示文字不包含私人资料；v1.0.17 新增常驻对话模式栏与跨屏唤起，说明见下文。英文说明使用同一组截图，程序界面目前为中文。
+下面是 pocketAI 在隔离测试环境渲染的窗口。主窗口和阅读模式中的对话为本地示例，程序界面目前为中文。
 
 <table>
   <tr>
-    <td align="center"><strong>置顶聊天小窗</strong><br>标题栏直接置顶、收起或切换尺寸。<br><br><img src="docs/assets/screenshots/compact.png" width="360" alt="DeepSeek-Reflex 置顶聊天小窗的实际界面" /></td>
-    <td align="center"><strong>阅读模式</strong><br>同一个网页，切换为更宽的阅读空间。<br><br><img src="docs/assets/screenshots/reading.png" width="540" alt="DeepSeek-Reflex 阅读模式的实际界面" /></td>
+    <td align="center"><strong>默认主窗口</strong><br>约 900 × 1200 像素，可置顶和调整大小。<br><br><img src="docs/assets/screenshots/compact.png" width="360" alt="pocketAI 默认主窗口和示例对话" /></td>
+    <td align="center"><strong>阅读模式</strong><br>横向显示同一个聊天页面。<br><br><img src="docs/assets/screenshots/reading.png" width="480" alt="pocketAI 阅读模式和示例对话" /></td>
   </tr>
 </table>
 
@@ -85,7 +85,7 @@
 
 翻译、解释和提问在同一条工具栏里选择。已有草稿会保留，填入不会自动发送。
 
-<img src="docs/assets/screenshots/selected-text.png" width="430" alt="DeepSeek-Reflex 的翻译、解释、提问取词栏及草稿提示" />
+<img src="docs/assets/screenshots/selected-text.png" width="430" alt="pocketAI 划词浮窗的翻译、解释和提问按钮" />
 
 ### 设置与快速上手
 
@@ -93,8 +93,8 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/settings.png" width="380" alt="DeepSeek-Reflex 设置：快捷键、聚焦、收起方式和窗口尺寸" /></td>
-    <td align="center"><img src="docs/assets/screenshots/getting-started.png" width="380" alt="DeepSeek-Reflex 第一步使用引导：官网登录，无需 API Key" /></td>
+    <td align="center"><img src="docs/assets/screenshots/settings.png" width="380" alt="pocketAI 设置：快捷键、聚焦、收起方式和窗口尺寸" /></td>
+    <td align="center"><img src="docs/assets/screenshots/getting-started.png" width="380" alt="pocketAI 第一步使用引导：官网登录，无需 API Key" /></td>
   </tr>
 </table>
 
@@ -102,12 +102,12 @@
 
 ## 下载与安装
 
-在 [Releases](https://github.com/DOIT-Ben/DeepSeek-Reflex/releases/latest) 选择：
+在 [Releases](https://github.com/DOIT-Ben/pocketAI/releases/latest) 选择：
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `DeepSeek-Reflex-1.1.2-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
-| `DeepSeek-Reflex-1.1.2-Windows-x64.zip` | 完整解压后运行文件夹里的 `DeepSeek-Reflex.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
+| `pocketAI-1.2.0-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
+| `pocketAI-1.2.0-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
 | `SHA256SUMS.txt` | 对照下载文件的 SHA-256。源码压缩包由 GitHub 自动提供。 |
 
 要求 **Windows 10/11 x64、.NET Framework 4.8、WebView2 Evergreen Runtime**。V1 在 Windows 11 上验证；Windows 10 兼容性尚未逐机验收。安装器会检查运行环境，缺少时提示安装 [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。安装包不静默下载其他软件。ARM64 原生版本尚未提供。
@@ -115,10 +115,12 @@
 当前发行包未签名，Windows 可能显示未知发布者提示。签名申请与接入情况见 [签名说明](docs/code-signing.md)。请从本仓库 Releases 下载，并核对哈希：
 
 ```powershell
-Get-FileHash .\DeepSeek-Reflex-1.1.2-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.0-Setup-x64.exe -Algorithm SHA256
 ```
 
-升级前先从托盘右键菜单选择 **退出**。卸载保留个人设置和官网登录资料，重新安装可以继续使用。ZIP 也使用同一用户数据目录；它是免安装版本，数据不会跟着 ZIP 文件夹移动。
+DeepSeek-Reflex v1.1.2 用户可以在托盘菜单检查更新。先安装兼容版 v1.1.4，重启后点 **继续升级 pocketAI**，再确认安装正式版。更新前会检查未发送草稿。
+
+手动覆盖安装前请处理草稿，再从托盘菜单选择 **退出**。卸载保留个人设置和官网登录资料，重新安装可以继续使用。ZIP 也使用同一用户数据目录；它是免安装版本，数据不会跟着 ZIP 文件夹移动。
 
 
 ## 快速上手
@@ -131,17 +133,24 @@ Get-FileHash .\DeepSeek-Reflex-1.1.2-Setup-x64.exe -Algorithm SHA256
 4. 标题栏左侧依次为最小化、置顶、尺寸切换；右侧为设置和收起。关闭或 Alt+F4 收进托盘，托盘菜单的“退出”才结束程序。
 5. 热键与其他软件冲突时，点设置中的按键框，再按新组合键；提示录入成功后保存。录入时按 Esc 取消，Tab 切换；重复组合键或已被占用的按键会明确提示。
 
-小窗为 410×616 DIP，阅读模式为 752×720 DIP；实际尺寸按屏幕空间和 Windows 缩放调整。网页默认缩放 90%。双击标题栏可以放大 / 恢复，手动拉伸会保存自定义尺寸。
+主窗口首次打开约为 **900 × 1200 像素**。屏幕空间较小时自动缩进可用区域。原有自定义窗口尺寸继续保留。小窗和阅读预设为 410×616 和 752×720 DIP。网页默认缩放 90%。双击标题栏可以放大 / 恢复，手动拉伸会保存自定义尺寸。
 
-取词仍是兼容性功能：优先用 Windows UI Automation，必要时尝试复制并恢复剪贴板。Word、浏览器及其他应用能否取词，取决于其是否提供可访问的文字选择。密码框、扫描图片、空选择、超过 20,000 字的输入不支持直接取词；失败时可先复制，再在设置中“导入剪贴板”。**自动选中文字就弹出浮窗的实验功能默认关闭**，V1 没有自动开启它的界面入口。
+取词仍是兼容性功能：优先用 Windows UI Automation，必要时尝试复制并恢复剪贴板。Word、浏览器及其他应用能否取词，取决于其是否提供可访问的文字选择。密码框、扫描图片、空选择、超过 20,000 字的输入不支持直接取词；失败时可先复制，再在设置中“导入剪贴板”。在设置 → **划词浮窗** 可开启全局划词。它默认关闭，开启后默认只读 UI Automation。若应用不提供选中文字，可单独开启剪贴板兼容模式。兼容模式在放开鼠标后尝试复制一次，若剪贴板仍属于本次复制则恢复原内容。
 
 ### 持续对话模式
 
-DeepSeek、豆包的持续模式位于客户端名称旁。千问和 Kimi 使用官网原生输入框，也支持快捷键取词。使用持续模式时，可选择普通对话、翻译、解释、理解提问、润色或总结。普通对话直接发送你输入的原文。任务模式会在草稿中显示对应指令，供你检查后发送。切换保留原文，所选模式在本机记忆。
+四家客户端的持续模式都位于客户端名称旁，使用各家官网输入框。使用持续模式时，可选择普通对话、翻译、解释、理解提问、润色或总结。普通对话直接发送你输入的原文。任务模式会在草稿中显示对应指令，供你检查后发送。切换保留原文，所选模式在本机记忆。
 
 在设置 → **聊天模式** 可修改内置提示词、恢复默认，或新增最多 10 个自定义模式。名称最多 16 字，提示词最多 2000 字；删除正在使用的自定义模式后回到普通对话。
 
 空输入框保持为空；中文输入法组词期间不改写输入，完成组词后再应用。取词请求只处理一次，避免叠加持续模式前缀。手动修改的提示词会保留，清空输入框后下一条消息重新使用所选模式。行为与验证范围见[对话模式说明](docs/chat-modes.md)。
+
+### 划词浮窗与小窗快捷操作
+
+- 在设置 → **聊天模式** 中置顶最多 4 个模式，用于划词浮窗。展开后可转入主小窗继续编辑草稿，或接续能定位到的官网会话。
+- 小窗聚焦时，**Ctrl+1–4** 按 DeepSeek、豆包、千问、Kimi 的顺序切换，**Ctrl+Tab** 轮换。客户端菜单可把文字草稿转到下一家，原稿仍可编辑，目标已有草稿或附件时会提示。
+- **Ctrl+N** 新建当前客户端的对话，有待发内容时先处理。设置中录制截图提问的快捷键后，拖动框选鼠标所在屏幕的区域。图片交给官网的粘贴处理。使用系统剪贴板时，原内容会在本次复制仍有效时恢复。**Esc** 取消框选。
+- 通过标题栏模式菜单插入快捷 Prompt 或调整小窗不透明度（100%、85%、70%）。自定义片段在设置 → **快捷指令** 中管理。
 
 ### 跟随鼠标唤起
 
@@ -154,17 +163,17 @@ DeepSeek、豆包的持续模式位于客户端名称旁。千问和 Kimi 使用
 - 四个客户端共用 WebView2 浏览器进程，每家有独立的持久资料。托盘冷启动等到首次唤起才创建网页，切走的空闲页会释放，有草稿的页面按需挂起。
 - 浮窗失去焦点时会调低网页内存目标。短暂收起后可直接回到原页，连续收起或最小化一分钟后会卸下尚未操作的聊天首页，并保留标签页的临时登录态。对话、草稿和登录中的页面继续运行。
 - 直接访问所选官网。登录、聊天和上传附件均使用该服务的页面。
-- 快捷键取词或明确导入时才读取文字。选中文字不写入应用日志；带入官网草稿后，发送由用户确认。
+- 快捷键取词、打开全局划词后的选区手势或明确导入时才读取文字。选中文字不写入应用日志；带入官网草稿后，发送由用户确认。
 - 不含项目自建遥测或统计服务；嵌入的官网和 Microsoft Runtime 仍遵循各自的数据政策。
-- 用户数据保存在 `%APPDATA%\cloud.doitbenai.deepseek-reflex`（旧版 `cloud.doitbenai.deepseekfloat` 会在新版本首次启动时自动迁移）；安装位置默认 `%LOCALAPPDATA%\Programs\DeepSeek-Reflex`，进程名为 `DeepSeek-Reflex`。
+- 用户数据保存在 `%APPDATA%\cloud.doitbenai.deepseek-reflex`。新安装的默认路径为 `%LOCALAPPDATA%\Programs\pocketAI`。原位升级沿用已有启动路径和官网会话。
 
 ## 从源码构建
 
 克隆后在项目根目录使用 **PowerShell 7**：
 
 ```powershell
-git clone https://github.com/DOIT-Ben/DeepSeek-Reflex.git
-cd DeepSeek-Reflex
+git clone https://github.com/DOIT-Ben/pocketAI.git
+cd pocketAI
 pwsh -NoProfile -File .\webview-host\build.ps1
 ```
 
@@ -204,7 +213,7 @@ VERSION          发行版本
 LICENSE          MIT
 ```
 
-欢迎通过 Issue 或 Pull Request 贡献。请参阅 [贡献说明](CONTRIBUTING.md)。已确认问题与待复验场景见 [Bug 档案](https://github.com/DOIT-Ben/DeepSeek-Reflex/tree/main/docs/bug-records)；登记问题不代表已经修复。
+欢迎通过 Issue 或 Pull Request 贡献。请参阅 [贡献说明](CONTRIBUTING.md)。已确认问题与待复验场景见 [Bug 档案](https://github.com/DOIT-Ben/pocketAI/tree/main/docs/bug-records)；登记问题不代表已经修复。
 
 <details>
 <summary>新功能：贴边收纳与自定义取词指令（开发构建）</summary>

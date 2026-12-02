@@ -38,8 +38,7 @@ namespace DeepSeekFloat
         }
         internal static bool AutomaticSelectionEnabled()
         {
-            // V1 never enables the experimental global mouse hook on a fresh install.
-            // Existing explicit preference is retained for compatibility.
+            // Read the opt-in used by older installations when window-settings has no selection setting.
             string path = Path.Combine(Root,"selection-popup-disabled.json");
             try { return File.ReadAllText(path).Trim() == "false"; }
             catch (Exception error) { if(!IsStorageFailure(error))throw;return false; }
@@ -63,21 +62,24 @@ namespace DeepSeekFloat
         }
         internal static Rectangle Bounds(float scale)
         {
+            const int DefaultWidth = 900, DefaultHeight = 1200;
             var area = Screen.PrimaryScreen.WorkingArea;
-            var result = new Rectangle(area.Right-(int)(460*scale), area.Top+(int)(24*scale), (int)(420*scale), (int)(740*scale));
+            var result = new Rectangle(area.Right-DefaultWidth-(int)(40*scale), area.Top+(int)(24*scale), DefaultWidth, DefaultHeight);
             try
             {
                 var parts = File.ReadAllText(Path.Combine(Root,"webview-bounds.txt")).Split(',');
                 int x,y,w,h;
                 if (parts.Length==4 && int.TryParse(parts[0],out x) && int.TryParse(parts[1],out y) && int.TryParse(parts[2],out w) && int.TryParse(parts[3],out h))
+                {
                     result = new Rectangle(x,y,Math.Max((int)(360*scale),w),Math.Max((int)(480*scale),h));
+                    area = Screen.FromRectangle(result).WorkingArea;
+                }
             }
             catch (Exception error) { if(!IsStorageFailure(error))throw; }
-            area = Screen.FromRectangle(result).WorkingArea;
             result.Width = Math.Min(result.Width,area.Width);
             result.Height = Math.Min(result.Height,area.Height);
-            result.X = Math.Max(area.Left, Math.Min(result.X, area.Right-result.Width));
-            result.Y = Math.Max(area.Top, Math.Min(result.Y, area.Bottom-result.Height));
+            result.X = Math.Max(area.Left,Math.Min(result.X,area.Right-result.Width));
+            result.Y = Math.Max(area.Top,Math.Min(result.Y,area.Bottom-result.Height));
             return result;
         }
     }

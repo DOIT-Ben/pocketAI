@@ -5,12 +5,15 @@ using System.Linq;
 using System.Windows.Forms;
 namespace DeepSeekFloat {
     internal sealed class SettingsDialog : Form {
-        private readonly HotkeyBox toggle,capture;
+        private readonly HotkeyBox toggle,capture,screenshot;
         private readonly PanelSwitch focus=new PanelSwitch("唤出后直接在输入框打字");
         private readonly PanelSwitch dock=new PanelSwitch("拖到屏幕边缘时收纳为标签");
+        private readonly PanelSwitch automaticSelection=new PanelSwitch("启用全局划词浮窗");
+        private readonly PanelSwitch clipboardFallback=new PanelSwitch("UIA 取不到文字时尝试复制");
         private readonly PanelChoices hideMode=new PanelChoices("任务栏","托盘");
         private readonly PanelChoices windowMode=new PanelChoices("自定义尺寸","小窗模式","阅读模式");
         private readonly PanelChoices themeChoice=new PanelChoices("跟随系统","浅色","深色");
+        private readonly PanelChoices opacityChoice=new PanelChoices("100%","85%","70%");
         private readonly Label error=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Error};
         private readonly Label hint=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Muted};
         private readonly Panel surface=new Panel {Name="settings-surface",Dock=DockStyle.Fill,BackColor=PanelTheme.Back};
@@ -74,7 +77,7 @@ namespace DeepSeekFloat {
         private int rememberedSelectionStart,rememberedSelectionLength;
         private int sessionRestoreVersion;
         internal event Action<bool> ShortcutEntryChanged;
-        internal bool ShortcutEntryFocused {get{return toggle.ContainsFocus||capture.ContainsFocus;}}
+        internal bool ShortcutEntryFocused {get{return toggle.ContainsFocus||capture.ContainsFocus||screenshot.ContainsFocus;}}
         internal void ShowSessionError(string message){error.Text=message;}
         internal void OwnerResized() {
             int previous=original.Mode=="reading"?2:original.Mode=="compact"?1:0;
@@ -83,7 +86,7 @@ namespace DeepSeekFloat {
         // Action rows keep >=24 DIP of tail padding inside the scrollable
         // page, so a height-clamped window cuts into padding before it cuts
         // into controls.
-        private const int GeneralContentHeight=504,CommandsContentHeight=436,ModesContentHeight=516;
+        private const int GeneralContentHeight=692,CommandsContentHeight=436,ModesContentHeight=516;
         // Header 52 + content + viewport slack 12 + footer band 80: the dialog
         // is exactly as tall as the active page, so nothing scrolls by default.
         private int DialogHeight(){return (onCommandsPage||onModesPage?144:132)+(onCommandsPage?CommandsContentHeight:onModesPage?ModesContentHeight:GeneralContentHeight);}
@@ -97,10 +100,10 @@ namespace DeepSeekFloat {
             if(Bounds!=fitted){Bounds=fitted;Arrange();}
         }
         internal SettingsDialog(WindowSettings settings,Func<WindowSettings,string> apply,Action<string> quickAction=null,string openPage=null) {
-            original=settings.Clone();toggle=new HotkeyBox(settings.ToggleKeys);capture=new HotkeyBox(settings.CaptureKeys);
-            toggle.AccessibleName="唤出 / 收起快捷键";capture.AccessibleName="选中文字取词快捷键";
+            original=settings.Clone();toggle=new HotkeyBox(settings.ToggleKeys);capture=new HotkeyBox(settings.CaptureKeys);screenshot=new HotkeyBox(settings.ScreenshotKeys,true);
+            toggle.AccessibleName="唤出 / 收起快捷键";capture.AccessibleName="选中文字取词快捷键";screenshot.AccessibleName="截图提问快捷键";
             using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96f;
-            Text="DeepSeek-Reflex 设置";Font=PanelTheme.CompactFont();BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;DoubleBuffered=true;
+            Text=Brand.Name+" 设置";Font=PanelTheme.CompactFont();BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
             AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(S(460),S(DialogHeight()));Padding=Padding.Empty;
             Controls.Add(surface);
@@ -109,34 +112,44 @@ namespace DeepSeekFloat {
             heading.MouseDown+=Drag;surface.MouseDown+=Drag;
             surface.Controls.Add(body);body.Controls.Add(content);body.Controls.Add(commandsPage);body.Controls.Add(modesPage);surface.Controls.Add(footer);
             content.Size=new Size(S(420),S(GeneralContentHeight));
-            var keys=GeneralSection("快捷键",0,132);
-            KeyRow(keys,"唤出 / 收起",toggle,28);KeyRow(keys,"选中文字取词",capture,70);
-            hint.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);hint.Text="点击录入；Tab 完成，Esc 取消。";Place(keys,hint,0,110,330,20);
-            restoreDefault.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);restoreDefault.AccessibleName="恢复默认快捷键";tips.SetToolTip(restoreDefault,"回到 Ctrl+Space 与 Ctrl+Shift+D");Place(keys,restoreDefault,346,108,74,24);restoreDefault.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+            var keys=GeneralSection("快捷键",0,174);
+            KeyRow(keys,"唤出 / 收起",toggle,28);KeyRow(keys,"选中文字取词",capture,70);KeyRow(keys,"截图提问",screenshot,112);
+            hint.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);hint.Text="点击录入；Tab 完成，Esc 取消。";Place(keys,hint,0,152,330,20);
+            restoreDefault.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);restoreDefault.AccessibleName="恢复默认快捷键";tips.SetToolTip(restoreDefault,"回到 Ctrl+Space 与 Ctrl+Shift+D");Place(keys,restoreDefault,346,150,74,24);restoreDefault.Anchor=AnchorStyles.Top|AnchorStyles.Right;
             restoreDefault.Click+=delegate{
                 toggle.ResetTo((int)(Keys.Control|Keys.Space));
-                capture.ResetTo((int)(Keys.Control|Keys.D|Keys.Shift));
+                capture.ResetTo((int)(Keys.Control|Keys.D|Keys.Shift));screenshot.ResetTo(0);
                 hint.ForeColor=PanelTheme.Muted;hint.Text="已恢复默认快捷键，保存后生效。";
             };
             restoreDefault.BringToFront();
             keys.Resize+=delegate{hint.Width=Math.Max(1,keys.ClientSize.Width-S(90));};
-            toggle.FeedbackChanged+=RecordingFeedback;capture.FeedbackChanged+=RecordingFeedback;
-            foreach(var input in new[]{toggle,capture}) {
+            toggle.FeedbackChanged+=RecordingFeedback;capture.FeedbackChanged+=RecordingFeedback;screenshot.FeedbackChanged+=RecordingFeedback;
+            foreach(var input in new[]{toggle,capture,screenshot}) {
                 input.Enter+=delegate{if(ShortcutEntryChanged!=null)ShortcutEntryChanged(true);};
                 input.Leave+=delegate{if(IsHandleCreated&&!IsDisposed)BeginInvoke(new Action(delegate{if(!IsDisposed&&ShortcutEntryChanged!=null)ShortcutEntryChanged(ShortcutEntryFocused);}));};
                 input.ExitCaptureRequested+=delegate{close.Focus();};
             }
-            var behavior=GeneralSection("窗口行为",148,130);
+            var behavior=GeneralSection("窗口行为",190,130);
             focus.Checked=settings.FocusOnOpen;Place(behavior,focus,0,26,420,32);focus.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             dock.Checked=settings.EdgeDockEnabled;Place(behavior,dock,0,64,420,32);dock.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             tips.SetToolTip(dock,"拖到屏幕左右边缘释放即收纳为标签，点击标签恢复。");
             hideMode.SelectedIndex=settings.HideToTrayOnToggle?1:0;GeneralChoice(behavior,"收起方式",hideMode,96);
-            var appearance=GeneralSection("外观",294,98);
+            var selection=GeneralSection("划词浮窗",336,90);
+            automaticSelection.Checked=settings.AutomaticSelection==true;
+            clipboardFallback.Checked=settings.SelectionClipboardFallback;
+            clipboardFallback.Enabled=automaticSelection.Checked;
+            automaticSelection.Click+=delegate{clipboardFallback.Enabled=automaticSelection.Checked;};
+            Place(selection,automaticSelection,0,24,420,32);automaticSelection.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+            Place(selection,clipboardFallback,0,58,420,32);clipboardFallback.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+            tips.SetToolTip(clipboardFallback,"松开鼠标后尝试复制一次，若剪贴板仍是本次复制的内容，再恢复原内容。");
+            var appearance=GeneralSection("外观",442,138);
             windowMode.SelectedIndex=settings.Mode=="reading"?2:settings.Mode=="compact"?1:0;GeneralChoice(appearance,"窗口尺寸",windowMode,26);
             themeChoice.SelectedIndex=settings.Theme=="dark"?2:settings.Theme=="light"?1:0;GeneralChoice(appearance,"主题",themeChoice,66);
             themeChoice.AccessibleName="界面主题";
+            opacityChoice.SelectedIndex=settings.OpacityPercent==70?2:settings.OpacityPercent==85?1:0;
+            opacityChoice.AccessibleName="主小窗不透明度";GeneralChoice(appearance,"不透明度",opacityChoice,106);
             var actions=new Panel {Margin=Padding.Empty,Padding=Padding.Empty,BackColor=PanelTheme.Back};
-            Place(content,actions,0,470,420,PanelTheme.ControlHeight);actions.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+            Place(content,actions,0,658,420,PanelTheme.ControlHeight);actions.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             var refresh=new PanelButton("刷新页面") {Ghost=true};var import=new PanelButton("粘贴导入") {Ghost=true};var help=new PanelButton("使用帮助") {Ghost=true};
             tips.SetToolTip(import,"导入剪贴板中的文字");
             var actionButtons=new[]{refresh,import,help};
@@ -146,7 +159,7 @@ namespace DeepSeekFloat {
             var commands=new PanelButton("快捷指令");commands.Margin=Padding.Empty;commands.AccessibleName="快捷指令管理";
             tips.SetToolTip(commands,"自定义取词栏「更多指令」中的条目");
             commands.Click+=delegate{ShowCommandsPage(true);};
-            var management=GeneralSection("内容与模式",408,54);
+            var management=GeneralSection("内容与模式",596,54);
             Place(management,commands,0,24,206,30);
             var modes=new PanelButton("聊天模式");modes.Margin=Padding.Empty;modes.AccessibleName="聊天模式提示词";
             tips.SetToolTip(modes,"自定义各模式的提示词，或新增自己的模式");
@@ -178,8 +191,12 @@ namespace DeepSeekFloat {
             footer.Controls.Add(backToGeneral);footer.Controls.Add(saveCommands);
             footer.Controls.Add(saveModes);
             save.Click+=delegate {
-                if(toggle.Recording||capture.Recording){hint.Text="请先完成或取消快捷键录入。";return;}
+                if(toggle.Recording||capture.Recording||screenshot.Recording){hint.Text="请先完成或取消快捷键录入。";return;}
                 var next=original.Clone();next.ToggleKeys=toggle.Combination;next.CaptureKeys=capture.Combination;next.FocusOnOpen=focus.Checked;next.EdgeDockEnabled=dock.Checked;next.HideToTrayOnToggle=hideMode.SelectedIndex==1;
+                next.ScreenshotKeys=screenshot.Combination;
+                next.OpacityPercent=SelectedOpacity;
+                next.AutomaticSelection=automaticSelection.Checked;
+                next.SelectionClipboardFallback=clipboardFallback.Checked;
                 next.Mode=windowMode.SelectedIndex==2?"reading":windowMode.SelectedIndex==1?"compact":"custom";
                 next.Theme=themeChoice.SelectedIndex==2?"dark":themeChoice.SelectedIndex==1?"light":"auto";
                 string failure=apply(next);if(failure!=null){error.Text=failure;return;}
@@ -251,7 +268,7 @@ namespace DeepSeekFloat {
             foreach(var button in buttons)actions.Controls.Add(button);
             Action arrange=delegate {
                 int gap=S(8),width=Math.Min(S(110),Math.Max(1,(actions.ClientSize.Width-gap*(buttons.Length-1))/buttons.Length));
-                for(int index=0;index<buttons.Length;index++)buttons[index].SetBounds(index*(width+gap),0,width,S(PanelTheme.CompactControlHeight));
+                for(int index=0;index<buttons.Length;index++)buttons[index].SetBounds(index*(width+gap),0,width,actions.ClientSize.Height);
             };
             actions.Resize+=delegate{arrange();};arrange();
         }
@@ -333,15 +350,18 @@ namespace DeepSeekFloat {
         }
         private void ClearEditor(){commandName.Text="";commandBody.Text="";editorDirty=false;ClearFieldErrors();}
         private void ClearFieldErrors(){nameError.Text="";instructionError.Text="";}
+        private int SelectedOpacity {get{return opacityChoice.SelectedIndex==2?70:opacityChoice.SelectedIndex==1?85:100;}}
         private bool UnsavedCommands {get{return commandsDirty||editorDirty;}}
         internal string UpdateBlockReason {
             get {
-                if(toggle.Recording||capture.Recording)return "请先完成或取消设置中的快捷键录入，再安装更新。";
+                if(toggle.Recording||capture.Recording||screenshot.Recording)return "请先完成或取消设置中的快捷键录入，再安装更新。";
                 if(UnsavedCommands)return "快捷指令有未保存的修改，请先保存或放弃修改。";
                 if(UnsavedModes)return "聊天模式有未保存的修改，请先保存或放弃修改。";
                 string nextMode=windowMode.SelectedIndex==2?"reading":windowMode.SelectedIndex==1?"compact":"custom";
                 string nextTheme=themeChoice.SelectedIndex==2?"dark":themeChoice.SelectedIndex==1?"light":"auto";
-                if(toggle.Combination!=original.ToggleKeys||capture.Combination!=original.CaptureKeys||focus.Checked!=original.FocusOnOpen||dock.Checked!=original.EdgeDockEnabled||(hideMode.SelectedIndex==1)!=original.HideToTrayOnToggle||nextMode!=original.Mode||nextTheme!=original.Theme)
+                if(automaticSelection.Checked!=(original.AutomaticSelection==true)||clipboardFallback.Checked!=original.SelectionClipboardFallback)
+                    return "划词设置有未保存的修改，请先保存或取消设置，再安装更新。";
+                if(toggle.Combination!=original.ToggleKeys||capture.Combination!=original.CaptureKeys||screenshot.Combination!=original.ScreenshotKeys||SelectedOpacity!=original.OpacityPercent||focus.Checked!=original.FocusOnOpen||dock.Checked!=original.EdgeDockEnabled||(hideMode.SelectedIndex==1)!=original.HideToTrayOnToggle||nextMode!=original.Mode||nextTheme!=original.Theme)
                     return "设置有未保存的修改，请先保存或取消设置，再安装更新。";
                 return null;
             }
@@ -392,17 +412,21 @@ namespace DeepSeekFloat {
                 string id=builtin.Id;
                 bool overridden=modeDraft.Overrides.ContainsKey(id);
                 var label=RowLabel(builtin.Name+(overridden?"（内置 · 已自定义）":"（内置）"),width);modeList.Controls.Add(label);
-                label.SetBounds(S(8),y+2,width-S(66),S(24));
+                label.SetBounds(S(8),y+2,width-S(120),S(24));
+                PinModeAction(id,builtin.Name,width-S(108),y);
                 RowAction(modeList,"编辑",width-S(54),y,delegate{EditBuiltinMode(id);});
                 y+=S(28);
             }
             y+=S(4);
             foreach(var item in modeDraft.Custom) {
                 var captured=item;
-                var label=RowLabel(captured.Name,width);modeList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(120),S(24));
+                var label=RowLabel(captured.Name,width);modeList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(174),S(24));
+                PinModeAction(captured.Id,captured.Name,width-S(162),y);
                 RowAction(modeList,"编辑",width-S(108),y,delegate{EditCustomMode(captured);});
                 RowAction(modeList,"删除",width-S(54),y,delegate{
                     modeDraft.Custom.Remove(captured);modesDirty=true;
+                    modeDraft.QuickModes.Remove(captured.Id);
+                    if(modeDraft.QuickModes.Count==0)modeDraft.QuickModes.Add("question");
                     if(editingModeId==captured.Id)ClearModeEditor();
                     RenderModeList();
                 });
@@ -412,6 +436,21 @@ namespace DeepSeekFloat {
                 var empty=RowLabel("还没有自定义模式",width);empty.ForeColor=PanelTheme.Muted;modeList.Controls.Add(empty);empty.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(24);
             }
             modeList.ResumeLayout();
+        }
+        private void PinModeAction(string id,string name,int x,int y) {
+            bool pinned=modeDraft.QuickModes.Contains(id);
+            var button=RowAction(modeList,pinned?"已置顶":"置顶",x,y,delegate{
+                if(pinned) {
+                    if(modeDraft.QuickModes.Count==1){error.Text="划词浮窗至少保留一个模式。";return;}
+                    modeDraft.QuickModes.Remove(id);
+                } else {
+                    if(modeDraft.QuickModes.Count>=ModeCatalog.MaxQuickModes){error.Text="划词浮窗最多置顶 4 个模式。";return;}
+                    modeDraft.QuickModes.Add(id);
+                }
+                modesDirty=true;error.Text="";RenderModeList();
+            });
+            button.AccessibleName=(pinned?"取消在划词浮窗置顶":"在划词浮窗置顶")+name;
+            tips.SetToolTip(button,button.AccessibleName);
         }
         // Loading an editor must not leave WinForms first-focus select-all active.
         // Apply after Focus; explicit mouse selection and Ctrl+A remain native.
@@ -536,7 +575,7 @@ namespace DeepSeekFloat {
             return version!=null&&version.Major>0 ? " · v"+version.ToString(3) : "";
         }
         private void RecordingFeedback(object sender,EventArgs e) {
-            var box=(HotkeyBox)sender;string validation=HotkeyBindings.Validate(toggle.Combination,capture.Combination);
+            var box=(HotkeyBox)sender;string validation=HotkeyBindings.Validate(toggle.Combination,capture.Combination,screenshot.Combination);
             hint.Text=validation??box.Feedback;hint.ForeColor=validation!=null||box.Invalid?PanelTheme.Error:PanelTheme.Muted;
             tips.SetToolTip(hint,hint.Text);
             error.Text="";save.Enabled=validation==null;

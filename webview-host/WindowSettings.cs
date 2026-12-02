@@ -12,18 +12,24 @@ namespace DeepSeekFloat
         [DataMember] internal int Version=1;
         [DataMember] internal int ToggleKeys;
         [DataMember] internal int CaptureKeys;
+        [DataMember(EmitDefaultValue=false)] internal int ScreenshotKeys;
         [DataMember] internal bool FocusOnOpen=true;
         [DataMember] internal bool HideToTrayOnToggle;
         [DataMember] internal bool EdgeDockEnabled;
+        [DataMember(EmitDefaultValue=false)] internal bool? AutomaticSelection;
+        [DataMember(EmitDefaultValue=false)] internal bool SelectionClipboardFallback;
         [DataMember] internal string Mode="custom";
         [DataMember] internal string ChatMode="normal";
         [DataMember(EmitDefaultValue=false)] internal string Theme="auto";
+        [DataMember(EmitDefaultValue=false)] internal int OpacityPercent=100;
+        internal static int NormalizeOpacity(int value){return value==70||value==85?value:100;}
         internal WindowSettings Clone() { return (WindowSettings)MemberwiseClone(); }
         internal static WindowSettings Defaults()
         {
             return new WindowSettings {
                 ToggleKeys=(int)(Keys.Control|Keys.Space|(Preferences.ReadBool("shortcut.json")?Keys.Alt:Keys.None)),
-                CaptureKeys=(int)(Keys.Control|Keys.D|(Preferences.ReadBool("capture-shortcut.json")?Keys.Alt:Keys.Shift))
+                CaptureKeys=(int)(Keys.Control|Keys.D|(Preferences.ReadBool("capture-shortcut.json")?Keys.Alt:Keys.Shift)),
+                AutomaticSelection=Preferences.AutomaticSelectionEnabled()
             };
         }
         internal static WindowSettings Load()
@@ -32,6 +38,9 @@ namespace DeepSeekFloat
                 using(var file=File.OpenRead(Path.Combine(Preferences.Root,"window-settings.json"))) {
                     var settings=(WindowSettings)new DataContractJsonSerializer(typeof(WindowSettings)).ReadObject(file);
                     if(settings!=null && settings.Version==1 && HotkeyBindings.Validate(settings.ToggleKeys,settings.CaptureKeys)==null && (settings.Mode=="custom"||settings.Mode=="compact"||settings.Mode=="reading")){
+                        if(HotkeyBindings.Validate(settings.ToggleKeys,settings.CaptureKeys,settings.ScreenshotKeys)!=null)settings.ScreenshotKeys=0;
+                        settings.OpacityPercent=NormalizeOpacity(settings.OpacityPercent);
+                        if(!settings.AutomaticSelection.HasValue)settings.AutomaticSelection=Preferences.AutomaticSelectionEnabled();
                         settings.ChatMode=ChatModes.Find(settings.ChatMode).Id;if(settings.Theme!="light"&&settings.Theme!="dark")settings.Theme="auto";return settings;
                     }
                 }

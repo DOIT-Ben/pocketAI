@@ -9,18 +9,20 @@ namespace DeepSeekFloat {
     internal sealed class CustomChatMode {
         internal string Id,Name,Instruction;
     }
-    // modes.json stores two things: instruction overrides for builtin modes
-    // and fully custom modes. Builtin ids and names are never rewritten (the
+    // modes.json stores instruction overrides, custom modes and the ordered
+    // quick-answer actions. Builtin ids and names are never rewritten (the
     // DSH bundle snapshots ChatModes.All at build time), "normal" carries no
     // instruction by definition, and an unusable file falls back to builtins
     // only, leaving the original file untouched — the same contract as
     // commands.json.
     internal static class ModeCatalog {
-        internal const int MaxCustomModes=10,MaxName=16,MaxInstruction=2000;
+        internal const int MaxCustomModes=10,MaxName=16,MaxInstruction=2000,MaxQuickModes=4;
+        internal static readonly string[] DefaultQuickModes={"translate","explain","question"};
         private const string FileName="modes.json";
         internal sealed class Catalog {
             internal readonly Dictionary<string,string> Overrides=new Dictionary<string,string>();
             internal readonly List<CustomChatMode> Custom=new List<CustomChatMode>();
+            internal readonly List<string> QuickModes=new List<string>(DefaultQuickModes);
             internal string Error; // non-null when modes.json exists but is unusable
         }
         internal static bool Overridable(string id){return id!="normal"&&ChatModes.All.Any(m=>m.Id==id);}
@@ -45,6 +47,10 @@ namespace DeepSeekFloat {
                         if(result.Custom.Any(c=>c.Id==item.Id.Trim()))continue;
                         result.Custom.Add(new CustomChatMode{Id=item.Id.Trim(),Name=item.Name.Trim(),Instruction=item.Instruction.Trim()});
                     }
+                    if(data.QuickModes!=null) {
+                        result.QuickModes.Clear();
+                        result.QuickModes.AddRange(ValidQuickModes(data.QuickModes,result.Custom));
+                    }
                     return result;
                 }
             }
@@ -52,6 +58,12 @@ namespace DeepSeekFloat {
                 if(!(Preferences.IsStorageFailure(error)||error is SerializationException||error is ArgumentException))throw;
                 result.Error="模式文件无法读取，已只加载内置模式，原文件保持不变。";return result;
             }
+        }
+        private static string[] ValidQuickModes(IEnumerable<string> ids,IEnumerable<CustomChatMode> custom) {
+            var available=new HashSet<string>(ChatModes.All.Where(m=>m.Id!="normal").Select(m=>m.Id));
+            available.UnionWith(custom.Select(m=>m.Id.Trim()));
+            var valid=ids.Where(available.Contains).Distinct().Take(MaxQuickModes).ToArray();
+            return valid.Length==0?new[]{"question"}:valid;
         }
         // Field-scoped validation; errors surface next to the editor field.
         internal static string ValidateName(string name,IEnumerable<CustomChatMode> others,CustomChatMode self) {
@@ -85,7 +97,8 @@ namespace DeepSeekFloat {
             var data=new ModesData {
                 Version=1,
                 Overrides=catalog.Overrides.Where(p=>Overridable(p.Key)&&ValidInstruction(p.Value)).Select(p=>new ModeOverrideData{Id=p.Key,Instruction=p.Value.Trim()}).ToArray(),
-                Custom=catalog.Custom.Select(c=>new CustomModeData{Id=c.Id.Trim(),Name=c.Name.Trim(),Instruction=c.Instruction.Trim()}).ToArray()
+                Custom=catalog.Custom.Select(c=>new CustomModeData{Id=c.Id.Trim(),Name=c.Name.Trim(),Instruction=c.Instruction.Trim()}).ToArray(),
+                QuickModes=ValidQuickModes(catalog.QuickModes,catalog.Custom)
             };
             using(var memory=new MemoryStream()) {
                 new DataContractJsonSerializer(typeof(ModesData)).WriteObject(memory,data);
@@ -100,6 +113,7 @@ namespace DeepSeekFloat {
         [DataMember] internal int Version;
         [DataMember] internal ModeOverrideData[] Overrides;
         [DataMember] internal CustomModeData[] Custom;
+        [DataMember(EmitDefaultValue=false)] internal string[] QuickModes;
     }
     [DataContract] internal sealed class ModeOverrideData {
         [DataMember] internal string Id;

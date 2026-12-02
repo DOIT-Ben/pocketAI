@@ -9,16 +9,31 @@ param(
     [switch]$FeedbackOnly,
     [switch]$AuditUiOnly,
     [switch]$InputFocusOnly,
+    [switch]$CoreOnly,
+    [switch]$ComposerBrowser,
+    [string]$ChromiumPath,
     [string]$SourceDirectory
 )
 $ErrorActionPreference = 'Stop'
-if(@($InteractionOnly,$EditorOnly,$GeneralOnly,$SurfacesOnly,$SettingsSessionOnly,$FeedbackOnly,$AuditUiOnly,$InputFocusOnly).Where({$_}).Count -gt 1){throw 'Choose only one focused test mode'}
+if(@($InteractionOnly,$EditorOnly,$GeneralOnly,$SurfacesOnly,$SettingsSessionOnly,$FeedbackOnly,$AuditUiOnly,$InputFocusOnly,$CoreOnly).Where({$_}).Count -gt 1){throw 'Choose only one focused test mode'}
 $HostSources = Split-Path -Parent $PSScriptRoot
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $Node = (Get-Command $NodePath -ErrorAction Stop).Source
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+function Test-ComposerBrowser {
+    if(-not $ComposerBrowser){return}
+    $arguments=@((Join-Path $PSScriptRoot 'composer-browser.cjs'),(Join-Path $OutputDirectory 'boundary'))
+    if($ChromiumPath){$arguments+=$ChromiumPath}
+    & $Node @arguments
+    if($LASTEXITCODE -ne 0){throw 'Chromium composer regression failed'}
+}
 & (Join-Path $HostSources 'build.ps1') -Offline
+if($CoreOnly) {
+    & (Join-Path $PSScriptRoot 'run-boundary-tests.ps1') -CoreOnly -OutputDirectory (Join-Path $OutputDirectory 'boundary')
+    Test-ComposerBrowser
+    return
+}
 $Refs = @('/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:System.Runtime.Serialization.dll')
 foreach ($Name in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll')) {
     $Refs += "/reference:$HostSources\vendor\WebView2\lib\net462\$Name"
@@ -67,4 +82,5 @@ if($FeedbackOnly){Write-Output "Feedback evidence: $OutputDirectory";return}
 if($InputFocusOnly){Write-Output "Input focus evidence: $OutputDirectory";return}
 if($AuditUiOnly){Write-Output "Audit UI evidence: $OutputDirectory";return}
 & (Join-Path $PSScriptRoot 'run-boundary-tests.ps1') -OutputDirectory (Join-Path $OutputDirectory 'boundary')
+Test-ComposerBrowser
 Write-Output "Test evidence: $OutputDirectory"
