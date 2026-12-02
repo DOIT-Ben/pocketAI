@@ -1033,6 +1033,14 @@ internal static class SettingsTests {
    Application.EnableVisualStyles();
    var root=Path.Combine(args[0],"test-preferences-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
    typeof(Preferences).GetField("Root",BindingFlags.NonPublic|BindingFlags.Static).SetValue(null,root);
+    if(args.Contains("--brand-only")){
+     GettingStarted.Acknowledge();
+     using(var window=new ChatWindow(new[]{"--background"})) CheckMainBrand(window);
+     using(var dialog=new SettingsDialog(WindowSettings.Defaults(),settings=>null)) Check(dialog.Text=="pocketAI 设置","settings title uses the pocketAI name");
+     using(var dialog=new FeedbackDialog(json=>null)) Check(dialog.Text=="pocketAI 反馈","feedback title uses the pocketAI name");
+     Console.WriteLine("TOTAL "+passed+" Windows branding checks");
+     return;
+    }
    if(args.Contains("--input-focus-only")){GettingStarted.Acknowledge();TestInputFocus(args[0]);Console.WriteLine("TOTAL "+passed+" input focus checks");return;}
    if(args.Contains("--audit-ui-only")){GettingStarted.Acknowledge();TestAuditUi(args[0]);Console.WriteLine("TOTAL "+passed+" audit UI checks");return;}
    if(args.Contains("--feedback-only")){TestFeedback(args[0]);TestFeedbackLayout(args[0]);Console.WriteLine("TOTAL "+passed+" feedback checks");return;}

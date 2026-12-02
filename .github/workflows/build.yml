@@ -41,9 +41,9 @@ jobs:
           ./webview-host/tests/run-signed-feed-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-signed-feed"
           ./webview-host/tests/run-bridge-tests.ps1 -OutputDirectory "$env:RUNNER_TEMP/reflex-bridge"
           ./packaging/tests/test-installer-flow.ps1 -Stage Upgrade -OutputDirectory "$env:RUNNER_TEMP/reflex-installer"
-      - name: Window branding and settings surfaces
+      - name: Windows product branding
         shell: pwsh
-        run: ./webview-host/tests/run-tests.ps1 -SurfacesOnly -OutputDirectory "$env:RUNNER_TEMP/pocketai-surfaces"
+        run: ./webview-host/tests/run-tests.ps1 -BrandOnly -OutputDirectory "$env:RUNNER_TEMP/pocketai-brand"
       - name: Plugin contract gates
         shell: pwsh
         working-directory: plugins/dsh-reflex

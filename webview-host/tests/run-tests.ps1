@@ -5,6 +5,7 @@ param(
     [switch]$EditorOnly,
     [switch]$GeneralOnly,
     [switch]$SurfacesOnly,
+    [switch]$BrandOnly,
     [switch]$SettingsSessionOnly,
     [switch]$FeedbackOnly,
     [switch]$AuditUiOnly,
@@ -16,7 +17,7 @@ param(
     [string]$SourceDirectory
 )
 $ErrorActionPreference = 'Stop'
-if(@($InteractionOnly,$EditorOnly,$GeneralOnly,$SurfacesOnly,$SettingsSessionOnly,$FeedbackOnly,$AuditUiOnly,$InputFocusOnly,$CoreOnly).Where({$_}).Count -gt 1){throw 'Choose only one focused test mode'}
+if(@($InteractionOnly,$EditorOnly,$GeneralOnly,$SurfacesOnly,$BrandOnly,$SettingsSessionOnly,$FeedbackOnly,$AuditUiOnly,$InputFocusOnly,$CoreOnly).Where({$_}).Count -gt 1){throw 'Choose only one focused test mode'}
 $HostSources = Split-Path -Parent $PSScriptRoot
 $Compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $Node = (Get-Command $NodePath -ErrorAction Stop).Source
@@ -63,6 +64,7 @@ foreach ($Dpi in @('default','high-dpi')) {
     if($EditorOnly){$TestArgs+='--editor-layout-only'}
     if($GeneralOnly){$TestArgs+='--general-layout-only'}
     if($SurfacesOnly){$TestArgs+='--surfaces-only'}
+    if($BrandOnly){$TestArgs+='--brand-only'}
     if($SettingsSessionOnly){$TestArgs+='--settings-session-only'}
     if($FeedbackOnly){$TestArgs+='--feedback-only'}
     if($AuditUiOnly){$TestArgs+='--audit-ui-only'}
@@ -70,7 +72,7 @@ foreach ($Dpi in @('default','high-dpi')) {
     if($IsolatedDesktop){$TestArgs+='--isolated-desktop'}
     & $TestExe @TestArgs | Tee-Object -FilePath (Join-Path $RunDirectory 'regression.log')
     if ($LASTEXITCODE -ne 0) { throw "Window regression failed: $Dpi" }
-    if(-not ($InteractionOnly -or $EditorOnly -or $GeneralOnly -or $SurfacesOnly -or $SettingsSessionOnly -or $FeedbackOnly -or $AuditUiOnly -or $InputFocusOnly)){
+    if(-not ($InteractionOnly -or $EditorOnly -or $GeneralOnly -or $SurfacesOnly -or $BrandOnly -or $SettingsSessionOnly -or $FeedbackOnly -or $AuditUiOnly -or $InputFocusOnly)){
         & $Node "$PSScriptRoot\focus-tests.cjs" $RunDirectory | Tee-Object -FilePath (Join-Path $RunDirectory 'focus.log')
         if ($LASTEXITCODE -ne 0) { throw "Focus script regression failed: $Dpi" }
     }
@@ -79,6 +81,7 @@ if($InteractionOnly){Write-Output "Focused interaction evidence: $OutputDirector
 if($EditorOnly){Write-Output "Focused editor evidence: $OutputDirectory";return}
 if($GeneralOnly){Write-Output "Focused general settings evidence: $OutputDirectory";return}
 if($SurfacesOnly){Write-Output "Surface review evidence: $OutputDirectory";return}
+if($BrandOnly){Write-Output "Branding evidence: $OutputDirectory";return}
 if($SettingsSessionOnly){Write-Output "Settings session evidence: $OutputDirectory";return}
 if($FeedbackOnly){Write-Output "Feedback evidence: $OutputDirectory";return}
 if($InputFocusOnly){Write-Output "Input focus evidence: $OutputDirectory";return}

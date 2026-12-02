@@ -13,7 +13,7 @@ pwsh -NoProfile -File .\webview-host\tests\run-client-tests.ps1 -Live -OutputDir
 
 会话检查还在真实 WebView2 中验证短暂收起、最小化超过回收期限、休眠过程中唤起、临时 Cookie、标签页存储、登录弹窗和后台对话。夹具缩短回收计时器，发行包的实际一分钟等待和前后版本资源对照见[浮窗资源实测](../../docs/testing/2026-11-22-idle.md)。
 
-DSR 原生 WebView 焦点专项（BUG-050，需可交互的 Windows 桌面）：
+pocketAI 原生 WebView 焦点专项（BUG-050，需可交互的 Windows 桌面）：
 
 ```powershell
 pwsh -NoProfile -File .\webview-host\tests\run-webview-focus-tests.ps1 -OutputDirectory <新的隔离目录>
@@ -45,6 +45,8 @@ pwsh -NoProfile -File .\webview-host\tests\run-tests.ps1
 先离线构建，再分别编译普通 DPI 和应用 DPI manifest 的测试程序。Node.js 仅用于模拟输入框聚焦脚本，可以用 `-NodePath` 指定程序路径；运行应用和构建 C# 均不需要 Node.js。
 
 在不能接收系统级键鼠输入的隔离桌面上加 `-IsolatedDesktop`。测试直接把点击位置交给鼠标钩子处理函数，并给测试窗口发送 `WM_HOTKEY` 来检查菜单、草稿和窗口恢复。硬件按键和鼠标事件的系统投递仍由交互桌面上的默认套件检查。
+
+CI 使用 `-BrandOnly` 检查主窗口、托盘、设置和反馈的实际标题。该入口构造原生窗口控件并读取标题，无需假定运行器的显示器尺寸。
 
 `-OutputDirectory <绝对路径>` 可指定证据目录，建议写入已忽略的 `webview-host/tests/results/<本次任务>/`。未指定时使用系统临时目录的独立 GUID 子目录。日志、预览图、测试程序及隔离偏好不得作为源码提交。
 
