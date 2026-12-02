@@ -26,6 +26,7 @@ internal static class SettingsTests {
  [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern int GetBitmapBits(IntPtr bitmap,int size,byte[] bits);
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process,int flag);
  static int passed;
+ static bool isolatedDesktop;
  static void Check(bool value,string name) { if(!value)throw new Exception(name);passed++;Console.WriteLine("PASS "+name); }
  static int K(Keys key) { return (int)(Keys.Control|Keys.Alt|Keys.Shift|key); }
  static bool CleanStraightEdges(Form window) {
@@ -191,7 +192,9 @@ internal static class SettingsTests {
    }
    ((System.Threading.Tasks.Task)change.Invoke(window,new object[]{"normal"})).GetAwaiter().GetResult();
    var modeMenu=(TrayMenu)typeof(ChatWindow).GetMethod("CreateChatModeMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);
-   Check(modeMenu.Items.Count==8&&ChatModes.All.All(m=>modeMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text.EndsWith(m.Name)))&&modeMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="自定义提示词…"),"title menu retains all six modes plus the custom-prompts entry");
+   var modeActions=modeMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
+   Check(ChatModes.All.All(mode=>modeActions.Contains(mode.Name)),"title menu retains all six built-in modes");
+   Check(new[]{"插入快捷 Prompt…","窗口不透明度…","自定义提示词…"}.All(modeActions.Contains),"title menu exposes prompt snippets, opacity and custom prompts");
    var modeSelector=(PanelButton)Field(window,"chatModeButton");
    var menuArea=Screen.FromControl(window).WorkingArea;
    window.ApplyDpi(WindowDpi.Scale(window),new Rectangle(menuArea.Left+60,menuArea.Top+60,410,616));window.Activate();Pump(150);
@@ -231,8 +234,8 @@ internal static class SettingsTests {
    Check(liveMenu.IsDisposed||!liveMenu.Visible&&Field(window,"openMenu")==null,"deactivating the window dismisses the open mode menu");
    typeof(ChatWindow).GetMethod("ShowChatModeMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
    var pill=(Control)Field(window,"chatModeButton");
-   Cursor.Position=window.PointToScreen(new Point(window.Width/2,Math.Max(0,window.Height-40)));
-   var awaySwallow=window.CloseOpenMenuForClick();Application.DoEvents();
+    var awayPoint=window.PointToScreen(new Point(window.Width/2,Math.Max(0,window.Height-40)));
+    var awaySwallow=window.CloseOpenMenuForClick(awayPoint);Application.DoEvents();
    Check(!awaySwallow&&Field(window,"openMenu")==null,"a click elsewhere inside the window dismisses the mode menu and lets the press through");
    var pillState=typeof(ChatWindow).GetField("pillSuppressTick",BindingFlags.Instance|BindingFlags.NonPublic);
    typeof(ChatWindow).GetField("suppressedAnchor",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,pill);
@@ -241,20 +244,23 @@ internal static class SettingsTests {
    Check(Field(window,"openMenu")==null,"a pill press observed by the hook suppresses immediate reopen");
    pillState.SetValue(window,0);
    typeof(ChatWindow).GetMethod("ShowChatModeMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
-   Cursor.Position=pill.PointToScreen(new Point(pill.Width/2,pill.Height/2));
-   var pillSwallow=window.CloseOpenMenuForClick();Application.DoEvents();
+    var pillPoint=pill.PointToScreen(new Point(pill.Width/2,pill.Height/2));
+    var pillSwallow=window.CloseOpenMenuForClick(pillPoint);Application.DoEvents();
    Check(pillSwallow&&Field(window,"openMenu")==null,"pressing the mode pill itself closes the menu without immediately reopening it");
-   Cursor.Position=window.PointToScreen(new Point(window.Width/2,window.Height/2));
    typeof(ChatWindow).GetMethod("ShowChatModeMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
    var hookMenu=(TrayMenu)Field(window,"openMenu");
    Check(hookMenu!=null&&hookMenu.Visible,"the mode menu arms the low-level mouse hook");
-   var click=new Native.INPUT[2];
-   click[0]=new Native.INPUT{type=0,data=new Native.INPUTUNION{mouse=new Native.MOUSEINPUT{flags=0x2}}}; // LEFTDOWN
-   click[1]=new Native.INPUT{type=0,data=new Native.INPUTUNION{mouse=new Native.MOUSEINPUT{flags=0x4}}}; // LEFTUP
-   Check(Native.SendInput((uint)click.Length,click,System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.INPUT)))==2,"synthetic physical click is delivered");
+    if(isolatedDesktop){
+     Com(window,"OnOutsideMenuPress",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod,awayPoint);
+    }else{
+     Cursor.Position=awayPoint;
+     var click=new Native.INPUT[2];
+     click[0]=new Native.INPUT{type=0,data=new Native.INPUTUNION{mouse=new Native.MOUSEINPUT{flags=0x2}}}; // LEFTDOWN
+     click[1]=new Native.INPUT{type=0,data=new Native.INPUTUNION{mouse=new Native.MOUSEINPUT{flags=0x4}}}; // LEFTUP
+     Check(Native.SendInput((uint)click.Length,click,System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.INPUT)))==2,"synthetic physical click is delivered");
+    }
    Pump(160);
-   Check(Field(window,"openMenu")==null||!((TrayMenu)Field(window,"openMenu")).Visible,"a physical click beside the menu dismisses it even where the page host eats the message");
-   Cursor.Position=window.PointToScreen(new Point(window.Width/2,window.Height/2));
+    Check(Field(window,"openMenu")==null||!((TrayMenu)Field(window,"openMenu")).Visible,"the outside mouse hook dismisses the menu even where the page host eats the message");
    using(var probeForm=new Form{TopMost=true}){probeForm.Show();Application.DoEvents();
     Check(Native.IsTopmostWindow(probeForm.Handle)&&!Native.IsTopmostWindow(window.Handle),"topmost probe reads the real ex-style");}
    typeof(ChatWindow).GetField("quitting",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,true);window.Close();
@@ -476,7 +482,8 @@ internal static class SettingsTests {
    using(var bitmap=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));bitmap.Save(Path.Combine(directory,"feedback-dialog-preview.png"));}
    Click(send);
    for(int i=0;i<80&&!((Label)Field(dialog,"thanksText")).Visible&&dialog.DialogResult==DialogResult.None;i++){Application.DoEvents();System.Threading.Thread.Sleep(10);}
-   Check(captured!=null&&captured.Contains("希望支持深色模式")&&captured.Contains("\"category\":\"建议\"")&&captured.Contains("\"contact\":\"QQ 12345678\"")&&captured.Contains("\"version\"")&&captured.Contains("\"app\":\"deepseek-reflex\""),"feedback posts app, version, text, category and contact");
+   Check(captured!=null&&captured.Contains("希望支持深色模式")&&captured.Contains("\"category\":\"建议\"")&&captured.Contains("\"contact\":\"QQ 12345678\"")&&captured.Contains("\"version\""),"feedback posts version, text, category and contact");
+   Check(captured.Contains("\"app\":\"pocketAI\""),"feedback identifies the current desktop brand");
    Check(((Label)Field(dialog,"thanksText")).Visible&&send.Visible==false&&!((Label)Field(dialog,"status")).Visible&&!((Label)Field(dialog,"keyboardHint")).Visible,"successful send shows only the thank-you state");
    Check(Preferences.ReadText("feedback-contact")=="QQ 12345678","a successful send remembers the contact for next time");
    using(var bitmap=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));bitmap.Save(Path.Combine(directory,"feedback-thanks-preview.png"));}
@@ -796,7 +803,12 @@ internal static class SettingsTests {
   });
   Check(failures.Count==0,"all audited UI boundaries: "+string.Join(",",failures));
  }
- static void SendSessionToggle(bool repeated=false) {
+  static void SendSessionToggle(ChatWindow window,bool repeated=false) {
+   if(isolatedDesktop){
+    Check(Native.PostMessage(window.Handle,0x312,new IntPtr(Native.HotkeyId),IntPtr.Zero),"registered toggle message reaches the isolated window");
+    Pump(180);
+    return;
+   }
   var inputs=new List<Native.INPUT>{Native.Key(0x11,false),Native.Key((ushort)Keys.F20,false),Native.Key((ushort)Keys.F20,true),Native.Key(0x11,true)};
   if(repeated)inputs.Insert(2,Native.Key((ushort)Keys.F20,false));
   Check(Native.SendInput((uint)inputs.Count,inputs.ToArray(),System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.INPUT)))==inputs.Count,"real keyboard input reaches the registered global toggle");Pump(180);
@@ -825,10 +837,10 @@ internal static class SettingsTests {
     if(draft==null){((ChromeButton)Field(dialog,"close")).Focus();Pump(30);Check(bindings.ToggleRegistered&&!dialog.ShortcutEntryFocused,"session toggle remains available after foreground activation");}
     if(draft!=null){viewport.ScrollControlIntoView(draft.Parent);draft.Focus();draft.Select(2,3);Pump(30);scroll=viewport.AutoScrollPosition;Check(draft.Focused&&draft.SelectionStart==2&&draft.SelectionLength==3,"draft editor is focused before group toggle: "+pageName);}
     for(int cycle=0;cycle<3;cycle++) {
-     SendSessionToggle(cycle==0);Check(!dialog.Visible&&!dialog.IsDisposed&&(toTray?!window.Visible:window.WindowState==FormWindowState.Minimized),"toggle suspends the entire window group without repeating: "+pageName+" "+toTray);
-     SendSessionToggle();Check(dialog.Visible&&window.Visible&&window.WindowState!=FormWindowState.Minimized&&Object.ReferenceEquals(dialog,window.OwnedForms.OfType<SettingsDialog>().Single()),"toggle restores the same settings instance: "+pageName);
+      SendSessionToggle(window,cycle==0);Check(!dialog.Visible&&!dialog.IsDisposed&&(toTray?!window.Visible:window.WindowState==FormWindowState.Minimized),"toggle suspends the entire window group without repeating: "+pageName+" "+toTray);
+      SendSessionToggle(window);Check(dialog.Visible&&window.Visible&&window.WindowState!=FormWindowState.Minimized&&Object.ReferenceEquals(dialog,window.OwnedForms.OfType<SettingsDialog>().Single()),"toggle restores the same settings instance: "+pageName);
      Check(viewport.AutoScrollPosition==scroll,"restoring settings preserves the scroll position: "+pageName);
-     if(draft!=null){uint foregroundPid;Native.GetWindowThreadProcessId(Native.GetForegroundWindow(),out foregroundPid);Check(draft.Focused&&draft.Text.Contains("尚未保存")&&draft.SelectionStart==2&&draft.SelectionLength==3,"restoring settings preserves draft focus and text selection: "+pageName+" actual="+draft.Focused+"/"+draft.SelectionStart+"/"+draft.SelectionLength+" text="+draft.Text.Replace("\r\n","|")+" remembered="+Object.ReferenceEquals(Field(dialog,"rememberedFocus"),draft)+" active="+Object.ReferenceEquals(dialog.ActiveControl,draft)+" foreground="+Control.FromHandle(Native.GetForegroundWindow())+" process="+System.Diagnostics.Process.GetProcessById((int)foregroundPid).ProcessName);}
+      if(draft!=null)Check(draft.Focused&&draft.Text.Contains("尚未保存")&&draft.SelectionStart==2&&draft.SelectionLength==3,"restoring settings preserves draft focus and text selection: "+pageName+" actual="+draft.Focused+"/"+draft.SelectionStart+"/"+draft.SelectionLength);
     }
     Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);Check(Object.ReferenceEquals(dialog,window.OwnedForms.OfType<SettingsDialog>().Single()),"reopening settings activates the existing editing session");
     if(pageName=="general") {
@@ -839,7 +851,12 @@ internal static class SettingsTests {
      Check(!bindings.ToggleRegistered&&!bindings.CaptureRegistered,"shortcut entry temporarily releases both global bindings");
      PressKey(shortcut,Keys.Escape);Pump(30);Check(!shortcut.Recording&&!dialog.ShortcutEntryFocused&&bindings.ToggleRegistered,"Escape leaves shortcut entry and restores the toggle");
      shortcut.Focus();PressKey(shortcut,(Keys)K(Keys.F22));PressKey(shortcut,Keys.Escape);Pump(30);Check(shortcut.Combination==SessionToggleKeys&&bindings.ToggleRegistered,"Escape cancels a completed but uncommitted shortcut entry");
-     var capture=(HotkeyBox)Field(dialog,"capture");capture.Focus();Native.PostMessage(capture.Handle,0x100,new IntPtr((int)Keys.Tab),IntPtr.Zero);Pump(60);Check(!dialog.ShortcutEntryFocused&&bindings.ToggleRegistered,"Tab leaves shortcut entry and restores global toggling");
+     var capture=(HotkeyBox)Field(dialog,"capture");
+     var screenshot=(HotkeyBox)Field(dialog,"screenshot");
+     capture.Focus();Native.PostMessage(capture.Handle,0x100,new IntPtr((int)Keys.Tab),IntPtr.Zero);Pump(60);
+     Check(screenshot.Focused&&!bindings.ToggleRegistered,"Tab advances from selection capture to screenshot recording");
+     Native.PostMessage(screenshot.Handle,0x100,new IntPtr((int)Keys.Tab),IntPtr.Zero);Pump(60);
+     Check(!dialog.ShortcutEntryFocused&&bindings.ToggleRegistered,"Tab leaves the last shortcut and restores global toggling");
      shortcut.Focus();PressKey(shortcut,(Keys)K(Keys.F22));((ChromeButton)Field(dialog,"close")).Focus();Pump(30);
      Check(shortcut.Combination==K(Keys.F22)&&bindings.ToggleKeys==SessionToggleKeys&&bindings.ToggleRegistered,"edited shortcut stays pending while the saved toggle remains active");
      var root=(string)typeof(Preferences).GetField("Root",BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);var path=Path.Combine(root,"window-settings.json");var backup=path+".session-test";File.Move(path,backup);Directory.CreateDirectory(path);
@@ -866,6 +883,9 @@ internal static class SettingsTests {
  static void SurfaceScreenshot(Form dialog,string path) {
   dialog.Show();Application.DoEvents();
   using(var bitmap=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(bitmap,dialog.ClientRectangle);bitmap.Save(path);}
+ }
+ static void CheckMainBrand(ChatWindow window) {
+  Check(window.Text=="pocketAI"&&((NotifyIcon)Field(window,"tray")).Text=="pocketAI","main window and tray display the pocketAI name");
  }
  static void TestSurfaceScreens(string directory) {
   var previousTheme=PanelTheme.Mode;
@@ -903,6 +923,7 @@ internal static class SettingsTests {
     using(var window=new ChatWindow(new[]{"--background"})) {
      typeof(ChatWindow).GetField("initializing",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,true);typeof(ChatWindow).GetField("allowShow",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,true);
      SurfaceScreenshot(window,prefix+"main.png");
+      CheckMainBrand(window);
      var bar=(Panel)Field(window,"selectionBar");bar.Show();Com(window,"LayoutContent",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);Application.DoEvents();
      using(var bitmap=new Bitmap(window.Width,bar.Bottom)){window.DrawToBitmap(bitmap,new Rectangle(0,0,bitmap.Width,bitmap.Height));bitmap.Save(prefix+"selection-toolbar.png");}
      Com(window,"ShowChatModeMenu",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);Application.DoEvents();
@@ -1006,6 +1027,7 @@ internal static class SettingsTests {
  static void Click(Button button){typeof(Button).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(button,new object[]{EventArgs.Empty});}
  [STAThread] static void Main(string[] args) {
   try {
+    isolatedDesktop=args.Contains("--isolated-desktop");
    ShellIdentity.InitializeProcess();Check(ShellIdentity.CurrentId==ShellIdentity.AppId,"process publishes the unique DeepSeek-Reflex taskbar identity before UI creation");
    TestShortcutIdentity(args[0]);
    Application.EnableVisualStyles();
@@ -1135,9 +1157,14 @@ internal static class SettingsTests {
    using(var window=new ChatWindow(new[]{"--background"})) {
     // Keep this a self-contained layout fixture: no navigation, website DOM,
     // physical input or existing browser is involved.
-    Check(window.Icon!=null&&window.Icon.Size==SystemInformation.IconSize,"window loads the native taskbar icon size from the multi-resolution fish ICO");
     var trayIcon=((NotifyIcon)Field(window,"tray")).Icon;
-    Check(trayIcon!=null&&trayIcon.Size==SystemInformation.SmallIconSize,"tray loads the native small icon layer instead of resampling the large window icon");
+     var iconPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"icon.ico");
+     using(var expectedWindow=new Icon(iconPath,SystemInformation.IconSize))
+     using(var expectedTray=new Icon(iconPath,SystemInformation.SmallIconSize)) {
+      // Some display scales fall between ICO frames. Compare the selected frame and its pixels.
+      Check(window.Icon!=null&&window.Icon.Size==expectedWindow.Size&&IconPixels(window.Icon.Handle,window.Icon.Size)==IconPixels(expectedWindow.Handle,expectedWindow.Size),"window uses the pocketAI ICO layer selected for the system icon size");
+      Check(trayIcon!=null&&trayIcon.Size==expectedTray.Size&&IconPixels(trayIcon.Handle,trayIcon.Size)==IconPixels(expectedTray.Handle,expectedTray.Size),"tray uses the pocketAI ICO layer selected for the system small icon size");
+     }
     using(var bitmap=new Bitmap(trayIcon.Width,trayIcon.Height)) {
      using(var graphics=Graphics.FromImage(bitmap)) {
       graphics.Clear(Color.Magenta);var dc=graphics.GetHdc();
@@ -1145,7 +1172,7 @@ internal static class SettingsTests {
      }
      Check((bitmap.GetPixel(0,0).ToArgb()&0xffffff)==0xff00ff&&(bitmap.GetPixel(bitmap.Width-1,bitmap.Height-1).ToArgb()&0xffffff)==0xff00ff,"actual tray icon rendering retains transparent corners: "+bitmap.GetPixel(0,0)+" / "+bitmap.GetPixel(bitmap.Width-1,bitmap.Height-1));
     }
-    window.Text="DeepSeek 自有布局测试";
+     window.Text="pocketAI 布局测试";
     // Modal settings resume native registration. Use fixture-only bindings so
     // the user's running application cannot cause a conflict message box.
     var fixtureSettings=(WindowSettings)Field(window,"settings");
@@ -1155,8 +1182,8 @@ internal static class SettingsTests {
     window.Show();Application.DoEvents();var smooth=(SmoothFrame)Field(window,"smoothFrame");
     var bigIcon=Native.SendMessage(window.Handle,0x7f,new IntPtr(1),IntPtr.Zero);
     var smallIcon=Native.SendMessage(window.Handle,0x7f,IntPtr.Zero,IntPtr.Zero);
-    Check(bigIcon!=IntPtr.Zero&&IconPixels(bigIcon,window.Icon.Size)==IconPixels(window.Icon.Handle,window.Icon.Size),"actual taskbar HWND icon pixels match the selected window fish icon");
-    Check(smallIcon!=IntPtr.Zero&&IconPixels(smallIcon,trayIcon.Size)==IconPixels(trayIcon.Handle,trayIcon.Size),"actual small window icon pixels match the selected tray fish icon");
+     Check(bigIcon!=IntPtr.Zero&&IconPixels(bigIcon,window.Icon.Size)==IconPixels(window.Icon.Handle,window.Icon.Size),"actual taskbar HWND icon pixels match the selected pocketAI window icon");
+     Check(smallIcon!=IntPtr.Zero&&IconPixels(smallIcon,trayIcon.Size)==IconPixels(trayIcon.Handle,trayIcon.Size),"actual small window icon pixels match the selected pocketAI tray icon");
     Check(smooth.Ready&&smooth.Aligned,"actual chat host has four cached corners before native sizing message");
     int style=GetWindowLong(window.Handle,-16);
     Check((style&0xa0000)==0xa0000&&(style&0xc00000)==0&&(GetWindowLong(window.Handle,-20)&0x40000)!=0,"borderless chat retains native system menu minimize and app taskbar styles without a caption");
@@ -1287,7 +1314,8 @@ internal static class SettingsTests {
     var settingsButton=(ChromeButton)Field(window,"more");Check(settingsButton.Kind=="settings"&&settingsButton.AccessibleName=="设置","titlebar settings icon replaces dropdown trigger");
     var label=(PanelButton)Field(window,"chatModeButton");var minimize=(ChromeButton)Field(window,"minimize");var pin=(ChromeButton)Field(window,"pin");var sizeButton=(ChromeButton)Field(window,"mode");
     var closeButton=(ChromeButton)Field(window,"close");
-    Check(window.Text=="DeepSeek-Reflex"&&label.Text=="普通对话"&&label.DropDown&&label.AccessibleName=="选择持续生效的对话模式","window identity is retained while its title area provides an accessible mode selector");
+     CheckMainBrand(window);
+     Check(label.Text=="普通对话"&&label.DropDown&&label.AccessibleName=="选择持续生效的对话模式","title area provides an accessible mode selector");
     Check(pin.Left<sizeButton.Left&&sizeButton.Right<label.Left&&label.Right<=minimize.Left&&minimize.Left<settingsButton.Left&&settingsButton.Left<closeButton.Left,"left controls hold pin and size while minimize, settings and close order on the right");
     Check(window.Region!=null&&!window.Region.IsVisible(1,1)&&window.Region.IsVisible(window.Width/2,1)&&window.Region.IsVisible(window.Width/2,window.Height-2),"real window region clips corners while retaining top and bottom edges");
     var outline=(WindowFrame)Field(window,"frame");Check(!outline.Region.IsVisible(window.Width/2,window.Height/2)&&outline.Region.IsVisible(window.Width/2,1),"outline covers border only and leaves website interaction open");

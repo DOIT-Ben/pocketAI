@@ -10,6 +10,7 @@ param(
     [switch]$AuditUiOnly,
     [switch]$InputFocusOnly,
     [switch]$CoreOnly,
+    [switch]$IsolatedDesktop,
     [switch]$ComposerBrowser,
     [string]$ChromiumPath,
     [string]$SourceDirectory
@@ -66,6 +67,7 @@ foreach ($Dpi in @('default','high-dpi')) {
     if($FeedbackOnly){$TestArgs+='--feedback-only'}
     if($AuditUiOnly){$TestArgs+='--audit-ui-only'}
     if($InputFocusOnly){$TestArgs+='--input-focus-only'}
+    if($IsolatedDesktop){$TestArgs+='--isolated-desktop'}
     & $TestExe @TestArgs | Tee-Object -FilePath (Join-Path $RunDirectory 'regression.log')
     if ($LASTEXITCODE -ne 0) { throw "Window regression failed: $Dpi" }
     if(-not ($InteractionOnly -or $EditorOnly -or $GeneralOnly -or $SurfacesOnly -or $SettingsSessionOnly -or $FeedbackOnly -or $AuditUiOnly -or $InputFocusOnly)){

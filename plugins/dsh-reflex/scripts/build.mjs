@@ -33,5 +33,5 @@ if (process.argv.includes('--check')) {
   console.log('PASS browser artifact matches source, six shared modes and native UI tokens');
 } else {
   await writeFile(new URL('client.js', root), output.outputFiles[0].text);
-  console.log('Built client.js with shared Reflex modes and native UI tokens');
+  console.log('Built client.js with shared pocketAI modes and native UI tokens');
 }

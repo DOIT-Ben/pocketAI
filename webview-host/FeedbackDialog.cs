@@ -181,7 +181,7 @@ namespace DeepSeekFloat {
             return version!=null&&version.Major>0?"v"+version.ToString(3):"dev";
         }
         private string BuildJson(string submittedContact) {
-            var json="{\"app\":\"deepseek-reflex\",\"version\":"+PromptInserter.Json(VersionText())+",\"text\":"+PromptInserter.Json(body.Text.Trim());
+            var json="{\"app\":"+PromptInserter.Json(Brand.Name)+",\"version\":"+PromptInserter.Json(VersionText())+",\"text\":"+PromptInserter.Json(body.Text.Trim());
             for(int i=0;i<chips.Length;i++)if(chips[i].Chosen)json+=",\"category\":"+PromptInserter.Json(Categories[i]);
             if(submittedContact.Length>0)json+=",\"contact\":"+PromptInserter.Json(submittedContact);
             return json+"}";

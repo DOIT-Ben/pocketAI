@@ -1,6 +1,6 @@
 # Third-party notices
 
-DeepSeek-Reflex project code and the original project logo are distributed under MIT. Third-party components retain their own licenses.
+The pocketAI project code and pocket logo are distributed under the MIT License. Third-party components retain their own licenses.
 
 ## Microsoft WebView2 SDK 1.0.4258.31
 

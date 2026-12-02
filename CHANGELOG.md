@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — pocketAI
+
+- Use the pocketAI name and pocket mark in the interaction preview, the DSH plugin prototype and the packaged notices.
+- Use the current product name in feedback. Update the Windows regressions for the current window title and mode menu. [中文更新说明](docs/releases/1.2.1.md)
+
 ## 1.2.0 — pocketAI
 
 - Rename the project to pocketAI with a new pocket mark, installer and public links. Open fresh main windows at about 900 × 1200 pixels while retaining saved sizes.

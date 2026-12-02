@@ -605,15 +605,14 @@ namespace DeepSeekFloat
             internal MenuDismissFilter(ChatWindow owner){this.owner=owner;}
             public bool PreFilterMessage(ref Message m) {
                 if(m.Msg!=0x201&&m.Msg!=0x204&&m.Msg!=0x207&&m.Msg!=0xA1)return false; // L/M/R down, incl. non-client
-                return owner.CloseOpenMenuForClick();
+                return owner.CloseOpenMenuForClick(Control.MousePosition);
             }
         }
-        internal bool CloseOpenMenuForClick() {
+        internal bool CloseOpenMenuForClick(Point screenPoint) {
             var menu=openMenu;
             if(menu==null||!menu.Visible)return false;
-            var pt=Control.MousePosition;
-            if(menu.Bounds.Contains(pt))return false;
-            bool onPill=menuAnchor!=null && menuAnchor.RectangleToScreen(menuAnchor.ClientRectangle).Contains(pt);
+            if(menu.Bounds.Contains(screenPoint))return false;
+            bool onPill=menuAnchor!=null && menuAnchor.RectangleToScreen(menuAnchor.ClientRectangle).Contains(screenPoint);
             CloseOpenMenus();
             return onPill;
         }

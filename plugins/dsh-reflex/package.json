@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Use the independent Reflex website window without adding side questions to your DSH session.",
+  "description": "Use pocketAI to ask side questions while keeping your DSH draft in place.",
   "license": "MIT",
   "engines": { "node": "^22.19.0 || >=24.0.0" },
   "exports": { ".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },

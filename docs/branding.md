@@ -14,6 +14,8 @@ pwsh -NoProfile -File .\tools\export-icon.ps1
 
 程序、主窗口、托盘、任务栏、安装器、卸载器与快捷方式使用同一 ICO。主窗口和托盘分别加载系统要求的大、小尺寸图层。
 
+[GitHub 分享图](assets/social-preview.png)使用相同的口袋标识，尺寸为 1280 × 640 像素，可在仓库设置的 Social preview 上传。
+
 ## 任务栏与升级
 
 应用与快捷方式共用固定的 Windows AppUserModelID，以保留已有任务栏关联。新建快捷方式显示为 pocketAI，原位升级继续用原来的程序路径打开。

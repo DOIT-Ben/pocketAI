@@ -19,7 +19,7 @@ export async function findExecutable({ platform = process.platform, env = proces
   return { available: false, reason: 'not-installed' };
 }
 
-/** Wake the same Reflex instance without shell interpolation, text arguments, or API calls. */
+/** Wake the installed pocketAI instance without passing draft text to the process. */
 export function launchExecutable(executable, start = spawn) {
   return new Promise((resolve, reject) => {
     const child = start(executable, [], { detached: true, windowsHide: true, shell: false, stdio: 'ignore' });

@@ -105,8 +105,8 @@ Choose a file from [Releases](https://github.com/DOIT-Ben/pocketAI/releases/late
 
 | File | How to use it |
 | --- | --- |
-| `pocketAI-1.2.0-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
-| `pocketAI-1.2.0-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
+| `pocketAI-1.2.1-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
+| `pocketAI-1.2.1-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
 | `SHA256SUMS.txt` | Verify the downloaded files against their SHA-256 checksums. GitHub also provides source archives. |
 
 Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime**. V1 has been verified on Windows 11; Windows 10 has not been validated across devices. The installer checks prerequisites and points to [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) or [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) if needed. It does not silently download other software. A native ARM64 build is not available.
@@ -114,7 +114,7 @@ Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime
 Current releases are unsigned, so Windows may display an unknown-publisher prompt. See the [signing policy](docs/code-signing.md). Download from this repository's Releases and verify the checksum:
 
 ```powershell
-Get-FileHash .\pocketAI-1.2.0-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.1-Setup-x64.exe -Algorithm SHA256
 ```
 
 If you use DeepSeek-Reflex v1.1.2, check for updates from the tray. Install the v1.1.4 compatibility update, then choose **Continue upgrading to pocketAI** after restart. The updater checks for unsent drafts before installation.
@@ -218,7 +218,7 @@ Issues and pull requests are welcome. See the [contributing guide](CONTRIBUTING.
 <details>
 <summary>What's next: edge docking and custom commands</summary>
 
-Try tucking the window to an edge and defining your own selected-text commands in the [interaction preview](docs/design/0001-reflex/README.md). [ADR-0001](docs/adr/0001-edge-dock-and-custom-prompts.md) has passed [independent design review](docs/adr/0001-review.md). This is a design preview; these features are not included in the current installed release.
+In Settings, turn on edge docking and drag the window to an edge to tuck it away. Add your own selected-text commands under **Quick commands**, then run them from **More commands** in the selection bar. The [interaction preview](docs/design/0001-reflex/README.md) shows the original layout with the current pocketAI mark. See [ADR-0001](docs/adr/0001-edge-dock-and-custom-prompts.md) and its [review](docs/adr/0001-review.md) for the design and implementation history.
 
 </details>
 
