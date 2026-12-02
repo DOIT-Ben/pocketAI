@@ -10,6 +10,7 @@ namespace DeepSeekFloat
     internal sealed class InputPanel : Panel
     {
         private readonly EditorTextBox editor;
+        private readonly EditorScrollViewport scrollViewport;
         private readonly Label hint;
         private readonly int horizontalInset, verticalInset;
         private float scale;
@@ -40,7 +41,11 @@ namespace DeepSeekFloat
 
             editor.BorderStyle = BorderStyle.None;
             editor.ForeColor = PanelTheme.Ink;
-            Controls.Add(editor);
+            var longText = editor as ScrollEditor;
+            if (longText != null) {
+                scrollViewport = new EditorScrollViewport(longText);
+                Controls.Add(scrollViewport);
+            } else Controls.Add(editor);
             editor.GotFocus += delegate { RefreshState(); };
             editor.LostFocus += delegate { RefreshState(); };
             editor.EnabledChanged += delegate { RefreshState(); };
@@ -99,7 +104,9 @@ namespace DeepSeekFloat
             int x = (int)Math.Round(horizontalInset * scale);
             int y = editor.Multiline ? (int)Math.Round(verticalInset * scale) : Math.Max(0, (Height - editor.PreferredHeight) / 2);
             int height = editor.Multiline ? Math.Max(1, Height - 2 * y) : editor.PreferredHeight;
-            editor.SetBounds(x, y, Math.Max(1, Width - 2 * x), height);
+            int width = Math.Max(1, Width - 2 * x);
+            if (scrollViewport != null) scrollViewport.Arrange(new Rectangle(x, y, width, height), scale);
+            else editor.SetBounds(x, y, width, height);
             if (hint != null) hint.SetBounds(x, y, editor.Width, Math.Min(height, editor.PreferredHeight));
         }
 

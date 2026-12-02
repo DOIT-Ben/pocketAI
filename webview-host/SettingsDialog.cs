@@ -21,7 +21,7 @@ namespace DeepSeekFloat {
         private readonly Label error=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Error};
         private readonly Label hint=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Muted};
         private readonly Panel surface=new Panel {Name="settings-surface",Dock=DockStyle.Fill,BackColor=PanelTheme.Back};
-        private readonly Panel body=new Panel {Name="settings-body",AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
+        private readonly ScrollViewport body=new ScrollViewport {Name="settings-body",AccessibleName="设置正文"};
         private readonly PanelChoices pageTabs=new PanelChoices("窗口","快捷键","划词","快捷指令","聊天模式") {Name="settings-tabs",AccessibleName="设置页签",AccessibleRole=AccessibleRole.PageTabList};
         private readonly Panel windowPage=new Panel {Name="settings-window",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel shortcutsPage=new Panel {Name="settings-shortcuts",BackColor=PanelTheme.Back,TabStop=false};
@@ -29,8 +29,10 @@ namespace DeepSeekFloat {
         private readonly Panel commandsPage=new Panel {Name="settings-commands",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel modesPage=new Panel {Name="settings-modes",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel footer=new Panel {Name="settings-footer",BackColor=PanelTheme.Back};
-        private readonly Panel commandList=new Panel {AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
-        private readonly Panel modeList=new Panel {AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel commandList=new Panel {BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel modeList=new Panel {BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel commandEditor=new Panel {BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel modeEditor=new Panel {BackColor=PanelTheme.Back,TabStop=false};
         private readonly PanelButton save=new PanelButton("保存") {Primary=true};
         private readonly PanelButton cancel=new PanelButton("关闭");
         private readonly PanelButton keepEditing=new PanelButton("继续编辑") {Primary=true};
@@ -85,7 +87,7 @@ namespace DeepSeekFloat {
         private bool closingApproved;
         private bool initialPlacementDone;
         private Control rememberedFocus;
-        private Point rememberedScroll;
+        private int rememberedScroll;
         private int rememberedSelectionStart,rememberedSelectionLength;
         private int sessionRestoreVersion;
         private Color mutedColor=PanelTheme.Muted;
@@ -116,7 +118,7 @@ namespace DeepSeekFloat {
             for(int i=0;i<pages.Length;i++) {
                 pages[i].Visible=false;
                 pages[i].Size=new Size(S(DefaultWidth-40),S(PageHeights[i]));
-                body.Controls.Add(pages[i]);
+                body.Content.Controls.Add(pages[i]);
             }
             var keys=GeneralSection(shortcutsPage,"全局快捷键",0,174);
             KeyRow(keys,"唤出 / 收起",toggle,28);KeyRow(keys,"选中文字取词",capture,70);KeyRow(keys,"截图提问",screenshot,112);
@@ -183,7 +185,7 @@ namespace DeepSeekFloat {
                 int version=sessionRestoreVersion;
                 if(Owner!=null)BeginInvoke(new Action(delegate{if(!IsDisposed&&Visible&&version==sessionRestoreVersion)PositionAtOwner();}));
             };
-            body.Layout+=delegate{ArrangeContent();};surface.Resize+=delegate{Arrange();};
+            surface.Resize+=delegate{Arrange();};
             Controls.Add(frame);smoothFrame=new SmoothFrame(this,scale,delegate{frame.UpdateShape(this,scale,smoothFrame.Ready);},false);
             pageTabs.SelectedIndex=(int)(openPage=="commands"?Page.Commands:openPage=="modes"?Page.Modes:Page.Window);
             pageTabs.SelectedIndexChanged+=delegate{ActivatePage();};
@@ -197,10 +199,8 @@ namespace DeepSeekFloat {
         private void BuildCommandsPage() {
             var intro=LabelAt(commandsPage,"选中网页文字后，这些指令会出现在取词栏的指令菜单里。",0,0,420,18,PanelTheme.CaptionSize,false);intro.ForeColor=PanelTheme.Muted;
             var intro2=LabelAt(commandsPage,"内置翻译、解释、提问不可修改；在下方新增自己的指令。",0,17,420,16,PanelTheme.CaptionSize,false);intro2.ForeColor=PanelTheme.Muted;
-            Place(commandsPage,commandList,0,36,420,106);commandList.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
-            commandList.Resize+=delegate{RenderCommandList();};
-            BuildEditorCard(commandsPage,168,commandName,commandBody,nameError,instructionError,"指令","新增或编辑指令");
-            BuildEditorActions(commandsPage,382,addCommand,saveEntry);
+            Place(commandsPage,commandList,0,36,420,106);
+            BuildCatalogEditor(commandsPage,commandEditor,commandName,commandBody,nameError,instructionError,"指令","新增或编辑指令",addCommand,saveEntry);
             addCommand.Click+=delegate{
                 editing=null;var example=Examples[exampleIndex++%Examples.Length];
                 commandName.Text=example[0];commandBody.Text=example[1];
@@ -212,14 +212,18 @@ namespace DeepSeekFloat {
             tips.SetToolTip(addCommand,"用示例预填下面的表单");
             tips.SetToolTip(saveEntry,"校验并加入上面的列表；点右下「保存指令」才写入文件生效");
         }
-        private void BuildEditorCard(Panel page,int y,EditorTextBox name,EditorTextBox body,Label nameError,Label bodyError,string bodyLabelText,string formTitle) {
-            LabelAt(page,formTitle,0,y-24,420,20,PanelTheme.BodySize,true);
-            LabelAt(page,"名称",0,y,420,18,PanelTheme.BodySize,false);
-            Place(page,new InputPanel(name,scale),0,y+22,420,PanelTheme.CompactInputHeight);
-            Place(page,nameError,0,y+58,420,16);
-            LabelAt(page,bodyLabelText,0,y+78,420,18,PanelTheme.BodySize,false);
-            Place(page,new InputPanel(body,scale),0,y+100,420,88);
-            Place(page,bodyError,0,y+190,420,16);
+        private const int CatalogEditorHeight=268,CatalogGap=12,CatalogBottom=24;
+        private void BuildCatalogEditor(Panel page,Panel editor,EditorTextBox name,EditorTextBox text,
+            Label nameError,Label bodyError,string bodyLabelText,string title,params PanelButton[] buttons) {
+            Place(page,editor,0,0,420,CatalogEditorHeight);
+            LabelAt(editor,title,0,0,420,20,PanelTheme.BodySize,true);
+            LabelAt(editor,"名称",0,24,420,18,PanelTheme.BodySize,false);
+            Place(editor,new InputPanel(name,scale),0,46,420,PanelTheme.CompactInputHeight);
+            Place(editor,nameError,0,82,420,16);
+            LabelAt(editor,bodyLabelText,0,102,420,18,PanelTheme.BodySize,false);
+            Place(editor,new InputPanel(text,scale),0,124,420,88);
+            Place(editor,bodyError,0,214,420,16);
+            BuildEditorActions(editor,238,buttons);
         }
         private void BuildEditorActions(Panel page,int y,params PanelButton[] buttons) {
             var actions=new Panel {BackColor=PanelTheme.Back,TabStop=false};
@@ -238,27 +242,29 @@ namespace DeepSeekFloat {
             commandList.Controls.Clear();
             int width=Math.Max(1,commandList.ClientSize.Width),y=0;
             foreach(var builtin in PromptCatalog.Builtins) {
-                var label=RowLabel(builtin.Name+"（内置）",width);commandList.Controls.Add(label);label.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(26);
+                var label=RowLabel(builtin.Name+"（内置）");commandList.Controls.Add(label);label.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(26);
             }
             y+=S(4);
             foreach(var item in draft) {
                 var captured=item;
-                var label=RowLabel(captured.Name,width);commandList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(120),S(24));
+                var label=RowLabel(captured.Name);commandList.Controls.Add(label);label.SetBounds(S(8),y+2,Math.Max(1,width-S(120)),S(24));
                 RowAction(commandList,"编辑",width-S(108),y,delegate{editing=captured;commandName.Text=captured.Name;commandBody.Text=captured.Instruction;editorDirty=false;ClearFieldErrors();commandName.FocusAtEnd();});
                 RowAction(commandList,"删除",width-S(54),y,delegate{draft.Remove(captured);commandsDirty=true;ClearSavedMessage();if(editing==captured){editing=null;ClearEditor();}RenderCommandList();});
                 y+=S(30);
             }
             if(draft.Count==0) {
-                var empty=RowLabel("还没有自定义指令",width);empty.ForeColor=PanelTheme.Muted;commandList.Controls.Add(empty);empty.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(26);
+                var empty=RowLabel("还没有自定义指令");empty.ForeColor=PanelTheme.Muted;commandList.Controls.Add(empty);empty.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(26);
             }
+            commandList.Height=y;
             commandList.ResumeLayout();
+            ArrangeContent();
         }
-        private Label RowLabel(string text,int width) {
-            return new Label{Text=text,Font=PanelTheme.CompactFont(PanelTheme.BodySize),ForeColor=PanelTheme.Ink,BackColor=Color.Transparent,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
+        private Label RowLabel(string text) {
+            return new Label{Text=text,Font=PanelTheme.CompactFont(PanelTheme.BodySize),ForeColor=PanelTheme.Ink,BackColor=Color.Transparent,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};
         }
         // Compact ghost action pinned to the right edge of a list row.
         private PanelButton RowAction(Panel list,string text,int right,int y,Action onClick) {
-            var button=new PanelButton(text) {Ghost=true};button.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);
+            var button=new PanelButton(text) {Ghost=true,Anchor=AnchorStyles.Top|AnchorStyles.Right};button.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);
             button.Click+=delegate{onClick();};
             list.Controls.Add(button);button.SetBounds(right,y,S(48),S(26));return button;
         }
@@ -331,13 +337,8 @@ namespace DeepSeekFloat {
         // ----- modes page -----
         private void BuildModesPage() {
             var intro=LabelAt(modesPage,"内置模式可改提示词，也可新增自己的模式；普通对话不加任务提示词。",0,0,420,18,PanelTheme.CaptionSize,false);intro.ForeColor=PanelTheme.Muted;
-            // 196 DIP fits ordinary + all five builtins (24/28-row rhythm)
-            // without scrolling, so the default view never shows the
-            // unthemed system scrollbar.
-            Place(modesPage,modeList,0,22,420,196);modeList.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
-            modeList.Resize+=delegate{RenderModeList();};
-            BuildEditorCard(modesPage,248,modeName,modeBody,modeNameError,modeInstructionError,"提示词","新增或编辑模式");
-            BuildEditorActions(modesPage,462,addMode,saveModeEntry,resetMode);
+            Place(modesPage,modeList,0,22,420,196);
+            BuildCatalogEditor(modesPage,modeEditor,modeName,modeBody,modeNameError,modeInstructionError,"提示词","新增或编辑模式",addMode,saveModeEntry,resetMode);
             addMode.Click+=delegate{
                 editingModeId=null;editingModeCustom=true;
                 modeName.ReadOnly=false;modeName.Text="我的模式";modeBody.Text="请把下面的内容改写成口语化的中文，保留原意和所有事实，语气自然。";
@@ -358,22 +359,18 @@ namespace DeepSeekFloat {
             UpdateModeEditorState();
         }
         private void RenderModeList() {
-            // A resize can arrive before the modes page was ever opened (a
-            // DPI change rescales every child of the body), and the draft
-            // only loads when the page activates. Skip until then instead
-            // of throwing mid-layout, which would leave controls unpainted.
-            if(modeList==null||modeDraft==null)return;
+            if(modeDraft==null)return;
             modeList.SuspendLayout();
             foreach(Control row in modeList.Controls.Cast<Control>().ToArray())row.Dispose();
             modeList.Controls.Clear();
             int width=Math.Max(1,modeList.ClientSize.Width),y=0;
-            var normal=RowLabel("普通对话（内置）",width);normal.ForeColor=PanelTheme.Muted;modeList.Controls.Add(normal);normal.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(24);
+            var normal=RowLabel("普通对话（内置）");normal.ForeColor=PanelTheme.Muted;modeList.Controls.Add(normal);normal.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(24);
             foreach(var builtin in ChatModes.All) {
                 if(builtin.Id=="normal")continue;
                 string id=builtin.Id;
                 bool overridden=modeDraft.Overrides.ContainsKey(id);
-                var label=RowLabel(builtin.Name+(overridden?"（内置 · 已自定义）":"（内置）"),width);modeList.Controls.Add(label);
-                label.SetBounds(S(8),y+2,width-S(120),S(24));
+                var label=RowLabel(builtin.Name+(overridden?"（内置 · 已自定义）":"（内置）"));modeList.Controls.Add(label);
+                label.SetBounds(S(8),y+2,Math.Max(1,width-S(120)),S(24));
                 PinModeAction(id,builtin.Name,width-S(108),y);
                 RowAction(modeList,"编辑",width-S(54),y,delegate{EditBuiltinMode(id);});
                 y+=S(28);
@@ -381,7 +378,7 @@ namespace DeepSeekFloat {
             y+=S(4);
             foreach(var item in modeDraft.Custom) {
                 var captured=item;
-                var label=RowLabel(captured.Name,width);modeList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(174),S(24));
+                var label=RowLabel(captured.Name);modeList.Controls.Add(label);label.SetBounds(S(8),y+2,Math.Max(1,width-S(174)),S(24));
                 PinModeAction(captured.Id,captured.Name,width-S(162),y);
                 RowAction(modeList,"编辑",width-S(108),y,delegate{EditCustomMode(captured);});
                 RowAction(modeList,"删除",width-S(54),y,delegate{
@@ -395,9 +392,11 @@ namespace DeepSeekFloat {
                 y+=S(28);
             }
             if(modeDraft.Custom.Count==0) {
-                var empty=RowLabel("还没有自定义模式",width);empty.ForeColor=PanelTheme.Muted;modeList.Controls.Add(empty);empty.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(24);
+                var empty=RowLabel("还没有自定义模式");empty.ForeColor=PanelTheme.Muted;modeList.Controls.Add(empty);empty.SetBounds(S(8),y,Math.Max(1,width-S(16)),S(24));y+=S(24);
             }
+            modeList.Height=y;
             modeList.ResumeLayout();
+            ArrangeContent();
         }
         private void PinModeAction(string id,string name,int x,int y) {
             bool pinned=modeDraft.QuickModes.Contains(id);
@@ -471,13 +470,13 @@ namespace DeepSeekFloat {
         private void ClearModeEditor(){editingModeId=null;editingModeCustom=false;modeName.ReadOnly=false;modeName.Text="";modeBody.Text="";modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();}
         private void ClearModeFieldErrors(){modeNameError.Text="";modeInstructionError.Text="";}
         private void ActivatePage() {
-            body.SuspendLayout();
+            body.Content.SuspendLayout();
             if(activePage>=0) {
-                scrollPositions[activePage]=-body.AutoScrollPosition.Y;
+                scrollPositions[activePage]=body.ScrollOffset;
                 pageMessages[activePage]=error.Text==SavedMessage?null:error.Text;
                 pages[activePage].Hide();
             }
-            body.AutoScrollPosition=Point.Empty;
+            body.ScrollOffset=0;
             activePage=pageTabs.SelectedIndex;
             if((Page)activePage==Page.Commands&&!commandsLoaded)LoadDraft();
             if((Page)activePage==Page.Modes&&modeDraft==null) {
@@ -487,9 +486,10 @@ namespace DeepSeekFloat {
             }
             pages[activePage].Show();
             error.Text=pageMessages[activePage]??"";
-            body.ResumeLayout(true);
+            body.Content.ResumeLayout(true);
             UpdateFooterButtons();
-            body.AutoScrollPosition=new Point(0,scrollPositions[activePage]);
+            ArrangeContent();
+            body.ScrollOffset=scrollPositions[activePage];
             pages[activePage].Invalidate(true);
         }
         private void SaveActivePage() {
@@ -591,7 +591,7 @@ namespace DeepSeekFloat {
                 close.SetBounds(surface.Width-S(52),S(14),S(32),S(28));
                 pageTabs.SetBounds(S(20),S(52),width,S(36));
                 footer.SetBounds(S(20),surface.Height-S(FooterHeight),width,S(FooterHeight));
-                body.SetBounds(S(20),S(BodyTop),width,Math.Max(1,footer.Top-S(BodyTop)));
+                body.SetBounds(S(20),S(BodyTop),width+FadingScrollBar.HitWidth(scale),Math.Max(1,footer.Top-S(BodyTop)));
                 error.SetBounds(0,0,width,S(24));
                 int buttonTop=S(26),buttonHeight=S(PanelTheme.CompactControlHeight);
                 int primaryWidth=S(90),secondaryWidth=S(84),right=footer.ClientSize.Width;
@@ -607,30 +607,36 @@ namespace DeepSeekFloat {
             arranging=true;
             try {
                 var page=pages[activePage];
-                int height=S(PageHeights[activePage]);
-                body.AutoScrollMinSize=new Size(0,height);
-                // Reserve the vertical gutter even on the first layout after
-                // switching from a page that did not have a scrollbar.
-                int gutter=height>body.Height?Math.Max(body.Width-body.ClientSize.Width,SystemInformation.VerticalScrollBarWidth):0;
-                page.SetBounds(0,body.AutoScrollPosition.Y,Math.Max(1,body.Width-gutter),height);
+                Panel list=null,editor=null;
+                if((Page)activePage==Page.Commands){list=commandList;editor=commandEditor;}
+                if((Page)activePage==Page.Modes){list=modeList;editor=modeEditor;}
+                int offset=body.ScrollOffset;
+                if(editor!=null)editor.SetBounds(0,list.Bottom+S(CatalogGap),body.ContentWidth,S(CatalogEditorHeight));
+                int height=editor==null?S(PageHeights[activePage]):editor.Bottom+S(CatalogBottom);
+                body.Content.SuspendLayout();
+                body.SetExtent(height,scale);
+                page.SetBounds(0,-offset,body.ContentWidth,height);
                 // Size the rows explicitly. Right anchors under AutoScroll can
                 // corrupt their bounds when a page is already scrolled (BUG-017).
                 foreach(Control row in page.Controls)row.Width=Math.Max(1,page.ClientSize.Width-row.Left);
+                if(editor!=null)foreach(Control row in editor.Controls)row.Width=Math.Max(1,editor.ClientSize.Width-row.Left);
+                body.Content.ResumeLayout(true);
+                body.ScrollOffset=offset;
             }finally{arranging=false;}
         }
         private int S(int value){return Math.Max(1,(int)Math.Round(value*scale));}
         internal void ApplyDpi(float value,Rectangle bounds) {
             if(value<=0)return;
             float ratio=value/scale;
-            int scroll=-body.AutoScrollPosition.Y;
-            body.AutoScrollPosition=Point.Empty;
+            int scroll=body.ScrollOffset;
+            body.ScrollOffset=0;
             for(int i=0;i<scrollPositions.Length;i++)scrollPositions[i]=(int)Math.Round(scrollPositions[i]*ratio);
             scale=value;
             surface.Scale(new SizeF(ratio,ratio));
             Bounds=FitBounds(bounds,Screen.FromRectangle(bounds).WorkingArea,scale);
             if(smoothFrame!=null)smoothFrame.UpdateScale(value);
             Arrange();
-            body.AutoScrollPosition=new Point(0,(int)Math.Round(scroll*ratio));
+            body.ScrollOffset=(int)Math.Round(scroll*ratio);
             frame.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);
         }
         internal void ApplyTheme() {
@@ -667,7 +673,7 @@ namespace DeepSeekFloat {
         internal void SuspendForToggle() {
             sessionRestoreVersion++;
             if(actionsMenu!=null)actionsMenu.Close();
-            rememberedFocus=ActiveControl;rememberedScroll=body.AutoScrollPosition;
+            rememberedFocus=ActiveControl;rememberedScroll=body.ScrollOffset;
             var text=rememberedFocus as TextBoxBase;
             if(text!=null){rememberedSelectionStart=text.SelectionStart;rememberedSelectionLength=text.SelectionLength;}
             Hide();
@@ -682,7 +688,7 @@ namespace DeepSeekFloat {
                 if(IsDisposed||!Visible||version!=sessionRestoreVersion)return;
                 Activate();Native.SetForegroundWindow(Handle);
                 if(rememberedFocus!=null&&!rememberedFocus.IsDisposed&&rememberedFocus.CanFocus){rememberedFocus.Focus();var text=rememberedFocus as TextBoxBase;if(text!=null)text.Select(Math.Min(rememberedSelectionStart,text.TextLength),Math.Min(rememberedSelectionLength,Math.Max(0,text.TextLength-rememberedSelectionStart)));}
-                body.AutoScrollPosition=new Point(-rememberedScroll.X,-rememberedScroll.Y);
+                body.ScrollOffset=rememberedScroll;
             }));
         }
         private Label LabelAt(Control parent,string text,int x,int y,int w,int h,float size,bool bold) {

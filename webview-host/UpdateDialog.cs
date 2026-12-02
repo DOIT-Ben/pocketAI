@@ -4,14 +4,14 @@ using System.Windows.Forms;
 namespace DeepSeekFloat {
     internal sealed class UpdateDialog:Form {
         private readonly UpdateCoordinator coordinator;
-        private readonly Panel surface=new Panel {Dock=DockStyle.Fill,AutoScroll=true,BackColor=PanelTheme.Back};
+        private readonly ScrollViewport surface=new ScrollViewport {Dock=DockStyle.Fill,AccessibleName="更新正文"};
         private readonly Panel content=new Panel {BackColor=PanelTheme.Back};
         private readonly Label heading=new Label {Text="版本与更新",BackColor=Color.Transparent};
         private readonly Label versions=new Label {BackColor=Color.Transparent};
         private readonly AnnouncingLabel status=new AnnouncingLabel();
         private readonly Label notesHeading=new Label {Text="更新说明",BackColor=Color.Transparent};
         private readonly Label privacy=new Label {Text="仅更新程序文件，保留设置和登录状态。",BackColor=Color.Transparent};
-        private readonly EditorTextBox notes=new EditorTextBox {Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,AccessibleName="更新说明（只读）"};
+        private readonly ScrollEditor notes=new ScrollEditor {AccessibleName="更新说明（只读）"};
         private readonly InputPanel notesFrame;
         private readonly PanelSwitch auto=new PanelSwitch("自动检查正式版本");
         private readonly ProgressBar progress=new ProgressBar {Minimum=0,Maximum=100,Style=ProgressBarStyle.Continuous};
@@ -26,7 +26,7 @@ namespace DeepSeekFloat {
             notesFrame=new InputPanel(notes,scale,horizontalInset:10,verticalInset:8);
             Text=Brand.Name+" 更新";BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;Font=PanelTheme.CompactFont();DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;ShowInTaskbar=false;MaximizeBox=false;MinimizeBox=false;AutoScaleMode=AutoScaleMode.None;
-            ClientSize=new Size(S(440),S(448));Controls.Add(surface);surface.Controls.Add(content);
+            ClientSize=new Size(S(440),S(448));Controls.Add(surface);surface.Content.Controls.Add(content);
             foreach(var c in new Control[]{heading,versions,status,notesHeading,privacy,notesFrame,auto,progress,action,cancel,releaseLink,close})content.Controls.Add(c);
             heading.Font=PanelTheme.CompactFont(PanelTheme.HeadingSize,true);versions.Font=PanelTheme.CompactFont();versions.ForeColor=PanelTheme.Muted;
             notesHeading.Font=PanelTheme.CompactFont(PanelTheme.BodySize,true);notes.ForeColor=PanelTheme.Muted;
@@ -68,7 +68,7 @@ namespace DeepSeekFloat {
         }
         private void Arrange() {
             if(arranging)return;arranging=true;try {
-                surface.AutoScrollMinSize=new Size(0,S(448));content.SetBounds(surface.AutoScrollPosition.X,surface.AutoScrollPosition.Y,Math.Max(1,surface.ClientSize.Width),S(448));int w=content.Width-S(40);
+                surface.SetExtent(S(448),scale);content.SetBounds(0,-surface.ScrollOffset,Math.Max(1,surface.ClientSize.Width),S(448));int w=content.Width-S(40);
                 heading.SetBounds(S(20),S(16),Math.Max(1,w-S(40)),S(28));close.SetBounds(content.Width-S(52),S(16),S(32),S(28));
                 versions.SetBounds(S(20),S(60),w,S(22));status.SetBounds(S(20),S(96),w,S(42));progress.SetBounds(S(20),S(142),w,S(5));
                 notesHeading.SetBounds(S(20),S(166),w,S(22));notesFrame.SetBounds(S(20),S(196),w,S(120));

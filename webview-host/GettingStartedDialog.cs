@@ -17,7 +17,7 @@ namespace DeepSeekFloat {
         private readonly PanelButton next,previous;
         private readonly string[] headings,bodies,keys,hints;
         private float scale;
-        private readonly Panel viewport=new Panel {Name="guide-body",AutoScroll=true,BackColor=PanelTheme.Back};
+        private readonly ScrollViewport viewport=new ScrollViewport {Name="guide-body",AccessibleName="使用帮助正文"};
         private readonly Panel content=new Panel {BackColor=PanelTheme.Back};
         private Panel surface;
         private ChromeButton close;
@@ -61,8 +61,7 @@ namespace DeepSeekFloat {
                 "拖动标题栏移动窗口；四边和四角都可以拉伸。"};
             SetStep(0);AcceptButton=next;CancelButton=close;
             foreach(Control item in new Control[]{heading,body,card,help}){surface.Controls.Remove(item);item.Location=new Point(0,item.Top-S(96));item.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;content.Controls.Add(item);}
-            viewport.Controls.Add(content);surface.Controls.Add(viewport);
-            viewport.Layout+=delegate{content.Width=Math.Max(1,viewport.ClientSize.Width);foreach(Control item in content.Controls)item.Width=content.Width;};
+            viewport.Content.Controls.Add(content);surface.Controls.Add(viewport);
             brand.MouseDown+=Drag;progress.MouseDown+=Drag;surface.MouseDown+=Drag;
             Controls.Add(frame);smoothFrame=new SmoothFrame(this,scale,delegate{frame.UpdateShape(this,scale,smoothFrame.Ready);},false);
             frame.UpdateShape(this,scale);Resize+=delegate{Arrange();smoothFrame.SyncOwner();frame.UpdateShape(this,scale,smoothFrame.Ready);};
@@ -78,8 +77,8 @@ namespace DeepSeekFloat {
             if(surface==null||next==null)return;
             int width=Math.Max(1,ClientSize.Width-S(48));
             brand.Width=Math.Max(1,width-S(40));close.SetBounds(ClientSize.Width-S(56),S(22),S(32),S(28));progress.Width=width;
-            viewport.SetBounds(S(24),S(96),width,Math.Max(1,ClientSize.Height-S(164)));
-            viewport.AutoScrollMinSize=new Size(0,S(ContentHeight));content.SetBounds(0,viewport.AutoScrollPosition.Y,Math.Max(1,viewport.ClientSize.Width),S(ContentHeight));
+            viewport.SetBounds(S(24),S(96),width+FadingScrollBar.HitWidth(scale),Math.Max(1,ClientSize.Height-S(164)));
+            viewport.SetExtent(S(ContentHeight),scale);content.SetBounds(0,-viewport.ScrollOffset,viewport.ContentWidth,S(ContentHeight));
             foreach(Control item in content.Controls)item.Width=content.Width;
             previous.SetBounds(ClientSize.Width-S(220),ClientSize.Height-S(56),S(88),S(PanelTheme.CompactControlHeight));next.SetBounds(ClientSize.Width-S(120),ClientSize.Height-S(56),S(96),S(PanelTheme.CompactControlHeight));
         }

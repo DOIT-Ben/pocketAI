@@ -147,19 +147,19 @@ internal static class SettingsTests {
    SelectSettingsTab(dialog,"窗口");
    var themeChoice=(PanelChoices)Field(dialog,"themeChoice");
    Check(themeChoice.SelectedIndex==0&&themeChoice.Controls.OfType<PanelButton>().Count()==3,"theme row defaults to following the system with three choices");
-   float scale=(float)Field(dialog,"scale");var body=(Panel)Field(dialog,"body");var footer=(Panel)Field(dialog,"footer");
+   float scale=(float)Field(dialog,"scale");var body=(ScrollViewport)Field(dialog,"body");var footer=(Panel)Field(dialog,"footer");
    var preferred=dialog.ClientSize;var sizes=new[]{new Size((int)(440*scale),(int)(644*scale)),new Size((int)(360*scale),(int)(480*scale)),new Size((int)(340*scale),(int)(390*scale))};
    foreach(var size in sizes) {
     dialog.ClientSize=size;Application.DoEvents();
     Check(dialog.ClientRectangle.Contains(footer.Bounds)&&footer.ClientRectangle.Contains(save.Bounds)&&footer.ClientRectangle.Contains(((PanelButton)Field(dialog,"cancel")).Bounds),"settings save and cancel stay visible at "+size);
-    Check(!body.HorizontalScroll.Visible&&body.Width>0&&choices.Width<=body.ClientSize.Width,"settings content fits horizontally at "+size);
+    Check(!body.Content.HorizontalScroll.Visible&&body.Width>0&&choices.Width<=body.ClientSize.Width,"settings content fits horizontally at "+size);
    }
-   Check(body.VerticalScroll.Visible,"short settings viewport scrolls while the footer remains fixed");
-   body.AutoScrollPosition=new Point(0,body.VerticalScroll.Maximum);Application.DoEvents();
+   Check(body.CanScroll&&body.Content.VerticalScroll.Visible,"short settings viewport scrolls while the footer remains fixed");
+   body.ScrollOffset=Int32.MaxValue;Application.DoEvents();
    var hideMode=(PanelChoices)Field(dialog,"hideMode");
    Check(body.ClientRectangle.Contains(body.RectangleToClient(hideMode.RectangleToScreen(hideMode.ClientRectangle))),"the last window setting remains reachable by scrolling");
    var surface=(Panel)Field(dialog,"surface");using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"settings-compact-preview.png"));}
-   dialog.ClientSize=preferred;body.AutoScrollPosition=Point.Empty;Application.DoEvents();
+   dialog.ClientSize=preferred;body.ScrollOffset=0;Application.DoEvents();
    ((ChromeButton)Field(dialog,"close")).Focus();Application.DoEvents();using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"settings-polished-preview.png"));}
    Native.PostMessage(((ChromeButton)Field(dialog,"close")).Handle,0x100,new IntPtr((int)Keys.Escape),IntPtr.Zero);Pump(35);
    Check(dialog.Visible&&((Button)Field(dialog,"keepEditing")).Visible,"Escape outside recording asks before discarding edits");
@@ -565,8 +565,8 @@ internal static class SettingsTests {
     PanelTheme.SetMode(theme);
     using(var dialog=new FeedbackDialog(json=>"隔离预览")) {
      dialog.Show();Application.DoEvents();System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());dialog.ApplyDpi(target,new Rectangle(dialog.Left,dialog.Top,(int)Math.Round(420*target),(int)Math.Round(408*target)));Application.DoEvents();
-     var parent=(Panel)Field(dialog,"surface");var label=(Label)Field(dialog,"bodyLabel");var contactLabel=(Label)Field(dialog,"contactLabel");var body=(TextBox)Field(dialog,"body");var contact=(TextBox)Field(dialog,"contact");var bodyFrame=(InputPanel)Field(dialog,"bodyFrame");var contactFrame=(InputPanel)Field(dialog,"contactFrame");var privacy=(Label)Field(dialog,"privacy");var send=(PanelButton)Field(dialog,"send");string sample=theme+"-"+(int)(target*100);
-     Check(!parent.HorizontalScroll.Visible,"feedback never needs horizontal scrolling: "+sample);
+     var parent=(ScrollViewport)Field(dialog,"surface");var label=(Label)Field(dialog,"bodyLabel");var contactLabel=(Label)Field(dialog,"contactLabel");var body=(TextBox)Field(dialog,"body");var contact=(TextBox)Field(dialog,"contact");var bodyFrame=(InputPanel)Field(dialog,"bodyFrame");var contactFrame=(InputPanel)Field(dialog,"contactFrame");var privacy=(Label)Field(dialog,"privacy");var send=(PanelButton)Field(dialog,"send");string sample=theme+"-"+(int)(target*100);
+     Check(!parent.Content.HorizontalScroll.Visible,"feedback never needs horizontal scrolling: "+sample);
      Check(label.Bottom<bodyFrame.Top&&bodyFrame.Bottom<contactLabel.Top&&contactLabel.Bottom<contactFrame.Top&&contactFrame.Bottom<privacy.Top&&privacy.Bottom<send.Top,"feedback groups have separated labels and readable footer: "+sample);
      Check(parent.ClientRectangle.Contains(bodyFrame.Bounds)&&parent.ClientRectangle.Contains(contactFrame.Bounds)&&parent.ClientRectangle.Contains(send.Bounds),"feedback fields and submit remain inside the window: "+sample);
      Check(bodyFrame.ClientRectangle.Contains(body.Bounds)&&contactFrame.ClientRectangle.Contains(contact.Bounds),"feedback text stays inside its single outline: "+sample);
@@ -587,19 +587,19 @@ internal static class SettingsTests {
      dialog.Show();Pump(20);System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
      var text=(TextBox)Field(dialog,"body");text.Text="短屏反馈草稿";
      dialog.ApplyDpi(4f,new Rectangle(dialog.Left,dialog.Top,1680,1632));Pump(20);
-     var area=Screen.FromControl(dialog).WorkingArea;var viewport=(Panel)Field(dialog,"surface");var submit=(PanelButton)Field(dialog,"send");
+     var area=Screen.FromControl(dialog).WorkingArea;var viewport=(ScrollViewport)Field(dialog,"surface");var submit=(PanelButton)Field(dialog,"send");
      Check(area.Contains(dialog.Bounds),"feedback height is constrained to the actual working area at extreme DPI: "+theme);
-     Check(viewport.AutoScroll&&viewport.VerticalScroll.Visible,"short-screen feedback exposes its overflow by scrolling: "+theme);
-     viewport.ScrollControlIntoView(submit);Pump(20);
+     Check(viewport.CanScroll&&viewport.Content.VerticalScroll.Visible,"short-screen feedback exposes its overflow by scrolling: "+theme);
+     viewport.Reveal(submit);Pump(20);
      Check(viewport.ClientRectangle.Contains(viewport.RectangleToClient(submit.Parent.RectangleToScreen(submit.Bounds)))&&submit.Enabled,"short-screen send action can be fully revealed: "+theme);
      System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
      Click(submit);for(int i=0;i<100&&!((LinkLabel)Field(dialog,"issueLink")).Visible;i++)Pump(10);Pump(20);
      var link=(LinkLabel)Field(dialog,"issueLink");
      Check(area.Contains(dialog.Bounds)&&link.Visible&&text.Text=="短屏反馈草稿","short-screen failure stays on screen and preserves the draft: "+theme);
-     Check(!viewport.HorizontalScroll.Visible,"constrained feedback only scrolls vertically: "+theme);
-     viewport.ScrollControlIntoView(link);Pump(20);
-     Check(viewport.ClientRectangle.Contains(viewport.RectangleToClient(link.Parent.RectangleToScreen(link.Bounds))),"short-screen fallback link can be fully revealed: "+theme+" viewport="+viewport.ClientRectangle+" shown="+viewport.RectangleToClient(link.Parent.RectangleToScreen(link.Bounds))+" scroll="+viewport.AutoScrollPosition+" canvas="+link.Parent.Bounds);
-     viewport.ScrollControlIntoView(submit);Pump(20);
+     Check(!viewport.Content.HorizontalScroll.Visible,"constrained feedback only scrolls vertically: "+theme);
+     viewport.Reveal(link);Pump(20);
+     Check(viewport.ClientRectangle.Contains(viewport.RectangleToClient(link.Parent.RectangleToScreen(link.Bounds))),"short-screen fallback link can be fully revealed: "+theme+" viewport="+viewport.ClientRectangle+" shown="+viewport.RectangleToClient(link.Parent.RectangleToScreen(link.Bounds))+" scroll="+viewport.ScrollOffset+" canvas="+link.Parent.Bounds);
+     viewport.Reveal(submit);Pump(20);
      Check(viewport.ClientRectangle.Contains(viewport.RectangleToClient(submit.Parent.RectangleToScreen(submit.Bounds))),"short-screen retry remains reachable after failure: "+theme);
     }
    }
@@ -702,9 +702,9 @@ internal static class SettingsTests {
      typeof(SettingsDialog).GetMethod("EditBuiltinMode",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,new object[]{"summarize"});
      body.Text=new string('字',2001);Click((Button)Field(dialog,"saveModeEntry"));Pump(10);
      Check(body.Focused&&body.SelectionLength==0&&body.TextLength==2001,"invalid prompt retains contents without selecting all: "+sample);
-     body.Select(2,3);var viewport=(Panel)Field(dialog,"body");viewport.ScrollControlIntoView(body.Parent);var scroll=viewport.AutoScrollPosition;
+     body.Select(2,3);var viewport=(ScrollViewport)Field(dialog,"body");viewport.Reveal(body.Parent);var scroll=viewport.ScrollOffset;
      dialog.SuspendForToggle();dialog.RestoreAfterToggle(null);Pump(50);
-     Check(body.Focused&&body.SelectionStart==2&&body.SelectionLength==3&&viewport.AutoScrollPosition==scroll,"restoring settings retains selection and scroll: "+sample);
+     Check(body.Focused&&body.SelectionStart==2&&body.SelectionLength==3&&viewport.ScrollOffset==scroll,"restoring settings retains selection and scroll: "+sample);
      Check(name.ReadOnly,"builtin name remains readonly: "+sample);name.Focus();name.SelectAll();Check(name.SelectedText==name.Text,"readonly name can still be selected for copying: "+sample);
     }
     using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null)) {
@@ -876,14 +876,14 @@ internal static class SettingsTests {
      draft=(TextBox)Field(dialog,pageName=="commands"?"commandBody":"modeBody");draft.Text="尚未保存的测试草稿\r\n第二行";draft.Focus();draft.Select(2,3);
     }else{((PanelSwitch)Field(dialog,"focus")).Checked=false;((ChromeButton)Field(dialog,"close")).Focus();}
     dialog.ClientSize=new Size(dialog.Width,Math.Min(dialog.Height,400));Application.DoEvents();
-    var viewport=(Panel)Field(dialog,"body");viewport.AutoScrollPosition=new Point(0,80);Application.DoEvents();var scroll=viewport.AutoScrollPosition;
+    var viewport=(ScrollViewport)Field(dialog,"body");viewport.ScrollOffset=80;Application.DoEvents();var scroll=viewport.ScrollOffset;
     dialog.Activate();Native.SetForegroundWindow(dialog.Handle);Pump(30);
     if(draft==null){((ChromeButton)Field(dialog,"close")).Focus();Pump(30);Check(bindings.ToggleRegistered&&!dialog.ShortcutEntryFocused,"session toggle remains available after foreground activation");}
-    if(draft!=null){viewport.ScrollControlIntoView(draft.Parent);draft.Focus();draft.Select(2,3);Pump(30);scroll=viewport.AutoScrollPosition;Check(draft.Focused&&draft.SelectionStart==2&&draft.SelectionLength==3,"draft editor is focused before group toggle: "+pageName);}
+    if(draft!=null){viewport.Reveal(draft.Parent);draft.Focus();draft.Select(2,3);Pump(30);scroll=viewport.ScrollOffset;Check(draft.Focused&&draft.SelectionStart==2&&draft.SelectionLength==3,"draft editor is focused before group toggle: "+pageName);}
     for(int cycle=0;cycle<3;cycle++) {
       SendSessionToggle(window,cycle==0);Check(!dialog.Visible&&!dialog.IsDisposed&&(toTray?!window.Visible:window.WindowState==FormWindowState.Minimized),"toggle suspends the entire window group without repeating: "+pageName+" "+toTray);
       SendSessionToggle(window);Check(dialog.Visible&&window.Visible&&window.WindowState!=FormWindowState.Minimized&&Object.ReferenceEquals(dialog,window.OwnedForms.OfType<SettingsDialog>().Single()),"toggle restores the same settings instance: "+pageName);
-     Check(viewport.AutoScrollPosition==scroll,"restoring settings preserves the scroll position: "+pageName);
+     Check(viewport.ScrollOffset==scroll,"restoring settings preserves the scroll position: "+pageName);
       if(draft!=null)Check(draft.Focused&&draft.Text.Contains("尚未保存")&&draft.SelectionStart==2&&draft.SelectionLength==3,"restoring settings preserves draft focus and text selection: "+pageName+" actual="+draft.Focused+"/"+draft.SelectionStart+"/"+draft.SelectionLength);
     }
     Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);Check(Object.ReferenceEquals(dialog,window.OwnedForms.OfType<SettingsDialog>().Single()),"reopening settings activates the existing editing session");
@@ -1018,22 +1018,22 @@ internal static class SettingsTests {
       var choice=(PanelChoices)Field(dialog,fieldName);Check(choice.Parent.ClientRectangle.Contains(choice.Bounds)&&choice.SelectedIndex==0,"setting retains its initial value and stays within its group: "+sample);
      }
      dialog.ClientSize=new Size((int)(340*targetScale),(int)(360*targetScale));Application.DoEvents();
-     var viewport=(Panel)Field(dialog,"body");var tabs=(PanelChoices)Field(dialog,"pageTabs");var save=(Button)Field(dialog,"save");var footer=(Panel)Field(dialog,"footer");
+     var viewport=(ScrollViewport)Field(dialog,"body");var tabs=(PanelChoices)Field(dialog,"pageTabs");var save=(Button)Field(dialog,"save");var footer=(Panel)Field(dialog,"footer");
      var tabBounds=tabs.Bounds;var saveBounds=save.RectangleToScreen(save.ClientRectangle);var windowBounds=dialog.Bounds;
      var names=new[]{"窗口","快捷键","划词","快捷指令","聊天模式"};
      Check(tabs.Controls.Cast<Control>().Select(tab=>tab.Text).SequenceEqual(names)&&tabs.Parent==footer.Parent&&tabs.Parent!=viewport,"five tabs are ordered above the scrollable body: "+sample);
      foreach(string name in names) {
       SelectSettingsTab(dialog,name);
       Check(save.Visible&&save.Parent==footer&&save.RectangleToScreen(save.ClientRectangle)==saveBounds&&tabs.Bounds==tabBounds&&dialog.Bounds==windowBounds,"tabs and Save stay fixed on "+name+" "+sample);
-      Check(viewport.Controls.Cast<Control>().Count(page=>page.Visible)==1&&!viewport.HorizontalScroll.Visible,"only one page shows and fits horizontally on "+name+" "+sample);
+      Check(viewport.Content.Controls.Cast<Control>().Count(page=>page.Visible)==1&&!viewport.Content.HorizontalScroll.Visible,"only one page shows and fits horizontally on "+name+" "+sample);
      }
-     var end=(Button)Field(dialog,"resetMode");viewport.ScrollControlIntoView(end);Application.DoEvents();
-     var scroll=viewport.AutoScrollPosition;
-     Check(scroll.Y<0&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(end.RectangleToScreen(end.ClientRectangle)))&&save.RectangleToScreen(save.ClientRectangle)==saveBounds,"short mode page scrolls to its last action under the fixed footer: "+sample);
+     var end=(Button)Field(dialog,"resetMode");viewport.Reveal(end);Application.DoEvents();
+     var scroll=viewport.ScrollOffset;
+     Check(scroll>0&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(end.RectangleToScreen(end.ClientRectangle)))&&save.RectangleToScreen(save.ClientRectangle)==saveBounds,"short mode page scrolls to its last action under the fixed footer: "+sample);
      SelectSettingsTab(dialog,"划词");
-     Check(viewport.AutoScrollPosition==Point.Empty&&more.Visible&&update.Visible&&!version.Visible,"short page stays at the top and header actions remain visible: "+sample);
+     Check(viewport.ScrollOffset==0&&more.Visible&&update.Visible&&!version.Visible,"short page stays at the top and header actions remain visible: "+sample);
      SelectSettingsTab(dialog,"聊天模式");
-     Check(viewport.AutoScrollPosition==scroll,"returning to a tab restores its scroll position: "+sample);
+     Check(viewport.ScrollOffset==scroll,"returning to a tab restores its scroll position: "+sample);
      SelectSettingsTab(dialog,"窗口");
      ((PanelChoices)Field(dialog,"hideMode")).SelectedIndex=1;((PanelChoices)Field(dialog,"windowMode")).SelectedIndex=1;((PanelChoices)Field(dialog,"themeChoice")).SelectedIndex=2;
      Click(save);Check(applied!=null&&applied.Theme=="dark"&&applied.Mode=="compact"&&applied.HideToTrayOnToggle&&dialog.Visible&&dialog.UpdateBlockReason==null,"save applies appearance and keeps the current tab open: "+sample);
@@ -1099,6 +1099,123 @@ internal static class SettingsTests {
    PanelTheme.SetMode(previousTheme);
   }
  }
+ static int ScrollThumbWidth(Control bar) {
+  using(var bitmap=new Bitmap(bar.Width,bar.Height)) {
+   bar.DrawToBitmap(bitmap,bar.ClientRectangle);
+   const int rgb=0xffffff;
+   int maximum=0,background=bar.BackColor.ToArgb()&rgb;
+   for(int y=0;y<bitmap.Height;y++) {
+    int width=0;
+    for(int x=0;x<bitmap.Width;x++)if((bitmap.GetPixel(x,y).ToArgb()&rgb)!=background)width++;
+    maximum=Math.Max(maximum,width);
+   }
+   return maximum;
+  }
+ }
+ static void TestFadingScrollBar() {
+  var previous=PanelTheme.Mode;
+  try {
+   foreach(var theme in new[]{UiTheme.Light,UiTheme.Dark}) {
+    PanelTheme.SetMode(theme);
+    using(var dialog=new Form {ClientSize=new Size(380,278),BackColor=PanelTheme.Back})
+    using(var viewport=new ScrollViewport {Bounds=new Rectangle(20,20,340,210)}) {
+     var page=new Panel {Bounds=new Rectangle(0,0,310,890)};
+     var first=new EditorTextBox {Text="test selection",Bounds=new Rectangle(10,12,180,26)};
+     var last=new Button {Text="last action",Bounds=new Rectangle(10,839,120,30)};
+     page.Controls.AddRange(new Control[]{first,last});
+     viewport.Content.Controls.Add(page);
+     viewport.SetExtent(page.Height,1.5f);
+     dialog.Controls.Add(viewport);
+     dialog.ActiveControl=first;
+     dialog.Show();Pump(30);
+     var bar=viewport.Controls.OfType<FadingScrollBar>().Single();
+     int idleWidth=ScrollThumbWidth(bar);
+     Check(viewport.CanScroll&&bar.Visible&&idleWidth==0,"overflow has no visible scrollbar while idle: "+theme+" thumb="+idleWidth);
+     Check(viewport.Content.ClientSize.Width>=viewport.ClientSize.Width&&!viewport.Content.HorizontalScroll.Visible,"system scrollbar lies outside the clipped viewport: "+theme);
+     int scrollBefore=viewport.ScrollOffset;
+     Native.SendMessage(first.Handle,0x20a,new IntPtr(-30 << 16),IntPtr.Zero);
+     Pump(180);
+     Check(viewport.ScrollOffset>scrollBefore&&ScrollThumbWidth(bar)>0,"fine wheel deltas move the viewport and reveal its thumb: "+theme);
+     Pump(1050);
+     Check(ScrollThumbWidth(bar)==0,"the thumb fades after scrolling settles: "+theme);
+     viewport.ScrollOffset=0;
+     typeof(Control).GetMethod("OnMouseEnter",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(bar,new object[]{EventArgs.Empty});
+     Pump(160);
+     Check(ScrollThumbWidth(bar)>0&&ScrollThumbWidth(bar)<bar.Width,"right edge reveals a thumb finer than its pointer target: "+theme);
+     first.Select(1,3);
+     int pointer=bar.Width/2;
+     Native.SendMessage(bar.Handle,0x201,new IntPtr(1),new IntPtr((12 << 16)|pointer));
+     Native.SendMessage(bar.Handle,0x200,new IntPtr(1),new IntPtr(((bar.Height-6) << 16)|pointer));
+     Pump(35);
+     Native.SendMessage(bar.Handle,0x202,IntPtr.Zero,new IntPtr(((bar.Height-6) << 16)|pointer));
+     Check(viewport.ScrollOffset==page.Height-viewport.Height&&first.Focused&&first.SelectionStart==1&&first.SelectionLength==3&&!bar.Capture,"drag reaches the bottom and keeps text focus and selection: "+theme+" offset="+viewport.ScrollOffset);
+     viewport.Focus();viewport.ScrollOffset=0;
+     Native.PostMessage(viewport.Handle,0x100,new IntPtr((int)Keys.PageDown),IntPtr.Zero);Pump(30);
+     Check(viewport.Focused&&viewport.ScrollOffset>0,"Page Down scrolls the focused viewport: "+theme);
+     viewport.ScrollOffset=0;first.Focus();
+     Native.PostMessage(first.Handle,0x100,new IntPtr((int)Keys.Tab),IntPtr.Zero);Pump(40);
+     Check(last.Focused&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(last.RectangleToScreen(last.ClientRectangle))),"Tab reveals the focused action below the viewport: "+theme);
+     page.Height=160;viewport.SetExtent(page.Height,1.5f);Pump(35);
+     Check(!viewport.CanScroll&&!bar.Visible&&viewport.ScrollOffset==0&&!viewport.TabStop,"fitting content removes the scrollbar and its extra tab stop: "+theme);
+    }
+   }
+  }finally{PanelTheme.SetMode(previous);}
+ }
+ static void TestFullCatalogScroll(string directory) {
+  var commandPath=Path.Combine(Preferences.Root,"commands.json");var modePath=Path.Combine(Preferences.Root,"modes.json");
+  var oldCommands=File.Exists(commandPath)?File.ReadAllBytes(commandPath):null;
+  var oldModes=File.Exists(modePath)?File.ReadAllBytes(modePath):null;
+  var previous=PanelTheme.Mode;
+  try {
+   var sampleCommands=Enumerable.Range(1,PromptCatalog.MaxCommands).Select(i=>new PromptCommand {Id="scroll-"+i,Name="测试指令 "+i,Instruction="指令正文 "+i}).ToArray();
+   var modes=new ModeCatalog.Catalog();
+   for(int i=1;i<=ModeCatalog.MaxCustomModes;i++)modes.Custom.Add(new CustomChatMode {Id="scroll-"+i,Name="测试模式 "+i,Instruction="模式正文 "+i});
+   Check(PromptCatalog.Save(sampleCommands)==null&&ModeCatalog.Save(modes)==null,"full catalogs are seeded in isolated preferences");
+   foreach(var page in new[]{"commands","modes"}) {
+    bool isMode=page=="modes";
+    string tab=isMode?"聊天模式":"快捷指令";
+    PanelTheme.SetMode(isMode?UiTheme.Dark:UiTheme.Light);
+    using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,page)) {
+     dialog.Show();Pump(30);
+     dialog.ApplyDpi(1.5f,new Rectangle(dialog.Left,dialog.Top,690,650));Pump(40);
+     var viewport=(ScrollViewport)Field(dialog,"body");
+     var list=(Panel)Field(dialog,isMode?"modeList":"commandList");
+     var editor=(Panel)Field(dialog,isMode?"modeEditor":"commandEditor");
+     var save=(Button)Field(dialog,"save");var saveBounds=save.RectangleToScreen(save.ClientRectangle);
+     var name=(TextBox)Field(dialog,isMode?"modeName":"commandName");
+     var body=(TextBox)Field(dialog,isMode?"modeBody":"commandBody");
+     var bar=viewport.Controls.OfType<FadingScrollBar>().Single();
+     Check(viewport.CanScroll&&!list.AutoScroll&&editor.Top>list.Bottom&&list.Controls.Cast<Control>().All(row=>list.ClientRectangle.Contains(row.Bounds)),"full catalog and editor share one scroll: "+page);
+     SaveScrollPreview(dialog,Path.Combine(directory,"scroll-"+page+"-idle.png"));
+     var last=list.Controls.OfType<Button>().Last(button=>button.Text=="编辑");
+     viewport.Reveal(last);
+     Check(viewport.ClientRectangle.Contains(viewport.RectangleToClient(last.RectangleToScreen(last.ClientRectangle))),"last edit action can be reached: "+page);
+     last.PerformClick();Pump(35);
+     Check(name.Text==(isMode?modes.Custom.Last().Name:sampleCommands.Last().Name)&&name.Focused&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(name.RectangleToScreen(name.ClientRectangle))),"editing the last row reveals its populated editor: "+page);
+     body.Text="未保存的测试草稿";
+     Native.SendMessage(bar.Handle,0x20a,new IntPtr(-120 << 16),IntPtr.Zero);Pump(160);
+     int offset=viewport.ScrollOffset;
+     Check(offset>0&&ScrollThumbWidth(bar)>0&&save.RectangleToScreen(save.ClientRectangle)==saveBounds,"edge wheel reveals the thumb while the save button stays fixed: "+page);
+     SaveScrollPreview(dialog,Path.Combine(directory,"scroll-"+page+"-active.png"));
+     SelectSettingsTab(dialog,"划词");SelectSettingsTab(dialog,tab);
+     Check(viewport.ScrollOffset==offset&&body.Text=="未保存的测试草稿"&&save.RectangleToScreen(save.ClientRectangle)==saveBounds,"switching away preserves the scroll offset, unsaved draft and save position: "+page);
+    }
+   }
+  }finally{
+   if(oldCommands==null)File.Delete(commandPath);else File.WriteAllBytes(commandPath,oldCommands);
+   if(oldModes==null)File.Delete(modePath);else File.WriteAllBytes(modePath,oldModes);
+   PanelTheme.SetMode(previous);
+  }
+ }
+ static void SaveScrollPreview(Form dialog,string path) {
+  using(var bitmap=new Bitmap(dialog.Width,dialog.Height)) {
+   using(var graphics=Graphics.FromImage(bitmap)) {
+    var dc=graphics.GetHdc();
+    try{Check(PrintWindow(dialog.Handle,dc,2),"native scrollbar preview captured");}finally{graphics.ReleaseHdc(dc);}
+   }
+   bitmap.Save(path);
+  }
+ }
  static void TestEditorLayout(string directory) {
   var previousTheme=PanelTheme.Mode;
   try {
@@ -1111,6 +1228,8 @@ internal static class SettingsTests {
       dialog.ApplyDpi(targetScale,new Rectangle(dialog.Left,dialog.Top,(int)Math.Round(460*targetScale),(int)Math.Round(dialog.Height*targetScale/originalScale)));
       Application.DoEvents();
       var page=(Panel)Field(dialog,pageName=="modes"?"modesPage":"commandsPage");
+      var catalog=(Panel)Field(dialog,pageName=="modes"?"modeList":"commandList");
+      Check(!catalog.AutoScroll&&catalog.Controls.Cast<Control>().All(row=>catalog.ClientRectangle.Contains(row.Bounds)),"every catalog row fits without a nested scrollbar: "+pageName);
       var name=(TextBox)Field(dialog,pageName=="modes"?"modeName":"commandName");
       var prompt=(TextBox)Field(dialog,pageName=="modes"?"modeBody":"commandBody");
       var surface=(Panel)Field(dialog,"surface");
@@ -1118,7 +1237,7 @@ internal static class SettingsTests {
       using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"editor-"+sample+".png"));}
       foreach(var field in new[]{name,prompt}) {
        var input=field.Parent;
-       Check(page.Controls.Cast<Control>().Where(sibling=>sibling!=input&&sibling.Visible).All(sibling=>!sibling.Bounds.IntersectsWith(input.Bounds)),"editor field is not covered by sibling labels or actions: "+sample+" "+field.AccessibleName);
+       Check(input.Parent.Controls.Cast<Control>().Where(sibling=>sibling!=input&&sibling.Visible).All(sibling=>!sibling.Bounds.IntersectsWith(input.Bounds)),"editor field is not covered by sibling labels or actions: "+sample+" "+field.AccessibleName);
        Check(input.ClientRectangle.Contains(field.Bounds)&&field.BackColor==input.BackColor,"editor text and padding form one complete surface: "+sample);
       }
       var actions=new[]{(PanelButton)Field(dialog,pageName=="modes"?"addMode":"addCommand"),(PanelButton)Field(dialog,pageName=="modes"?"saveModeEntry":"saveEntry")};
@@ -1128,13 +1247,13 @@ internal static class SettingsTests {
       Check(name.Text.Length>0&&prompt.Text.Length>0,"example action fills both editor fields: "+sample);
       using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"editor-filled-"+sample+".png"));}
       dialog.ClientSize=new Size((int)Math.Round(340*targetScale),Math.Min(dialog.Height,(int)Math.Round(440*targetScale)));Application.DoEvents();
-      var viewport=(Panel)Field(dialog,"body");
-      viewport.ScrollControlIntoView(prompt);Application.DoEvents();prompt.Focus();Application.DoEvents();
+      var viewport=(ScrollViewport)Field(dialog,"body");
+      viewport.Reveal(prompt);Application.DoEvents();prompt.Focus();Application.DoEvents();
       Check(prompt.Focused&&((InputPanel)prompt.Parent).Accent,"scrolling a short editor retains the input focus: "+sample);
-      Check(!viewport.HorizontalScroll.Visible&&actions.All(button=>button.Parent.ClientRectangle.Contains(button.Bounds)),
-       "narrow editor keeps all actions inside the viewport: "+sample+" scroll="+viewport.HorizontalScroll.Visible+" area="+viewport.ClientRectangle+
+      Check(!viewport.Content.HorizontalScroll.Visible&&actions.All(button=>button.Parent.ClientRectangle.Contains(button.Bounds)),
+       "narrow editor keeps all actions inside the viewport: "+sample+" scroll="+viewport.Content.HorizontalScroll.Visible+" area="+viewport.ClientRectangle+
        " page="+page.Bounds+" actions="+string.Join(", ",actions.Select(button=>button.Bounds.ToString())));
-      viewport.ScrollControlIntoView(actions.Last());Application.DoEvents();
+      viewport.Reveal(actions.Last());Application.DoEvents();
       Check(actions.All(button=>viewport.ClientRectangle.Contains(viewport.RectangleToClient(button.RectangleToScreen(button.ClientRectangle)))),"all editor actions remain reachable by scrolling: "+sample);
       foreach(var field in new[]{name,prompt})Check(field.Parent.ClientRectangle.Contains(field.Bounds),"input remains inside its surface after resize and scroll: "+sample);
       dialog.Close();
@@ -1170,7 +1289,7 @@ internal static class SettingsTests {
    if(args.Contains("--settings-session-only")){GettingStarted.Acknowledge();TestSettingsSession(args[0]);Console.WriteLine("TOTAL "+passed+" settings session checks");return;}
    if(args.Contains("--surfaces-only")){GettingStarted.Acknowledge();TestGeneralLayout(args[0]);TestEditorLayout(args[0]);TestEdgeDockAndCommands(args[0]);TestSurfaceScreens(args[0]);Console.WriteLine("TOTAL "+passed+" surface checks");return;}
    if(args.Contains("--general-layout-only")){GettingStarted.Acknowledge();TestGeneralLayout(args[0]);Console.WriteLine("TOTAL "+passed+" general settings checks");return;}
-   if(args.Contains("--editor-layout-only")){GettingStarted.Acknowledge();TestEditorLayout(args[0]);TestModeCatalog(args[0]);Console.WriteLine("TOTAL "+passed+" editor checks");return;}
+   if(args.Contains("--editor-layout-only")){GettingStarted.Acknowledge();TestFadingScrollBar();TestFullCatalogScroll(args[0]);TestEditorLayout(args[0]);TestModeCatalog(args[0]);Console.WriteLine("TOTAL "+passed+" editor checks");return;}
    if(args.Contains("--interaction-only")){GettingStarted.Acknowledge();TestInteractionPolish(args[0]);Console.WriteLine("TOTAL "+passed+" focused interaction checks");return;}
    if(args.Contains("--commands-only")){GettingStarted.Acknowledge();TestInteractionPolish(args[0]);TestEdgeDockAndCommands(args[0]);Console.WriteLine("TOTAL "+passed+" commands-only checks");return;}
    Check(GettingStarted.NeedsIntroduction,"fresh or upgraded install offers introduction before acknowledgement");
@@ -1431,6 +1550,8 @@ internal static class SettingsTests {
    TestInteractionPolish(args[0]);
    TestEdgeDockAndCommands(args[0]);
    TestModeCatalog(args[0]);
+   TestFadingScrollBar();
+   TestFullCatalogScroll(args[0]);
    TestEditorLayout(args[0]);
    TestGeneralLayout(args[0]);
    TestSettingsSession(args[0]);

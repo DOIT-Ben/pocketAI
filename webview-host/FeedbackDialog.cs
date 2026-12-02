@@ -27,7 +27,7 @@ namespace DeepSeekFloat {
         private readonly Label bodyLabel=new Label {Text="反馈内容",BackColor=PanelTheme.Back};
         private readonly Label contactLabel=new Label {Text="联系方式（选填）",BackColor=PanelTheme.Back};
         private readonly Label keyboardHint=new Label {Text="Ctrl+Enter 发送",BackColor=PanelTheme.Back,TextAlign=ContentAlignment.MiddleLeft};
-        private readonly Panel surface=new Panel {Dock=DockStyle.Fill,AutoScroll=true,BackColor=PanelTheme.Back};
+        private readonly ScrollViewport surface=new ScrollViewport {Dock=DockStyle.Fill,AccessibleName="反馈正文"};
         private readonly Panel content=new Panel {BackColor=PanelTheme.Back};
         private readonly Label thanksMark=new Label {AutoSize=false,TextAlign=ContentAlignment.MiddleCenter,BackColor=PanelTheme.Back};
         private readonly Label thanksText=new Label {AutoSize=false,TextAlign=ContentAlignment.MiddleCenter,BackColor=PanelTheme.Back};
@@ -71,7 +71,7 @@ namespace DeepSeekFloat {
             thanksText.Text="已收到，感谢你的反馈！";thanksText.Font=PanelTheme.CompactFont(PanelTheme.TitleSize);thanksText.Visible=false;
             thanksTimer.Tick+=delegate{thanksTimer.Stop();DialogResult=DialogResult.OK;Close();};
             Controls.Add(surface);
-            surface.Controls.Add(content);
+            surface.Content.Controls.Add(content);
             content.Controls.Add(heading);content.Controls.Add(close);
             content.Controls.Add(categoryLabel);content.Controls.Add(bodyLabel);content.Controls.Add(contactLabel);content.Controls.Add(keyboardHint);
             foreach(var chip in chips)content.Controls.Add(chip);
@@ -113,8 +113,8 @@ namespace DeepSeekFloat {
             if(Bounds!=fitted)Bounds=fitted;
             // Keep the logical form intact on short work areas. The scroll
             // surface exposes every field and action without undoing FitBounds.
-            surface.AutoScrollMinSize=new Size(0,desiredHeight);
-            content.SetBounds(surface.AutoScrollPosition.X,surface.AutoScrollPosition.Y,Math.Max(1,surface.ClientSize.Width),desiredHeight);
+            surface.SetExtent(desiredHeight,scale);
+            content.SetBounds(0,-surface.ScrollOffset,Math.Max(1,surface.ClientSize.Width),desiredHeight);
             int layoutWidth=content.ClientSize.Width;
             int width=Math.Max(1,layoutWidth-S(40));
             heading.SetBounds(S(20),S(14),S(292),S(26));

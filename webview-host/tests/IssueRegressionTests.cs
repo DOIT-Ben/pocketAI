@@ -110,7 +110,7 @@ namespace DeepSeekFloat {
      Console.WriteLine("Settings bounds="+dialog.Bounds+" work area="+area+" scale="+scale);
      Check(area.Contains(dialog.Bounds),"returning to general settings remains inside the work area");
      foreach(string name in new[]{"save","cancel"}){var button=Field<PanelButton>(dialog,name);Check(area.Contains(button.RectangleToScreen(button.ClientRectangle)),name+" remains on screen");}
-     Check(Field<Panel>(dialog,"body").VerticalScroll.Visible,"constrained general content scrolls");
+     Check(Field<ScrollViewport>(dialog,"body").Content.VerticalScroll.Visible,"constrained general content scrolls");
      Check(focus.Checked==edited,"page navigation preserves the unsaved ordinary setting");
      if(cycle==0)stable=dialog.Bounds;else Check(dialog.Bounds==stable,"repeated navigation does not drift");
     }

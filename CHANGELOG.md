@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.5 — Fading scrollbars
+
+- Hide scrollbar chrome until scrolling or hovering at the right edge in native dialogs. Share a thin, theme-aware thumb across Settings, Feedback, Help, and Updates.
+- Let the command and chat mode lists scroll with their editors. Keep the settings tabs and save buttons fixed, and restore each tab's scroll position and draft when switching. [中文更新说明](docs/releases/1.2.5.md)
+
 ## 1.2.4 — Shared input and focus behavior
 
 - Use the same field component for Settings, Feedback, and update notes. Hide placeholders when their editor receives focus so they cannot cover the caret.

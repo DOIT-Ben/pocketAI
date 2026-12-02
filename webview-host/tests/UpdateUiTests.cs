@@ -85,9 +85,20 @@ namespace DeepSeekFloat {
                     owner.Show();d.Show(owner);Pump();d.ApplyDpi(scale,new Rectangle(d.Left,d.Top,(int)(440*scale),(int)(448*scale)));Pump();
                     Check(d.BackColor==PanelTheme.Back&&((TextBox)Field(d,"notes")).ReadOnly,"shared theme and readonly notes "+theme+scale);
                     Await(c.CheckAsync());Check(((Button)Field(d,"action")).Text=="下载更新","clear primary update action "+theme+scale);
-                    var notes=(TextBox)Field(d,"notes");notes.Focus();Pump();Check(notes.SelectionLength==0,"notes do not auto-select "+theme+scale);
+                    var notes=(ScrollEditor)Field(d,"notes");notes.Focus();Pump();Check(notes.SelectionLength==0,"notes do not auto-select "+theme+scale);
+                    var noteViewport=notes.Parent.Parent;var noteBar=noteViewport.Controls.OfType<FadingScrollBar>().Single();
+                    Check(!noteBar.Visible&&notes.ClientSize.Width==notes.Parent.ClientSize.Width,"short notes hide the bar and align the native edit boundary "+theme+scale);
                     using(var bitmap=new Bitmap(d.Width,d.Height)){d.DrawToBitmap(bitmap,d.ClientRectangle);bitmap.Save(Path.Combine(root,"updates-"+theme+"-"+(int)(scale*100)+".png"));}
-                    d.ClientSize=new Size((int)(340*scale),(int)(330*scale));Pump();var surface=(Panel)Field(d,"surface");var button=(Button)Field(d,"action");surface.ScrollControlIntoView(button);Pump();Check(!surface.HorizontalScroll.Visible&&surface.ClientRectangle.Contains(surface.RectangleToClient(button.RectangleToScreen(button.ClientRectangle))),"action reachable on short narrow window "+theme+scale);
+                    notes.Text=String.Join("\r\n",Enumerable.Range(1,36).Select(line=>"更新内容 "+line));Pump();
+                    Check(noteBar.Visible&&notes.Range.Maximum>0,"long notes share the fading bar "+theme+scale+" range="+notes.Range.Extent+"/"+notes.Range.Page);
+                    notes.Select(0,4);notes.RouteWheel(-120);Pump();
+                    Check(notes.Range.Offset>0&&notes.SelectedText=="更新内容","native notes can scroll while retaining their selected text "+theme+scale);
+                    int pointer=noteBar.Width/2;
+                    Native.SendMessage(noteBar.Handle,0x201,new IntPtr(1),new IntPtr((noteBar.Height/2 << 16)|pointer));
+                    Native.SendMessage(noteBar.Handle,0x200,new IntPtr(1),new IntPtr(((noteBar.Height-2) << 16)|pointer));
+                    Native.SendMessage(noteBar.Handle,0x202,IntPtr.Zero,new IntPtr(((noteBar.Height-2) << 16)|pointer));
+                    Check(notes.Range.Offset==notes.Range.Maximum&&notes.SelectedText=="更新内容"&&!noteBar.Capture,"shared thumb drags the native notes to the last line without changing selection "+theme+scale);
+                    d.ClientSize=new Size((int)(340*scale),(int)(330*scale));Pump();var surface=(ScrollViewport)Field(d,"surface");var button=(Button)Field(d,"action");surface.Reveal(button);Pump();Check(!surface.Content.HorizontalScroll.Visible&&surface.ClientRectangle.Contains(surface.RectangleToClient(button.RectangleToScreen(button.ClientRectangle))),"action reachable on short narrow window "+theme+scale);
                     var completion=new TaskCompletionSource<int>();b.Prepared.Waiter=()=>completion.Task;Await(c.DownloadAsync());var install=c.InstallAsync();Pump(100);Check(c.State==UpdateStatus.Preparing,"preparing state "+theme+scale);d.Close();Check(!d.IsDisposed,"close cannot discard in-flight installation "+theme+scale);b.Prepared.Live=false;completion.SetResult(0);Await(install);d.Close();
                 }
             }PanelTheme.SetMode(UiTheme.Light);
