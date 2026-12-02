@@ -24,7 +24,7 @@ namespace DeepSeekFloat {
                 bool acquired;try{acquired=host.WaitOne(0);}catch(AbandonedMutexException){acquired=true;}if(!acquired)return 0;
                 try {
                     if(UpdateTransaction.Bootstrap(dir))return 0;
-                    File.AppendAllText(Path.Combine(dir,"boot.log"),System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(dir,"DeepSeek-Reflex.exe")).ProductVersion+"\n");
+                    File.AppendAllText(Path.Combine(dir,"boot.log"),System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetEntryAssembly().Location).ProductVersion+"\n");
                     if(args.Length==1&&args[0]=="--parent"){File.WriteAllText(Path.Combine(dir,"parent-ready"),"ready");while(!File.Exists(Path.Combine(dir,"exit-parent")))Thread.Sleep(40);}
                 }finally{host.ReleaseMutex();}
             }return 0;

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$OutputDirectory,[switch]$Live,[switch]$NegativeStartupRace,[string]$MetadataFile)
+param([Parameter(Mandatory)][string]$OutputDirectory,[switch]$Live,[switch]$NegativeStartupRace,[string]$MetadataFile,[switch]$PocketLayout)
 $ErrorActionPreference='Stop'
 $OutputDirectory=[IO.Path]::GetFullPath($OutputDirectory)
 if(Test-Path -LiteralPath $OutputDirectory){throw 'Use a fresh updater test directory'}
@@ -11,9 +11,10 @@ $transaction=[IO.File]::ReadAllText((Join-Path $source 'UpdateTransaction.cs'))
 $unique=[Guid]::NewGuid().ToString('N')
 $transaction=$transaction.Replace('Local\DeepSeek-Reflex.Host',"Local\Reflex-Test-$unique-Host").Replace('Local\DeepSeek-Reflex.Update',"Local\Reflex-Test-$unique-Update").Replace('30000','1800')
 $transaction=$transaction.Replace('Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeepSeek-Reflex","updates")',('"'+$OutputDirectory.Replace('\','\\')+'\\tasks"'))
+$transaction=$transaction.Replace('Software\Microsoft\Windows\CurrentVersion\Uninstall\DeepSeek-Reflex',"Software\PocketAI-Update-Tests-$unique")
 $isolated=Join-Path $OutputDirectory 'UpdateTransaction.cs'
 [IO.File]::WriteAllText($isolated,$transaction,[Text.UTF8Encoding]::new($false))
-$sources=@((Join-Path $source 'UpdateFeed.cs'),(Join-Path $source 'SignedUpdateFeed.cs'),(Join-Path $source 'UpdateSigningKey.cs'),(Join-Path $source 'UpdatePackage.cs'),$isolated)
+$sources=@((Join-Path $source 'Brand.cs'),(Join-Path $source 'ShellIdentity.cs'),(Join-Path $source 'UpdateFeed.cs'),(Join-Path $source 'SignedUpdateFeed.cs'),(Join-Path $source 'UpdateSigningKey.cs'),(Join-Path $source 'UpdatePackage.cs'),$isolated)
 $fixture=Join-Path $PSScriptRoot 'UpdateFixture.cs'
 if($NegativeStartupRace){$fixture=Join-Path $OutputDirectory 'UpdateFixture-before.cs';$s=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'UpdateFixture.cs'));$s=$s.Replace('if(UpdateTransaction.Bootstrap(dir))return 0;'+"`n"+'                    File.AppendAllText','if(UpdateTransaction.BarrierActive())return 0;'+"`n"+'                    File.AppendAllText');[IO.File]::WriteAllText($fixture,$s,[Text.UTF8Encoding]::new($false))}
 $priorLib=$env:LIB
@@ -22,8 +23,9 @@ try {
  foreach($v in @('1.0.19','1.0.20')) {
   $dir=Join-Path $OutputDirectory $v;New-Item -ItemType Directory -Path $dir | Out-Null
   $assembly=Join-Path $dir 'Assembly.cs'
-  [IO.File]::WriteAllText($assembly,('[assembly:System.Reflection.AssemblyProduct("DeepSeek-Reflex")][assembly:System.Reflection.AssemblyFileVersion("'+$v+'.0")][assembly:System.Reflection.AssemblyInformationalVersion("'+$v+'")]'))
-  & $csc /nologo /target:exe /platform:x64 /warnaserror+ /main:DeepSeekFloat.UpdateFixture "/out:$dir/DeepSeek-Reflex.exe" $refs $sources $fixture $assembly
+  $identity=if($v -eq '1.0.20' -or $PocketLayout){'pocketAI'}else{'DeepSeek-Reflex'}
+  [IO.File]::WriteAllText($assembly,('[assembly:System.Reflection.AssemblyProduct("'+$identity+'")][assembly:System.Reflection.AssemblyFileVersion("'+$v+'.0")][assembly:System.Reflection.AssemblyInformationalVersion("'+$v+'")]'))
+  & $csc /nologo /target:exe /platform:x64 /warnaserror+ /main:DeepSeekFloat.UpdateFixture "/out:$dir/$identity.exe" $refs $sources $fixture $assembly
   if($LASTEXITCODE -ne 0){throw 'Fixture build failed'}
  }
  $exe=Join-Path $OutputDirectory 'UpdateTests.exe'

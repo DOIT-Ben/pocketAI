@@ -30,6 +30,7 @@ namespace DeepSeekFloat
                 if (!acquired)
                 {
                     var previous = Native.FindWindow(null, "DeepSeek-Reflex");
+                    if(previous==IntPtr.Zero)previous=Native.FindWindow(null,Brand.PocketName);
                     if(previous==IntPtr.Zero)previous=Native.FindWindow(null,"DeepSeek 小窗");
                     if (previous != IntPtr.Zero) Native.PostMessage(previous, Native.OpenMessage, IntPtr.Zero, IntPtr.Zero);
                     return;

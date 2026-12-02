@@ -25,7 +25,7 @@ namespace DeepSeekFloat {
         internal string MaintenanceWarning=null;
     }
     internal static class UpdateFeed {
-        internal const string Latest="https://api.github.com/repos/DOIT-Ben/DeepSeek-Reflex/releases/latest";
+        internal const string Latest="https://api.github.com/repos/DOIT-Ben/"+Brand.PocketName+"/releases/latest";
         internal const long MaxDownload=64L*1024*1024;
         internal static Version ParseVersion(string value) {
             if(value==null||!Regex.IsMatch(value,@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"))throw new InvalidDataException("版本格式无效。");
@@ -48,12 +48,12 @@ namespace DeepSeekFloat {
         internal static UpdateRelease ValidateRelease(UpdateRelease result,bool mirror) {
             if(result==null||result.draft||result.prerelease||result.tag_name==null||!result.tag_name.StartsWith("v",StringComparison.Ordinal))throw new InvalidDataException("不是正式版本。");
             result.Version=ParseVersion(result.tag_name.Substring(1));
-            string expected="DeepSeek-Reflex-"+result.Version+"-Windows-x64.zip";
+            string expected=Brand.PocketName+"-"+result.Version+"-Windows-x64.zip";
             if(result.assets==null)throw new InvalidDataException("缺少更新包。");
             foreach(var a in result.assets)if(a!=null&&a.name==expected){if(result.Asset!=null)throw new InvalidDataException("重复的更新包。");result.Asset=a;}
             var asset=result.Asset;
             if(asset==null||asset.size<=0||asset.size>MaxDownload||asset.digest==null||!asset.digest.StartsWith("sha256:",StringComparison.Ordinal)||!ValidHash(asset.digest.Substring(7)))throw new InvalidDataException("更新包缺少有效的大小或 SHA256 校验。");
-            string url="https://github.com/DOIT-Ben/DeepSeek-Reflex/releases/download/"+result.tag_name+"/"+expected;
+            string url=Brand.Repository+"/releases/download/"+result.tag_name+"/"+expected;
             if(mirror)url=SignedUpdateFeed.Root+"releases/"+result.Version+"/"+expected;
             if(asset.browser_download_url!=url)throw new InvalidDataException("更新包来源不匹配。");
             ValidateUri(new Uri(url));return result;
@@ -67,7 +67,7 @@ namespace DeepSeekFloat {
             for(int redirects=0;redirects<=5;redirects++) {
                 if(factory==null)ValidateUri(uri);token.ThrowIfCancellationRequested();
                 var request=factory==null?(HttpWebRequest)WebRequest.Create(uri):factory(uri);
-                request.AllowAutoRedirect=false;request.Timeout=15000;request.ReadWriteTimeout=15000;request.UserAgent="DeepSeek-Reflex-Updater";
+                request.AllowAutoRedirect=false;request.Timeout=15000;request.ReadWriteTimeout=15000;request.UserAgent=Brand.PocketName+"-Updater";
                 request.Headers["X-GitHub-Api-Version"]="2026-03-10";request.Accept="application/vnd.github+json";
                 using(token.Register(request.Abort)) {
                     try {

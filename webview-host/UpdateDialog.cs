@@ -35,7 +35,7 @@ namespace DeepSeekFloat {
             releaseLink.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);releaseLink.LinkColor=PanelTheme.Accent;releaseLink.ActiveLinkColor=PanelTheme.AccentPressed;
             releaseLink.Click+=delegate{try{
                 string target=coordinator.Release==null||coordinator.Release.Asset==null?null:coordinator.Release.Asset.browser_download_url;
-                if(string.IsNullOrEmpty(target))target="https://github.com/DOIT-Ben/DeepSeek-Reflex/releases";
+                if(string.IsNullOrEmpty(target))target=Brand.Repository+"/releases";
                 UpdateFeed.ValidateUri(new Uri(target));System.Diagnostics.Process.Start(target);
             }catch(Exception){}};
             auto.Checked=coordinator.Auto;auto.Click+=delegate{if(!rendering)coordinator.SetAuto(auto.Checked);};

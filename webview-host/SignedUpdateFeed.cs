@@ -24,7 +24,7 @@ namespace DeepSeekFloat {
     }
     internal static class SignedUpdateFeed {
         internal const string Root="https://test.doitbenai.cloud/reflex/updates/";
-        internal const string Latest=Root+"stable.json";
+        internal const string Latest=Root+"stable-pocketai.json";
         private sealed class Frame {internal HashSet<string> Names;internal Frame(bool obj){Names=obj?new HashSet<string>(StringComparer.Ordinal):null;}}
         private static void JsonShape(byte[] json) {
             new UTF8Encoding(false,true).GetString(json);
@@ -69,7 +69,7 @@ namespace DeepSeekFloat {
         }
         internal static UpdateRelease Check(CancellationToken token) {
             var doc=Parse(UpdateFeed.Read(Latest,1024*1024,token,null,null),UpdateSigningKey.PublicXml,DateTime.UtcNow);
-            token.ThrowIfCancellationRequested();Remember(doc.release,Path.Combine(UpdateTransaction.TaskRoot,"signed-feed-state.json"));
+            token.ThrowIfCancellationRequested();Remember(doc.release,Path.Combine(UpdateTransaction.TaskRoot,"signed-feed-pocketai-state.json"));
             if(doc.expires-(long)(DateTime.UtcNow-new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc)).TotalSeconds<7L*86400)doc.release.MaintenanceWarning="更新清单将在7日内到期，请提醒发布者续期。";
             return doc.release;
         }

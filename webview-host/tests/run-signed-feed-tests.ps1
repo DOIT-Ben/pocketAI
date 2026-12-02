@@ -7,7 +7,7 @@ $source=Split-Path -Parent $PSScriptRoot
 $transaction=[IO.File]::ReadAllText((Join-Path $source 'UpdateTransaction.cs'))
 $transaction=$transaction.Replace('Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"DeepSeek-Reflex","updates")',('"'+$dir.Replace('\','\\')+'\\state"'))
 $isolated=Join-Path $dir 'UpdateTransaction.cs';[IO.File]::WriteAllText($isolated,$transaction,[Text.UTF8Encoding]::new($false))
-$sources=@('UpdateFeed.cs','SignedUpdateFeed.cs','UpdateSigningKey.cs','UpdatePackage.cs','UpdateCoordinator.cs') | ForEach-Object {Join-Path $source $_}
+$sources=@('Brand.cs','ShellIdentity.cs','UpdateFeed.cs','SignedUpdateFeed.cs','UpdateSigningKey.cs','UpdatePackage.cs','UpdateCoordinator.cs') | ForEach-Object {Join-Path $source $_}
 $sources+=@($isolated,(Join-Path $PSScriptRoot 'SignedFeedTests.cs'))
 $fw=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $exe=Join-Path $dir 'SignedFeedTests.exe';$prior=$env:LIB

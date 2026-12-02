@@ -1202,7 +1202,7 @@ return String(editors[0].value===undefined?editors[0].textContent:editors[0].val
             menu.AddDivider();
             menu.AddAction("设置",delegate { BeginInvoke(new Action(ShowSettings)); });
             menu.AddAction("反馈",delegate { BeginInvoke(new Action(ShowFeedback)); });
-            menu.AddAction("检查更新",delegate { BeginInvoke(new Action(ShowUpdates)); });
+            menu.AddAction("继续升级 pocketAI",delegate { BeginInvoke(new Action(async delegate { ShowUpdates();if(updater!=null)await updater.CheckAsync(); })); });
             menu.AddAction("退出",delegate { BeginInvoke(new Action(delegate { if(updatePreparing)return;quitting=true;Close(); })); });
             menu.Opening+=delegate { pinItem.Text=pinned?"取消置顶":"置顶窗口"; };
             contextMenu=menu;return menu;
