@@ -155,6 +155,7 @@ namespace DeepSeekFloat
         private int lastTrayToggle=unchecked((int)0x80000000);
         private readonly WakeTarget startupTarget;
         private bool startupPositioned;
+        private readonly bool startupHasDefaultSize;
         private EdgeDockController edgeDock;
         private FormWindowState restoreState=FormWindowState.Normal;
         private bool allowShow, quitting, initializing;
@@ -180,10 +181,9 @@ namespace DeepSeekFloat
             BackColor = PanelTheme.Back;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
-            var initialBounds = Preferences.Bounds(dpiScale);
+            var initialBounds = Preferences.Bounds(dpiScale,Screen.PrimaryScreen.WorkingArea,out startupHasDefaultSize);
             var workArea = Screen.FromRectangle(initialBounds).WorkingArea;
-            MinimumSize = new Size(Math.Min(S(360),workArea.Width),Math.Min(S(480),workArea.Height));
-            Bounds = initialBounds;
+            SetWindowBounds(initialBounds,startupHasDefaultSize?initialBounds.Size:workArea.Size);
             try {
                 var iconPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"icon.ico");
                 windowIcon=new Icon(iconPath,SystemInformation.IconSize);
@@ -213,10 +213,7 @@ namespace DeepSeekFloat
             // Field initializers ran before the theme resolved; recolor now.
             ApplyTheme();
             browser.DefaultBackgroundColor=PanelTheme.Back;
-            if(settings.Mode=="compact") {
-                Bounds=WindowModes.Calculate("compact",Bounds,Screen.FromRectangle(Bounds).WorkingArea,dpiScale);
-                SaveBounds();
-            }
+            if(settings.Mode=="compact")ApplyMode(settings.Mode);
 
             chrome.BackColor = PanelTheme.Back;
             chrome.Controls.AddRange(new Control[]{mode,pin,more,minimize,close});
@@ -298,7 +295,10 @@ namespace DeepSeekFloat
                 }
                 WriteHealth();
             };
-            Shown += delegate { if(!background){if(!startupPositioned){startupPositioned=true;PositionForWake(startupTarget);}RequestComposerFocus();}QueueIntroduction();StartUpdateChecks(); };
+            Shown += delegate {
+                if(!background){if(!startupPositioned)PositionForWake(startupTarget);RequestComposerFocus();}
+                startupPositioned=true;QueueIntroduction();StartUpdateChecks();
+            };
             FormClosing += delegate(object sender,FormClosingEventArgs e) {
                 if(updatePreparing&&!quitting){e.Cancel=true;return;}
                 if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel=true;if(activeSettings!=null)HideSettingsGroup(true);else Hide();WriteHealth(); }
@@ -343,6 +343,11 @@ namespace DeepSeekFloat
             ShowChatAt(WakeTarget.At(center));
         }
         private int S(int value) { return Math.Max(1,(int)Math.Round(value*dpiScale)); }
+        private bool UsesCompactSize {get{return (settings!=null&&settings.Mode=="compact")||(!startupPositioned&&startupHasDefaultSize);}}
+        private void SetWindowBounds(Rectangle bounds,Size limits) {
+            MinimumSize=new Size(Math.Min(S(360),limits.Width),Math.Min(S(480),limits.Height));
+            Bounds=bounds;
+        }
         internal void ApplyDpi(float value,Rectangle bounds) {
             if(value<=0)return;
             dpiScale=value;
@@ -355,10 +360,12 @@ namespace DeepSeekFloat
                 selector.Font=new Font(PanelTheme.FontFamily,pixels,GraphicsUnit.Pixel);
                 previous.Dispose();
             }
-            if(pendingWakePlacement!=null)bounds=pendingWakePlacement.Bounds(value);
+            var placement=pendingWakePlacement;
+            if(placement!=null)bounds=placement.Bounds(value);
             var area=Screen.FromRectangle(bounds).WorkingArea;
-            MinimumSize=new Size(Math.Min(S(360),area.Width),Math.Min(S(480),area.Height));
-            Bounds=bounds;
+            bool compact=placement!=null?placement.UsesCompactSize:UsesCompactSize&&WindowState==FormWindowState.Normal;
+            if(compact&&placement==null)bounds=WindowModes.FitCompact(bounds,area);
+            SetWindowBounds(bounds,compact?bounds.Size:area.Size);
             if(smoothFrame!=null)smoothFrame.UpdateScale(value);
             LayoutContent();
         }
@@ -626,8 +633,7 @@ namespace DeepSeekFloat
         {
             if(edgeDock!=null&&edgeDock.Docked)edgeDock.Restore();
             wakeVersion++;
-            startupPositioned=true;
-            if(!ModalOpen)PositionForWake(target);
+            if(!ModalOpen)PositionForWake(target);else startupPositioned=true;
             allowShow = true;
             showWithoutActivation=!activate;
             Show();
@@ -661,17 +667,19 @@ namespace DeepSeekFloat
         private void PositionForWake(WakeTarget target) {
             var before=NormalWakeBounds();var area=target.Resolve().WorkingArea;
             bool changed=target.DiffersFrom(before);
-            var fitted=WakePlacement.Fit(before,area);
+            bool compact=UsesCompactSize;
+            startupPositioned=true;
+            var fitted=compact?WindowModes.FitCompact(before,area):WakePlacement.Fit(before,area);
             if(!changed&&fitted==before)return;
             int version=wakeVersion;
             var state=WindowState==FormWindowState.Minimized?restoreState:WindowState;
             float scale=IsHandleCreated?WindowDpi.Scale(this):dpiScale;
-            var placement=changed?new WakePlacement(target,before.Size,scale):null;
+            var placement=changed?new WakePlacement(target,before.Size,scale,compact):null;
             pendingWakePlacement=placement;
             try{
                 if(WindowState!=FormWindowState.Normal)WindowState=FormWindowState.Normal;
-                MinimumSize=new Size(Math.Min(S(360),area.Width),Math.Min(S(480),area.Height));
-                Bounds=placement==null?fitted:placement.Bounds(scale);
+                var bounds=placement==null?fitted:placement.Bounds(scale);
+                SetWindowBounds(bounds,compact?bounds.Size:area.Size);
                 if(placement!=null)ApplyDpi(WindowDpi.Scale(this),placement.Bounds(WindowDpi.Scale(this)));
             }finally{pendingWakePlacement=null;}
             if(state==FormWindowState.Maximized)WindowState=state;
@@ -954,7 +962,8 @@ namespace DeepSeekFloat
             wakeVersion++;pendingWakePlacement=null;
             var current=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;
             WindowState=FormWindowState.Normal;
-            Bounds=WindowModes.Calculate(value,current,Screen.FromRectangle(current).WorkingArea,dpiScale);
+            var bounds=WindowModes.Calculate(value,current,Screen.FromRectangle(current).WorkingArea,dpiScale);
+            SetWindowBounds(bounds,bounds.Size);
             SaveBounds();
         }
         private void SwitchMode(string value)

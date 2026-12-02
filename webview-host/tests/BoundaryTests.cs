@@ -74,7 +74,53 @@ namespace DeepSeekFloat {
     shell.Close();
    }
   }
+  static void CompactStartup() {
+   var boundsFile=Path.Combine(root,"webview-bounds.txt");
+   var settingsFile=Path.Combine(root,"window-settings.json");
+   var priorBounds=File.Exists(boundsFile)?File.ReadAllBytes(boundsFile):null;
+   var priorSettings=File.Exists(settingsFile)?File.ReadAllBytes(settingsFile):null;
+   try{
+    File.Delete(boundsFile);
+    var settings=WindowSettings.Defaults();
+    settings.ToggleKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F23);
+    settings.CaptureKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F24);
+    settings.Save();GettingStarted.Acknowledge();
+    using(var fresh=new ChatWindow(new[]{"--background"})){
+     var area=Screen.FromRectangle(fresh.Bounds).WorkingArea;
+     var expected=WindowModes.CompactSize(area.Size);
+     Check(fresh.Size==expected&&area.Contains(fresh.Bounds),"a fresh native main window starts at the fitted 3:4 size");
+     fresh.ApplyDpi(3f,new Rectangle(fresh.Location,new Size(1476,2196)));
+     Check(fresh.Size==expected&&area.Contains(fresh.Bounds),"300 percent DPI cannot enlarge a new portrait window past the fitted size");
+    }
+    var workArea=Screen.PrimaryScreen.WorkingArea;
+    Preferences.Write("webview-bounds.txt",string.Join(",",workArea.Left,workArea.Top,718,1078));
+    settings.Mode="compact";settings.Save();
+    using(var upgraded=new ChatWindow(new[]{"--background"})){
+     var area=Screen.FromRectangle(upgraded.Bounds).WorkingArea;
+     var compactSize=WindowModes.CompactSize(area.Size);
+     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds),"upgrading a saved 718 by 1078 compact window reapplies the 3:4 preset");
+     var fields=File.ReadAllText(boundsFile).Split(',');
+     Check(fields[2]==upgraded.Width.ToString()&&fields[3]==upgraded.Height.ToString(),"the effective compact dimensions replace the old preset in saved bounds");
+     Set(upgraded,"initializing",true);Set(upgraded,"allowShow",true);
+     upgraded.Show();Application.DoEvents();
+     var sizeButton=(ChromeButton)Field(upgraded,"mode");
+     var readingSize=WindowModes.Calculate("reading",upgraded.Bounds,area,(float)Field(upgraded,"dpiScale")).Size;
+     Check(sizeButton.CanSelect,"the native title bar size button can receive clicks");
+     sizeButton.PerformClick();Application.DoEvents();
+     Check(upgraded.Size==readingSize&&WindowSettings.Load().Mode=="reading","the title bar still switches to the reading preset");
+     sizeButton.PerformClick();Application.DoEvents();
+     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds)&&WindowSettings.Load().Mode=="compact","the title bar returns to the fitted 3:4 compact window");
+     upgraded.ApplyDpi(3f,new Rectangle(upgraded.Location,new Size(1350,1800)));Application.DoEvents();
+     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds),"the compact window keeps its physical size when DPI changes");
+     Close(upgraded);
+    }
+   }finally{
+    if(priorBounds==null)File.Delete(boundsFile);else File.WriteAllBytes(boundsFile,priorBounds);
+    if(priorSettings==null)File.Delete(settingsFile);else File.WriteAllBytes(settingsFile,priorSettings);
+   }
+  }
   static void DpiAndSmallGuide() {
+   CompactStartup();
    using(var window=Window(false)){
     var smooth=(SmoothFrame)Field(window,"smoothFrame");var before=window.Bounds;
     window.ApplyDpi(1.5f,new Rectangle(before.Location,new Size(720,930)));Application.DoEvents();
@@ -117,15 +163,33 @@ namespace DeepSeekFloat {
    }
   }
   static void Core() {
+   var roomyArea=new Rectangle(0,0,3840,2160);
+   var oldSmallWindow=new Rectangle(400,60,718,1078);
+   foreach(float scale in new[]{1f,1.75f,2f,3f}) {
+    var restored=WindowModes.Calculate("compact",oldSmallWindow,roomyArea,scale);
+    Check(restored.Size==new Size(900,1200)&&roomyArea.Contains(restored),"returning to compact uses 900 by 1200 pixels at DPI "+scale+"; got "+restored.Size);
+   }
+   var shortArea=new Rectangle(-1920,40,1920,1039);
+   var narrowArea=new Rectangle(120,60,701,1600);
+   var shortCompact=WindowModes.Calculate("compact",oldSmallWindow,shortArea,1.75f);
+   var narrowCompact=WindowModes.Calculate("compact",oldSmallWindow,narrowArea,2f);
+   Check(shortCompact.Size==new Size(777,1036)&&shortArea.Contains(shortCompact),"short negative-coordinate working area fits a 3:4 compact window");
+   Check(narrowCompact.Size==new Size(699,932)&&narrowArea.Contains(narrowCompact),"narrow working area fits a 3:4 compact window");
    var screenArea=Screen.PrimaryScreen.WorkingArea;
-   var expectedDefault=new Size(Math.Min(900,screenArea.Width),Math.Min(1200,screenArea.Height));
-   var defaultBounds=Preferences.Bounds(1.5f);
-   Check(defaultBounds.Size==expectedDefault&&screenArea.Contains(defaultBounds),"fresh main window uses the 900 by 1200 pixel default and fits the work area");
+   int units=Math.Min(300,Math.Min(screenArea.Width/3,screenArea.Height/4));
+   var expectedDefault=new Size(3*units,4*units);
+   bool useDefault;
+   var defaultBounds=Preferences.Bounds(1.5f,screenArea,out useDefault);
+   Check(useDefault&&defaultBounds.Size==expectedDefault&&screenArea.Contains(defaultBounds),"fresh main window uses the fitted 900 by 1200 pixel default");
+   var freshShort=Preferences.Bounds(1.75f,shortArea,out useDefault);
+   Check(useDefault&&freshShort.Size==shortCompact.Size&&shortArea.Contains(freshShort),"first open and the compact button use the same 3:4 size on a short screen");
+   var freshNarrow=Preferences.Bounds(2f,narrowArea,out useDefault);
+   Check(useDefault&&freshNarrow.Size==narrowCompact.Size&&narrowArea.Contains(freshNarrow),"first open and the compact button use the same 3:4 size on a narrow screen");
    var savedBounds=new Rectangle(screenArea.Left,screenArea.Top,Math.Min(680,screenArea.Width),Math.Min(800,screenArea.Height));
    var boundsFile=Path.Combine(root,"webview-bounds.txt");
    try {
     File.WriteAllText(boundsFile,string.Join(",",savedBounds.X,savedBounds.Y,savedBounds.Width,savedBounds.Height));
-    Check(Preferences.Bounds(1f)==savedBounds,"an existing main window keeps its saved size and placement");
+    Check(Preferences.Bounds(1f,screenArea,out useDefault)==savedBounds&&!useDefault,"an existing custom window keeps its saved size and placement");
    } finally {File.Delete(boundsFile);}
    Check(BrowserRecovery.For(CoreWebView2ProcessFailedKind.BrowserProcessExited)==RecoveryAction.Recreate,"browser exit requires recreation");
    Check(BrowserRecovery.For(CoreWebView2ProcessFailedKind.RenderProcessExited)==RecoveryAction.Reload,"renderer exit permits reload");

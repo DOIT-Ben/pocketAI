@@ -1213,10 +1213,10 @@ internal static class SettingsTests {
    }
    var area=new Rectangle(-1920,0,1920,1080);var current=new Rectangle(-300,100,420,740);
    var compact=WindowModes.Calculate("compact",current,area,1);var reading=WindowModes.Calculate("reading",current,area,1);
-   Check(compact.Size==new Size(410,616)&&area.Contains(compact),"compact geometry on negative-coordinate monitor");
+   Check(compact.Size==new Size(810,1080)&&area.Contains(compact),"3:4 compact geometry on a short negative-coordinate monitor");
    Check(reading.Size==new Size(752,720)&&area.Contains(reading),"reading preset stays below its previous width and on monitor");
    var smallArea=new Rectangle(100,100,500,600);Check(smallArea.Contains(WindowModes.Calculate("reading",current,smallArea,2)),"large DPI preset clamps to small monitor");
-   Check(WindowModes.Calculate("compact",new Rectangle(0,0,780,1120),new Rectangle(0,0,3840,2160),2).Size==new Size(820,1232),"compact preset matches screenshot proportions at 200 percent");
+   Check(WindowModes.Calculate("compact",new Rectangle(0,0,780,1120),new Rectangle(0,0,3840,2160),2).Size==new Size(900,1200),"compact preset uses the requested physical size at 200 percent DPI");
    Check(WindowModes.Calculate("reading",new Rectangle(0,0,840,1480),new Rectangle(0,0,3840,2160),2).Size==new Size(1504,1440),"200 percent DPI geometry");
    var original=WindowSettings.Defaults();int calls=0;WindowSettings applied=null;
    using(var dialog=new SettingsDialog(original,delegate(WindowSettings next) { calls++;applied=next;return null; })) {

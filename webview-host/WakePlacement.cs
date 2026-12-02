@@ -12,12 +12,20 @@ namespace DeepSeekFloat {
         internal Screen Resolve(){return Screen.AllScreens.FirstOrDefault(s=>s.DeviceName==device)??Screen.FromPoint(point);}
         internal bool DiffersFrom(Rectangle bounds){return Resolve().DeviceName!=Screen.FromRectangle(bounds).DeviceName;}
     }
-    // One wake owns one captured target and logical size, not a history per screen.
+    // One wake owns one captured target and size policy until native DPI settles.
     internal sealed class WakePlacement {
         internal readonly WakeTarget Target;
+        internal readonly bool UsesCompactSize;
         private readonly SizeF logicalSize;
-        internal WakePlacement(WakeTarget target,Size size,float scale){Target=target;logicalSize=new SizeF(size.Width/scale,size.Height/scale);}
-        internal Rectangle Bounds(float scale){return Center(logicalSize,scale,Target.Resolve().WorkingArea);}
+        internal WakePlacement(WakeTarget target,Size size,float scale,bool useCompactSize) {
+            Target=target;
+            UsesCompactSize=useCompactSize;
+            logicalSize=new SizeF(size.Width/scale,size.Height/scale);
+        }
+        internal Rectangle Bounds(float scale) {
+            var area=Target.Resolve().WorkingArea;
+            return UsesCompactSize?Center(WindowModes.CompactSize(area.Size),1f,area):Center(logicalSize,scale,area);
+        }
         internal static Rectangle Center(SizeF size,float scale,Rectangle area){
             int width=Math.Max(1,Math.Min(area.Width,(int)Math.Round(size.Width*scale)));
             int height=Math.Max(1,Math.Min(area.Height,(int)Math.Round(size.Height*scale)));

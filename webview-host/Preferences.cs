@@ -60,27 +60,24 @@ namespace DeepSeekFloat
             try { return File.ReadAllText(Path.Combine(Root,name)).Trim(); }
             catch (Exception error) { if(!IsStorageFailure(error))throw;return ""; }
         }
-        internal static Rectangle Bounds(float scale)
+        internal static Rectangle Bounds(float scale,Rectangle defaultArea,out bool useDefaultSize)
         {
-            const int DefaultWidth = 900, DefaultHeight = 1200;
-            var area = Screen.PrimaryScreen.WorkingArea;
-            var result = new Rectangle(area.Right-DefaultWidth-(int)(40*scale), area.Top+(int)(24*scale), DefaultWidth, DefaultHeight);
+            useDefaultSize=true;
             try
             {
                 var parts = File.ReadAllText(Path.Combine(Root,"webview-bounds.txt")).Split(',');
                 int x,y,w,h;
-                if (parts.Length==4 && int.TryParse(parts[0],out x) && int.TryParse(parts[1],out y) && int.TryParse(parts[2],out w) && int.TryParse(parts[3],out h))
+                if (parts.Length==4 && int.TryParse(parts[0],out x) && int.TryParse(parts[1],out y) && int.TryParse(parts[2],out w) && int.TryParse(parts[3],out h) && w>0 && h>0)
                 {
-                    result = new Rectangle(x,y,Math.Max((int)(360*scale),w),Math.Max((int)(480*scale),h));
-                    area = Screen.FromRectangle(result).WorkingArea;
+                    useDefaultSize=false;
+                    var saved=new Rectangle(x,y,Math.Max((int)(360*scale),w),Math.Max((int)(480*scale),h));
+                    return WakePlacement.Fit(saved,Screen.FromRectangle(saved).WorkingArea);
                 }
             }
             catch (Exception error) { if(!IsStorageFailure(error))throw; }
-            result.Width = Math.Min(result.Width,area.Width);
-            result.Height = Math.Min(result.Height,area.Height);
-            result.X = Math.Max(area.Left,Math.Min(result.X,area.Right-result.Width));
-            result.Y = Math.Max(area.Top,Math.Min(result.Y,area.Bottom-result.Height));
-            return result;
+            var size=WindowModes.CompactSize(defaultArea.Size);
+            var origin=new Point(defaultArea.Right-size.Width-(int)(40*scale),defaultArea.Top+(int)(24*scale));
+            return WakePlacement.Fit(new Rectangle(origin,size),defaultArea);
         }
     }
 }

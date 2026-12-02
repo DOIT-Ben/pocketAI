@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3 — Compact window size
+
+- Use the same 900 × 1200 pixel target for first open and the title bar's compact preset. Fit smaller work areas at 3:4.
+- Reapply the corrected size to saved compact windows after upgrade. [中文更新说明](docs/releases/1.2.3.md)
+
 ## 1.2.2 — Settings tabs
 
 - Split Settings into Window, Shortcuts, Selection, Quick Commands, and Chat Modes. The tabs and Save stay visible when the current page scrolls.

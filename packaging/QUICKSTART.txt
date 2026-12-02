@@ -7,6 +7,7 @@ Ctrl+Space：唤出 / 收起；Ctrl+Shift+D：选中文字带入，检查草稿�
 右上角关闭收进托盘，托盘菜单“退出”才会结束程序。
 对话模式栏支持普通、翻译、解释、提问、润色和总结，每条消息可见注入的提示词。
 唤起时跟随鼠标所在屏幕：换屏居中，同屏保留位置；不会随鼠标移动自动追随。
+首次打开或切回小窗时，窗口为 900 × 1200 像素。屏幕空间不足时按 3:4 等比缩小。
 
 ZIP: extract the entire pocketAI folder, then double-click pocketAI.exe.
 EXE: run the Setup installer; no administrator privileges are required.
@@ -16,7 +17,7 @@ Runtime download: https://developer.microsoft.com/microsoft-edge/webview2/
 
 Ctrl+Space: show / minimize the chat window.
 Ctrl+Shift+D: import selected text as a draft, then confirm and send yourself.
-The main window opens around 900 by 1200 pixels on a new profile and fits smaller displays.
+First open and the compact preset target 900 by 1200 pixels and fit smaller displays at 3:4.
 Settings: customize hotkeys, close behavior, focus and window size.
 Getting started: a four-step introduction on first visible launch; replay it from Settings > Help.
 Tray right-click: open / pin / settings / exit. Exit before upgrading.

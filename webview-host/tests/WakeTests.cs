@@ -66,7 +66,7 @@ namespace DeepSeekFloat {
                 typeof(Form).GetMethod("OnResizeBegin",Flags).Invoke(window,new object[]{EventArgs.Empty});
                 var dragged=WakePlacement.Fit(new Rectangle(right.WorkingArea.Left+18,right.WorkingArea.Top+24,window.Width,window.Height),right.WorkingArea);window.Bounds=dragged;
                 typeof(Form).GetMethod("OnResizeEnd",Flags).Invoke(window,new object[]{EventArgs.Empty});Pump();check(window.Bounds==dragged,"queued DPI centering never overwrites a subsequent manual drag");
-                Call(window,"SwitchMode","compact");ShowAt(window,left);check(((WindowSettings)Field(window,"settings")).Mode=="compact"&&Centered(window,left),"compact mode survives an actual cross-screen wake");
+                Call(window,"SwitchMode","compact");ShowAt(window,left);check(((WindowSettings)Field(window,"settings")).Mode=="compact"&&Centered(window,left)&&window.Size==WindowModes.CompactSize(left.WorkingArea.Size),"compact mode fits the destination work area at 3:4 during cross-screen wake");
                 Call(window,"SwitchMode","reading");ShowAt(window,right);check(((WindowSettings)Field(window,"settings")).Mode=="reading"&&Centered(window,right),"reading mode survives an actual cross-screen wake");
                 if(Native.GetForegroundWindow()==window.Handle)check(window.ContainsFocus,"wake activates the isolated chat window and gives it keyboard focus");else Console.WriteLine("SKIP physical foreground focus: Windows denied foreground activation");
                 using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,window.ClientRectangle);image.Save(Path.Combine(root,"wake-native-window.png"));}
