@@ -1,28 +1,52 @@
 using System;
 using System.Threading.Tasks;
-using Microsoft.Web.WebView2.Core;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.WinForms;
 namespace DeepSeekFloat
 {
     internal static class ComposerFocus
     {
-        internal const string EditorScript=@"(()=>{
-if(!document.hasFocus())return 'not-active';
-const editors=Array.from(document.querySelectorAll('textarea,[contenteditable=true]')).filter(e=>!e.disabled&&!e.readOnly&&e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');
-if(editors.length!==1)return 'no-editor';
-editors[0].focus({preventScroll:true});return document.activeElement===editors[0]?'focused':'not-focused';})()";
-        internal const string Script="(location.origin==='https://chat.deepseek.com'?"+EditorScript+":'wrong-host')";
-        internal static async Task<string> TryFocusAsync(CoreWebView2 core,Func<bool> current, ChatClient client = null)
+        internal static readonly string Script = ScriptFor(ChatClient.DeepSeek);
+
+        internal static string ScriptFor(ChatClient client)
         {
-            if(core==null)return "loading";
+            return "(()=>{if(!("+client.OriginCheck+@")||window.top!==window)return 'wrong-host';
+if(!document.hasFocus())return 'not-active';
+const editors="+ComposerScripts.Editors(client)+@".filter(e=>!e.closest('[inert],[aria-hidden=true],[aria-disabled=true],[aria-readonly=true]')&&getComputedStyle(e).visibility!=='collapse');
+if(editors.length!==1)return 'no-editor';
+const editor=editors[0],active=document.activeElement;
+if(active===editor)return 'focused';
+if(active?.closest('input,textarea,select,[contenteditable=true],[contenteditable=plaintext-only]'))return 'occupied';
+editor.focus({preventScroll:true});
+return document.activeElement===editor?'focused':'not-focused';})()";
+        }
+
+        internal static async Task<string> TryFocusAsync(WebView2 view, ChatClient client, Func<bool> current)
+        {
             try {
-                string script = client==null||client==ChatClient.DeepSeek ? Script : "("+client.OriginCheck+"?"+EditorScript.Replace("'textarea,[contenteditable=true]'",PromptInserter.Json(client.EditorSelector))+":'wrong-host')";
-                for(int i=0;i<8;i++) {
-                    await Task.Delay(i==0?80:200);if(!current())return "cancelled";
-                    string result=(await core.ExecuteScriptAsync(script)).Trim('"');
-                    if(result=="focused"||result=="wrong-host"||result=="not-active")return result;
+                var core = view.CoreWebView2;
+                if (core == null) return "loading";
+                var owner = view.FindForm();
+                if (owner == null) return "cancelled";
+                string script = client == ChatClient.DeepSeek ? Script : ScriptFor(client);
+                string result = "not-active";
+                for (int i = 0; i < 8; i++) {
+                    await Task.Delay(i == 0 ? 80 : 200);
+                    if (!current() || owner.IsDisposed || !owner.IsHandleCreated || owner.WindowState == FormWindowState.Minimized ||
+                        view.IsDisposed || !view.Enabled || !view.Visible) return "cancelled";
+                    bool viewFocused = view.ContainsFocus;
+                    if (!viewFocused && owner.ActiveControl != view) return "cancelled";
+                    // WebView2 can briefly have no native keyboard focus while
+                    // the owner still has it selected as the active control.
+                    if (!viewFocused || Native.GetForegroundWindow() != owner.Handle) {
+                        result = "not-active";
+                        continue;
+                    }
+                    result = (await core.ExecuteScriptAsync(script)).Trim('"');
+                    if (result == "focused" || result == "wrong-host" || result == "occupied") return result;
                 }
-                return "no-editor";
-            }catch(Exception) { return "unavailable"; }
+                return result;
+            } catch (Exception) { return "unavailable"; }
         }
     }
 }

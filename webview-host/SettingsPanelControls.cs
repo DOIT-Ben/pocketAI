@@ -145,27 +145,6 @@ namespace DeepSeekFloat {
         }
         protected override void Dispose(bool disposing){if(disposing){hoverMotion.Dispose();pressMotion.Dispose();choiceMotion.Dispose();}base.Dispose(disposing);}
     }
-    // Text-field frame on a plain Panel base. ButtonBase paint paths proved
-    // unreliable for these frames on scaled screens (BUG-017), and the frame
-    // needs nothing a Button provides: one parent-colored surface and outline.
-    internal sealed class InputPanel : Panel {
-        private bool focused;
-        internal bool Accent{get{return focused;}set{focused=value;Invalidate();}}
-        internal InputPanel() {
-            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
-            BackColor=PanelTheme.Back;TabStop=false;
-        }
-        protected override void OnPaint(PaintEventArgs e) {
-            var g=e.Graphics;float scale=g.DpiX/96f;
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            g.Clear(Parent==null?PanelTheme.Back:Parent.BackColor);
-            using(var shape=PanelTheme.Rounded(new RectangleF(0,0,Width,Height),PanelTheme.ControlRadius*scale))
-            using(var brush=new SolidBrush(BackColor))g.FillPath(brush,shape);
-            float width=(Accent?2f:1f)*scale;
-            using(var shape=PanelTheme.Rounded(new RectangleF(width/2,width/2,Math.Max(1,Width-width),Math.Max(1,Height-width)),PanelTheme.ControlRadius*scale))
-            using(var pen=new Pen(Accent?PanelTheme.Accent:PanelTheme.InputBorder,width))g.DrawPath(pen,shape);
-        }
-    }
     internal sealed class PanelSwitch : Button {
         private bool value;
         private readonly UiMotion slide,hoverMotion,pressMotion;

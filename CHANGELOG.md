@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 — Shared input and focus behavior
+
+- Use the same field component for Settings, Feedback, and update notes. Hide placeholders when their editor receives focus so they cannot cover the caret.
+- Preserve selection when focus returns. Feedback uses Ctrl+Enter in both fields, and Enter adds a new line in the feedback body.
+- Share composer focus between the main window and Quick Answer. Focus the selected service’s composer when available and respect an active field elsewhere.
+- Give the DSH preview a visible text caret and keep the panel open during IME composition. [中文更新说明](docs/releases/1.2.4.md)
+
 ## 1.2.3 — Compact window size
 
 - Use the same 900 × 1200 pixel target for first open and the title bar's compact preset. Fit smaller work areas at 3:4.

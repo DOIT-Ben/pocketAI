@@ -202,7 +202,7 @@ namespace DeepSeekFloat
                 }
             } catch (IOException) { }
             pinned = Preferences.ReadBool("pin.json");TopMost = pinned;
-            Deactivate+=delegate{CloseOpenMenus();};
+            Deactivate+=delegate{focusVersion++;pendingComposerFocus=false;CloseOpenMenus();};
             menuDismissFilter=new MenuDismissFilter(this);
             Application.AddMessageFilter(menuDismissFilter);
             foregroundHandler=OnForegroundChanged;
@@ -908,10 +908,10 @@ namespace DeepSeekFloat
             UpdatePageActivity();
             health.pageFacts=null;health.composerFocus=null;
             PresentBrowserState(page);
+            RequestComposerFocus();
             if(!page.Initialized||recreateBrowser)await InitializeBrowser();
             else {ApplyWebProfileTheme(browser.CoreWebView2);await UpdateChatMode();}
             await ParkPage(previous);
-            if(!resourcesDisposed&&!quitting&&client==page.Client)RequestComposerFocus();
         }
         private async Task SwitchChatMode(string value) {
             if(ChatModes.Find(value).Id==settings.ChatMode)return;
@@ -1219,15 +1219,23 @@ return editors.some("+ComposerScripts.HasProtectedDraft(client)+@")?'dirty':'cle
         private void RequestComposerFocus()
         {
             focusVersion++;pendingComposerFocus=settings.FocusOnOpen;
-            if(pendingComposerFocus)FocusComposer(focusVersion);
+            if(!pendingComposerFocus||!IsComposerFocusCurrent(focusVersion))return;
+            if(Native.GetForegroundWindow()==Handle&&!browser.ContainsFocus)browser.Focus();
+            FocusComposer(focusVersion);
+        }
+        private bool IsComposerFocusCurrent(int version)
+        {
+            return !resourcesDisposed&&!quitting&&!ModalOpen&&settings.FocusOnOpen&&version==focusVersion&&
+                Visible&&IsHandleCreated;
         }
         private async void FocusComposer(int version)
         {
-            if(browser.CoreWebView2==null) { health.composerFocus="loading";return; }
-            health.composerFocus=await ComposerFocus.TryFocusAsync(browser.CoreWebView2,delegate {
-                return !resourcesDisposed&&!quitting&&!ModalOpen&&settings.FocusOnOpen&&version==focusVersion&&Visible&&WindowState!=FormWindowState.Minimized&&Native.GetForegroundWindow()==Handle;
-            },page.Client);
-            if(version==focusVersion)pendingComposerFocus=false;
+            if(!IsComposerFocusCurrent(version))return;
+            if(!page.Navigated||browser.CoreWebView2==null) { health.composerFocus="loading";return; }
+            string result=await ComposerFocus.TryFocusAsync(browser,page.Client,delegate { return IsComposerFocusCurrent(version); });
+            if(resourcesDisposed||quitting||version!=focusVersion)return;
+            pendingComposerFocus=false;
+            health.composerFocus=result;
             WriteHealth();
         }
         private ContextMenuStrip BuildMenu()

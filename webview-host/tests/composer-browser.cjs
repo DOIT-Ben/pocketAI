@@ -45,6 +45,23 @@ async function check(context, [client, origin, editor]) {
         const run = name => page.evaluate(source => (0, eval)(source), script(client, name));
         const rich = client === 'qianwen' || client === 'kimi';
 
+        await page.evaluate(() => {
+            const otherEditor = document.createElement('textarea');
+            otherEditor.id = 'unrelated-editor';
+            otherEditor.value = '网页上的独立字段';
+            document.body.append(otherEditor);
+        });
+        assert.equal(await run('focus'), 'focused', client + ' can focus the composer beside unrelated editors');
+        assert.equal(await composer.first().evaluate(e => document.activeElement === e), true);
+        const unrelated = page.locator('#unrelated-editor');
+        await unrelated.focus();
+        assert.equal(await run('focus'), 'occupied', client + ' respects an already active unrelated editor');
+        assert.equal(await unrelated.evaluate(e => document.activeElement === e && e.value === '网页上的独立字段'), true);
+        await composer.first().evaluate(e => { e.inert = true; });
+        assert.equal(await run('focus'), 'no-editor', client + ' ignores the unavailable composer even beside another editor');
+        await composer.first().evaluate(e => { e.inert = false; });
+        await unrelated.evaluate(e => { e.blur(); e.remove(); });
+
         if (client === 'qianwen') {
             await composer.evaluate(e => {
                 e.innerHTML = '<div data-slate-node="element"><span data-slate-zero-width="n">\ufeff</span>' +
@@ -68,6 +85,12 @@ async function check(context, [client, origin, editor]) {
                 e.setSelectionRange(1, 3, 'backward');
             }
         }, rich);
+        const selection = () => composer.evaluate((e, isRich) => isRich
+            ? [getSelection().anchorOffset, getSelection().focusOffset]
+            : [e.selectionStart, e.selectionEnd, e.selectionDirection], rich);
+        const selected = await selection();
+        assert.equal(await run('focus'), 'focused', client + ' refocusing an active composer succeeds');
+        assert.deepEqual(await selection(), selected, client + ' focusing preserves the backward selection');
         assert.equal(await run('translate'), 'ready', client + ' apply mode');
         assert.match((await run('draft')).text, /^【当前模式：翻译模式】/u);
         assert.equal(await run('explain'), 'ready', client + ' replace owned prefix');
@@ -118,7 +141,7 @@ async function check(context, [client, origin, editor]) {
         assert.equal(await run('new'), 'opened');
         assert.equal(await page.evaluate(() => newChats), 1, client + ' invokes only its new-chat action');
         assert.equal(await page.evaluate(() => sent), 0, client + ' no automatic send');
-        console.log('PASS ' + client + ': draft, modes, transfer, caret insertion, screenshot and new chat in Chromium');
+        console.log('PASS ' + client + ': focus, draft, modes, transfer, caret insertion, screenshot and new chat in Chromium');
     } finally {
         await page.close();
     }

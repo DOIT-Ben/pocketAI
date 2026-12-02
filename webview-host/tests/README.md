@@ -122,8 +122,8 @@ v1.0.17 发布前在临时源码副本禁用 `WM_DPICHANGED` 处理分支，确�
 pwsh -NoProfile -File .\webview-host\tests\run-tests.ps1 -InputFocusOnly -OutputDirectory <本次证据目录>
 ```
 
-普通／高 DPI 两套运行六个普通字段和两个快捷键字段，覆盖浅深主题、三档几何、首次聚焦、主动选区、失焦样式、Tab／Esc、校验失败、发送失败和设置隐藏恢复。夹具使用隔离偏好，不发送全局组合键或真实反馈。该专项也随完整原生入口运行；CI 的无桌面核心检查与本地原生结果分开记录。
+普通／高 DPI 两套运行覆盖浅深主题、三档几何、首次聚焦、主动选区、失焦样式、Tab／Esc、校验失败、发送失败和设置隐藏恢复。反馈空框专项核对 Windows 原生光标属于编辑器且占位提示已移开，更新说明另由 `run-update-ui-tests.ps1` 验证。夹具使用隔离偏好，不发送全局组合键或真实反馈。该专项也随完整原生入口运行；CI 的无桌面核心检查与本地原生结果分开记录。
 
 ## 无头编辑器回归
 
-运行 `run-tests.ps1 -CoreOnly` 可验证偏好迁移、剪贴板竞态和生成脚本。加入 `-ComposerBrowser -ChromiumPath <Chromium 或 Edge 可执行文件>` 会额外运行四家输入框的隔离 Chromium 样例。该选项需要 Node.js 能加载 `playwright`。样例拦截官网导航，使用临时浏览器资料。省略 `ChromiumPath` 时使用 Playwright 安装的 Chromium。
+运行 `run-tests.ps1 -CoreOnly` 可验证偏好迁移、剪贴板竞态和生成脚本。加入 `-ComposerBrowser -ChromiumPath <Chromium 或 Edge 可执行文件>` 会额外运行四家输入框的隔离 Chromium 样例，覆盖相邻编辑框、已有焦点、不可用输入和反向选区。该选项需要 Node.js 能加载 `playwright`。样例拦截官网导航，使用临时浏览器资料。省略 `ChromiumPath` 时使用 Playwright 安装的 Chromium。

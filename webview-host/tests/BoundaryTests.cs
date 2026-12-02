@@ -252,6 +252,7 @@ namespace DeepSeekFloat {
      &&ChatClient.DeepSeek.Continuation("https://chat.deepseek.com.evil.test/a/chat/s/123")==null
      &&ChatClient.DeepSeek.Continuation("https://chat.deepseek.com/")==null,"quick continuation admits only a pinned conversation path");
    foreach(var client in ChatClient.All) {
+    Export("composer-"+client.Id+"-focus.json",ComposerFocus.ScriptFor(client));
     Export("composer-"+client.Id+"-draft.json",ComposerScripts.DraftScript(client));
     Export("composer-"+client.Id+"-image-watch.json",ComposerScripts.WatchNativeImagePaste(client,"fixture-token"));
     Export("composer-"+client.Id+"-image-state.json",ComposerScripts.NativeImagePasteState(client,"fixture-token"));

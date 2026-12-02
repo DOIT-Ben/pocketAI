@@ -25,6 +25,13 @@ internal static class SettingsTests {
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PrintWindow(IntPtr handle,IntPtr dc,uint flags);
  [System.Runtime.InteropServices.DllImport("gdi32.dll")] static extern int GetBitmapBits(IntPtr bitmap,int size,byte[] bits);
  [System.Runtime.InteropServices.DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process,int flag);
+ [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+ private struct GuiThreadInfo {
+  internal int Size,Flags;
+  internal IntPtr Active,Focus,Capture,MenuOwner,MoveSize,Caret;
+  internal Native.RECT CaretBounds;
+ }
+ [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread,ref GuiThreadInfo info);
  static int passed;
  static bool isolatedDesktop;
  static void Check(bool value,string name) { if(!value)throw new Exception(name);passed++;Console.WriteLine("PASS "+name); }
@@ -479,18 +486,25 @@ internal static class SettingsTests {
    System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
    var text=(TextBox)Field(dialog,"body");var send=(PanelButton)Field(dialog,"send");
    var contactBox=(TextBox)Field(dialog,"contact");var chips=(PanelButton[])Field(dialog,"chips");
-   var hint=(Label)Field(dialog,"bodyHint");
+   var hint=text.Parent.Controls.OfType<Label>().Single();
+   var contactPlaceholder=contactBox.Parent.Controls.OfType<Label>().Single();
+   Check(text.Focused&&!hint.Visible,"initial feedback focus exposes an empty editor");
+   ((Control)Field(dialog,"close")).Focus();
    Check(hint.Parent.GetChildAtPoint(new Point(hint.Left+2,hint.Top+2))==hint,"empty feedback placeholder is above the native edit control");
-   var contactPlaceholder=(Label)Field(dialog,"contactHint");
    Check(contactPlaceholder.Parent.GetChildAtPoint(new Point(contactPlaceholder.Left+2,contactPlaceholder.Top+2))==contactPlaceholder,"empty contact placeholder is above the native edit control");
+   typeof(Control).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(hint,new object[]{EventArgs.Empty});
+   Check(text.Focused&&!hint.Visible,"clicking the placeholder hands the field to the native editor");
    Check(chips[0].Chosen&&chips.Count(chip=>chip.Chosen)==1,"feedback has one clear default category");
    Click(chips[0]);Check(chips[0].Chosen,"clicking selected category keeps a selection");
    Check(((Label)Field(dialog,"bodyLabel")).Visible&&((Label)Field(dialog,"contactLabel")).Visible,"feedback field labels remain visible outside the placeholders");
    text.Focus();Check(((InputPanel)Field(dialog,"bodyFrame")).Accent,"feedback body focus lights its shared input outline");
    contactBox.Focus();Check(((InputPanel)Field(dialog,"contactFrame")).Accent&&!((InputPanel)Field(dialog,"bodyFrame")).Accent,"contact focus moves the outline to exactly one field");
-   Check(!send.Enabled&&((Label)Field(dialog,"bodyHint")).Visible&&((Label)Field(dialog,"counter")).Text=="0 / 1000","empty feedback explains its content and length limit without enabling send");
+   Check(!send.Enabled&&hint.Visible&&!contactPlaceholder.Visible&&((Label)Field(dialog,"counter")).Text=="0 / 1000","only the blurred empty field shows its placeholder");
    text.Text="希望支持深色模式";
-   Check(send.Enabled&&!((Label)Field(dialog,"bodyHint")).Visible&&((Label)Field(dialog,"counter")).Text==text.Text.Length+" / 1000","typing replaces the placeholder and updates the visible counter");
+   Check(send.Enabled&&!hint.Visible&&((Label)Field(dialog,"counter")).Text==text.Text.Length+" / 1000","typing replaces the placeholder and updates the visible counter");
+   contactBox.Focus();
+   Native.PostMessage(contactBox.Handle,0x100,new IntPtr(13),IntPtr.Zero);Pump(25);
+   Check(send.Enabled&&captured==null,"plain Enter in the contact field does not submit feedback");
    text.Text=new string('很',900);
    Check(((Label)Field(dialog,"counter")).Text.Contains("1000"),"counter appears near the limit");
    text.Text="希望支持深色模式";
@@ -534,8 +548,10 @@ internal static class SettingsTests {
    System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
    var issueLink=(LinkLabel)Field(dialog,"issueLink");
    Check(!issueLink.Visible,"the issue link stays hidden before any failure");
-   ((TextBox)Field(dialog,"body")).Text="测试反馈";
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="发送反馈"));
+   var editor=(TextBox)Field(dialog,"body");editor.Text="测试反馈";
+   var contact=(TextBox)Field(dialog,"contact");contact.Focus();
+   var key=Message.Create(contact.Handle,0x100,new IntPtr(13),IntPtr.Zero);
+   Check((bool)typeof(Control).GetMethod("ProcessCmdKey",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(contact,new object[]{key,Keys.Control|Keys.Enter}),"Ctrl+Enter reaches the feedback submit action from the contact field");
    for(int i=0;i<60&&dialog.Visible&&!((Label)Field(dialog,"status")).Text.Contains("失败");i++){Application.DoEvents();System.Threading.Thread.Sleep(10);}
    Check(dialog.Visible&&((Label)Field(dialog,"status")).Text.Contains("失败")&&issueLink.Visible&&((PanelButton)Field(dialog,"send")).Enabled,"failed feedback keeps the reason inline and offers the issue link");
    Native.PostMessage(dialog.Handle,0x100,new IntPtr(27),IntPtr.Zero);Application.DoEvents(); // VK_ESCAPE via KeyPreview
@@ -555,7 +571,8 @@ internal static class SettingsTests {
      Check(parent.ClientRectangle.Contains(bodyFrame.Bounds)&&parent.ClientRectangle.Contains(contactFrame.Bounds)&&parent.ClientRectangle.Contains(send.Bounds),"feedback fields and submit remain inside the window: "+sample);
      Check(bodyFrame.ClientRectangle.Contains(body.Bounds)&&contactFrame.ClientRectangle.Contains(contact.Bounds),"feedback text stays inside its single outline: "+sample);
      Check(body.BackColor==PanelTheme.Back&&contact.BackColor==PanelTheme.Back,"feedback inputs share the selected page theme: "+sample);
-     foreach(var field in new[]{body,contact}){var hint=(Label)Field(dialog,field==body?"bodyHint":"contactHint");Check(hint.Parent.GetChildAtPoint(new Point(hint.Left+2,hint.Top+2))==hint,"feedback placeholder is actually above the textbox: "+sample);}
+     ((Control)Field(dialog,"close")).Focus();
+     foreach(var field in new[]{body,contact}){var hint=field.Parent.Controls.OfType<Label>().Single();Check(hint.Parent.GetChildAtPoint(new Point(hint.Left+2,hint.Top+2))==hint,"blurred feedback placeholder is actually above the textbox: "+sample);}
      FeedbackScreenshot(dialog,Path.Combine(directory,"feedback-empty-"+sample+".png"));
      body.Text="打开设置后，希望仍能用快捷键收起窗口。";body.Focus();FeedbackScreenshot(dialog,Path.Combine(directory,"feedback-focused-"+sample+".png"));
      System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
@@ -700,6 +717,16 @@ internal static class SettingsTests {
     using(var dialog=new FeedbackDialog(json=>"isolated")) {
      dialog.Show();Pump(10);dialog.ApplyDpi(dpi,new Rectangle(dialog.Location,new Size((int)(420*dpi),(int)(408*dpi))));
      var body=(TextBox)Field(dialog,"body");var contact=(TextBox)Field(dialog,"contact");var away=(Control)Field(dialog,"close");
+     foreach(var field in new[]{body,contact}) {
+      field.Clear();field.Focus();Pump(10);
+      var hint=field.Parent.Controls.OfType<Label>().Single();
+      var caretArea=new Point(hint.Left+2,hint.Top+2);
+      Check(field.Focused&&!hint.Visible&&field.Parent.GetChildAtPoint(caretArea,GetChildAtPointSkip.Invisible)==field,"focused empty feedback exposes the native caret area: "+field.AccessibleName+" "+sample);
+      var info=new GuiThreadInfo{Size=System.Runtime.InteropServices.Marshal.SizeOf(typeof(GuiThreadInfo))};
+      uint pid;uint thread=Native.GetWindowThreadProcessId(field.Handle,out pid);
+      Check(GetGUIThreadInfo(thread,ref info)&&info.Caret==field.Handle&&info.CaretBounds.bottom>info.CaretBounds.top,"Windows owns an actual caret in the empty field: "+field.AccessibleName+" "+sample);
+     }
+     contact.Text="fixture@example.invalid";
      body.Text="feedback fixture";verify(contact,away,"remembered contact ");verify(body,away,"feedback body ");
      body.Focus();dialog.SelectNextControl(body,true,true,true,true);Check(contact.Focused,"Tab moves feedback body to contact: "+sample);
      body.Focus();body.Select(1,3);System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());Click((Button)Field(dialog,"send"));
@@ -892,7 +919,10 @@ internal static class SettingsTests {
    Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);var saving=window.OwnedForms.OfType<SettingsDialog>().Single();
    SelectSettingsTab(saving,"快捷键");
    var replacement=(HotkeyBox)Field(saving,"toggle");replacement.Focus();PressKey(replacement,(Keys)K(Keys.F22));((ChromeButton)Field(saving,"close")).Focus();Pump(30);Click((Button)Field(saving,"save"));Pump(30);
-   Check(saving.Visible&&bindings.ToggleKeys==K(Keys.F22)&&bindings.ToggleRegistered&&!bindings.CaptureRegistered&&WindowSettings.Load().ToggleKeys==K(Keys.F22),"successful save commits the shortcut and retains the settings session registration scope");
+   int savedToggle=WindowSettings.Load().ToggleKeys;
+   Check(saving.Visible&&bindings.ToggleKeys==K(Keys.F22)&&bindings.ToggleRegistered&&!bindings.CaptureRegistered&&savedToggle==K(Keys.F22),
+    "successful save commits the shortcut and retains the settings session registration scope: visible="+saving.Visible+" selected="+replacement.Combination+
+    " bindings="+bindings.ToggleKeys+"/"+bindings.ToggleRegistered+"/"+bindings.CaptureRegistered+" saved="+savedToggle+" error="+((Label)Field(saving,"error")).Text);
    saving.Close();Pump(30);
    Check(saving.IsDisposed&&bindings.ToggleRegistered&&bindings.CaptureRegistered,"closing after save restores all saved shortcuts");
    Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);var exiting=window.OwnedForms.OfType<SettingsDialog>().Single();
@@ -914,11 +944,13 @@ internal static class SettingsTests {
    foreach(var theme in new[]{UiTheme.Light,UiTheme.Dark}) {
     PanelTheme.SetMode(theme);string prefix=Path.Combine(directory,"surface-"+theme+"-");
     var preferences=WindowSettings.Defaults();preferences.Theme=theme==UiTheme.Dark?"dark":"light";preferences.Save();
-    using(var input=new InputPanel {Size=new Size(240,60),BackColor=PanelTheme.Back})using(var bitmap=new Bitmap(240,60)) {
+    using(var form=new Form())using(var editor=new EditorTextBox())using(var away=new PanelButton("close"))
+    using(var input=new InputPanel(editor,1f) {Size=new Size(240,60)})using(var bitmap=new Bitmap(240,60)) {
+     form.Controls.AddRange(new Control[]{input,away});form.Show();away.Focus();
      var sides=new[]{new Point(0,30),new Point(235,30),new Point(120,0),new Point(120,55)};
      input.DrawToBitmap(bitmap,input.ClientRectangle);
      Check(sides.All(point=>Enumerable.Range(0,5).Any(offset=>bitmap.GetPixel(point.X+(point.X==0||point.X==235?offset:0),point.Y+(point.Y==0||point.Y==55?offset:0)).ToArgb()!=PanelTheme.Back.ToArgb())),"resting input has four visible boundaries: "+theme);
-     input.Accent=true;input.DrawToBitmap(bitmap,input.ClientRectangle);
+     editor.Focus();input.DrawToBitmap(bitmap,input.ClientRectangle);
      Check(sides.All(point=>Enumerable.Range(0,5).Any(offset=>{var pixel=bitmap.GetPixel(point.X+(point.X==0||point.X==235?offset:0),point.Y+(point.Y==0||point.Y==55?offset:0));return pixel.B>pixel.R+40&&pixel.B>pixel.G+40;})),"focused input shows one blue outline on every edge: "+theme);
      bitmap.Save(prefix+"input-focused.png");
     }

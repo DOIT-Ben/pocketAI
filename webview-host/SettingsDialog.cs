@@ -41,10 +41,10 @@ namespace DeepSeekFloat {
         private readonly PanelButton addMode=new PanelButton("填入示例") {Ghost=true};
         private readonly PanelButton saveModeEntry=new PanelButton("保存到列表");
         private readonly PanelButton resetMode=new PanelButton("恢复默认") {Ghost=true};
-        private readonly TextBox commandName=new EditorTextBox {BorderStyle=BorderStyle.None};
-        private readonly TextBox commandBody=new EditorTextBox {BorderStyle=BorderStyle.None,Multiline=true};
-        private readonly TextBox modeName=new EditorTextBox {BorderStyle=BorderStyle.None};
-        private readonly TextBox modeBody=new EditorTextBox {BorderStyle=BorderStyle.None,Multiline=true};
+        private readonly EditorTextBox commandName=new EditorTextBox {AccessibleName="指令名称"};
+        private readonly EditorTextBox commandBody=new EditorTextBox {AccessibleName="指令提示词",Multiline=true};
+        private readonly EditorTextBox modeName=new EditorTextBox {AccessibleName="模式名称"};
+        private readonly EditorTextBox modeBody=new EditorTextBox {AccessibleName="模式提示词",Multiline=true};
         private readonly Label nameError=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Error};
         private readonly Label instructionError=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Error};
         private readonly Label modeNameError=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Error};
@@ -204,7 +204,7 @@ namespace DeepSeekFloat {
             addCommand.Click+=delegate{
                 editing=null;var example=Examples[exampleIndex++%Examples.Length];
                 commandName.Text=example[0];commandBody.Text=example[1];
-                editorDirty=true;ClearFieldErrors();FocusEditor(commandName);
+                editorDirty=true;ClearFieldErrors();commandName.FocusAtEnd();
             };
             saveEntry.Click+=delegate{SaveEntry();};
             commandName.TextChanged+=delegate{editorDirty=true;ClearSavedMessage();};
@@ -212,13 +212,13 @@ namespace DeepSeekFloat {
             tips.SetToolTip(addCommand,"用示例预填下面的表单");
             tips.SetToolTip(saveEntry,"校验并加入上面的列表；点右下「保存指令」才写入文件生效");
         }
-        private void BuildEditorCard(Panel page,int y,TextBox name,TextBox body,Label nameError,Label bodyError,string bodyLabelText,string formTitle) {
+        private void BuildEditorCard(Panel page,int y,EditorTextBox name,EditorTextBox body,Label nameError,Label bodyError,string bodyLabelText,string formTitle) {
             LabelAt(page,formTitle,0,y-24,420,20,PanelTheme.BodySize,true);
             LabelAt(page,"名称",0,y,420,18,PanelTheme.BodySize,false);
-            InputWell(page,name,0,y+22,420,PanelTheme.CompactInputHeight,false);
+            Place(page,new InputPanel(name,scale),0,y+22,420,PanelTheme.CompactInputHeight);
             Place(page,nameError,0,y+58,420,16);
             LabelAt(page,bodyLabelText,0,y+78,420,18,PanelTheme.BodySize,false);
-            InputWell(page,body,0,y+100,420,88,true);
+            Place(page,new InputPanel(body,scale),0,y+100,420,88);
             Place(page,bodyError,0,y+190,420,16);
         }
         private void BuildEditorActions(Panel page,int y,params PanelButton[] buttons) {
@@ -230,21 +230,6 @@ namespace DeepSeekFloat {
                 for(int index=0;index<buttons.Length;index++)buttons[index].SetBounds(index*(width+gap),0,width,actions.ClientSize.Height);
             };
             actions.Resize+=delegate{arrange();};arrange();
-        }
-        // One input field: parent surface, click-to-focus, one accent outline
-        // while focused. Read-only boxes still focus so their text stays
-        // copyable.
-        private InputPanel InputWell(Control parent,TextBox box,int x,int y,int w,int h,bool multiline) {
-            var frame=new InputPanel {TabStop=false,BackColor=parent.BackColor};Place(parent,frame,x,y,w,h);
-            box.Font=PanelTheme.CompactFont();box.BackColor=parent.BackColor;box.ForeColor=PanelTheme.Ink;frame.Controls.Add(box);
-            Action arrange=multiline
-                ?(Action)delegate{box.SetBounds(S(8),S(6),Math.Max(1,frame.Width-S(16)),Math.Max(1,frame.Height-S(12)));}
-                :delegate{box.SetBounds(S(8),Math.Max(0,(frame.Height-box.PreferredHeight)/2),Math.Max(1,frame.Width-S(16)),box.PreferredHeight);};
-            frame.Resize+=delegate{arrange();};arrange();
-            frame.Click+=delegate{box.Focus();};
-            box.Enter+=delegate{frame.Accent=true;};
-            box.Leave+=delegate{frame.Accent=false;};
-            return frame;
         }
         private void RenderCommandList() {
             if(commandList==null)return;
@@ -259,7 +244,7 @@ namespace DeepSeekFloat {
             foreach(var item in draft) {
                 var captured=item;
                 var label=RowLabel(captured.Name,width);commandList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(120),S(24));
-                RowAction(commandList,"编辑",width-S(108),y,delegate{editing=captured;commandName.Text=captured.Name;commandBody.Text=captured.Instruction;editorDirty=false;ClearFieldErrors();FocusEditor(commandName);});
+                RowAction(commandList,"编辑",width-S(108),y,delegate{editing=captured;commandName.Text=captured.Name;commandBody.Text=captured.Instruction;editorDirty=false;ClearFieldErrors();commandName.FocusAtEnd();});
                 RowAction(commandList,"删除",width-S(54),y,delegate{draft.Remove(captured);commandsDirty=true;ClearSavedMessage();if(editing==captured){editing=null;ClearEditor();}RenderCommandList();});
                 y+=S(30);
             }
@@ -352,12 +337,11 @@ namespace DeepSeekFloat {
             Place(modesPage,modeList,0,22,420,196);modeList.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             modeList.Resize+=delegate{RenderModeList();};
             BuildEditorCard(modesPage,248,modeName,modeBody,modeNameError,modeInstructionError,"提示词","新增或编辑模式");
-            modeName.AccessibleName="模式名称";modeBody.AccessibleName="模式提示词";
             BuildEditorActions(modesPage,462,addMode,saveModeEntry,resetMode);
             addMode.Click+=delegate{
                 editingModeId=null;editingModeCustom=true;
                 modeName.ReadOnly=false;modeName.Text="我的模式";modeBody.Text="请把下面的内容改写成口语化的中文，保留原意和所有事实，语气自然。";
-                modeEditorDirty=true;ClearModeFieldErrors();UpdateModeEditorState();FocusEditor(modeName);
+                modeEditorDirty=true;ClearModeFieldErrors();UpdateModeEditorState();modeName.FocusAtEnd();
             };
             saveModeEntry.Click+=delegate{SaveModeEntry();};
             resetMode.Click+=delegate{
@@ -432,19 +416,18 @@ namespace DeepSeekFloat {
         }
         // Loading an editor must not leave WinForms first-focus select-all active.
         // Apply after Focus; explicit mouse selection and Ctrl+A remain native.
-        private static void FocusEditor(TextBox editor){editor.Focus();editor.Select(editor.TextLength,0);}
         private void EditBuiltinMode(string id) {
             editingModeId=id;editingModeCustom=false;
             var builtin=ChatModes.All.First(m=>m.Id==id);
             string instruction;
             modeName.ReadOnly=true;modeName.Text=builtin.Name;
             modeBody.Text=modeDraft.Overrides.TryGetValue(id,out instruction)?instruction:builtin.Instruction;
-            modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();FocusEditor(modeBody);
+            modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();modeBody.FocusAtEnd();
         }
         private void EditCustomMode(CustomChatMode item) {
             editingModeId=item.Id;editingModeCustom=true;
             modeName.ReadOnly=false;modeName.Text=item.Name;modeBody.Text=item.Instruction;
-            modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();FocusEditor(modeName);
+            modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();modeName.FocusAtEnd();
         }
         private void UpdateModeEditorState() {
             // A locked builtin name keeps the shared outline and reads muted.
@@ -713,11 +696,10 @@ namespace DeepSeekFloat {
         }
         private void KeyRow(Control parent,string label,HotkeyBox box,int y) {
             LabelAt(parent,label,0,y,112,34,PanelTheme.BodySize,false);
-            var keyFrame=new InputPanel {TabStop=false,BackColor=parent.BackColor};parent.Controls.Add(keyFrame);keyFrame.Cursor=Cursors.Hand;
-            box.Font=PanelTheme.CompactFont();box.TextAlign=HorizontalAlignment.Left;box.BackColor=parent.BackColor;keyFrame.Controls.Add(box);keyFrame.Click+=delegate{box.Focus();box.BeginCapture();};
-            Action arrange=delegate{keyFrame.SetBounds(S(124),S(y),Math.Max(1,parent.ClientSize.Width-S(124)),S(34));box.SetBounds(S(12),Math.Max(0,(keyFrame.Height-box.PreferredHeight)/2),Math.Max(1,keyFrame.Width-S(24)),box.PreferredHeight);};
+            var keyFrame=new InputPanel(box,scale,horizontalInset:12) {Cursor=Cursors.Hand};parent.Controls.Add(keyFrame);
+            keyFrame.Click+=delegate{box.BeginCapture();};
+            Action arrange=delegate{keyFrame.SetBounds(S(124),S(y),Math.Max(1,parent.ClientSize.Width-S(124)),S(34));};
             parent.Resize+=delegate{arrange();};arrange();
-            box.Enter+=delegate{keyFrame.Accent=true;};box.Leave+=delegate{keyFrame.Accent=false;};
         }
         private Panel GeneralSection(Panel page,string title,int y,int height) {
             var section=new Panel {BackColor=PanelTheme.Back,TabStop=false};Place(page,section,0,y,420,height);

@@ -90,15 +90,15 @@ var ReflexClient = (() => {
 .reflex-control .reflex-close:hover:not(:disabled){background:var(--reflex-close-hover);color:var(--reflex-ink)}.reflex-control .reflex-close:active:not(:disabled){background:var(--reflex-close-pressed)}
 .reflex-panel p,.reflex-panel label,.reflex-panel [role=status]{font-size:var(--reflex-caption-size);line-height:1.6;color:color-mix(in srgb,currentColor 80%,transparent)}
 .reflex-panel p{margin:4px 0 8px}.reflex-panel label{display:block;margin:8px 0 4px}
-.reflex-panel select,.reflex-panel textarea{display:block;width:100%;margin-top:4px;padding:8px;background:transparent;color:var(--text-primary,var(--reflex-ink));font-size:var(--reflex-body-size);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--reflex-control-radius);line-height:1.6;transition:border-color var(--reflex-hover-duration) ease}
+.reflex-control .reflex-panel :is(select,textarea){display:block;width:100%;margin-top:4px;padding:8px;background:transparent;color:var(--text-primary,var(--reflex-ink));caret-color:currentColor;font-size:var(--reflex-body-size);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--reflex-control-radius);line-height:1.6;transition:border-color var(--reflex-hover-duration) ease}
 .reflex-panel select{min-height:var(--reflex-input-height)}.reflex-panel select:disabled{color:var(--reflex-muted)}
-.reflex-panel select:focus-visible,.reflex-panel textarea:focus-visible{border-color:var(--reflex-accent);outline:1px solid var(--reflex-accent);outline-offset:-2px;box-shadow:none}
+.reflex-control .reflex-panel :is(select,textarea):focus{border-color:var(--reflex-accent);outline:1px solid var(--reflex-accent);outline-offset:-2px;box-shadow:none}
 .reflex-actions{margin-top:8px}.reflex-actions.reflex-phase{margin-top:16px}.reflex-panel .reflex-primary{background:var(--reflex-accent);color:white;font-weight:600}
 .reflex-panel .reflex-primary:hover:not(:disabled){background:var(--reflex-accent-hover)}.reflex-panel .reflex-primary:active:not(:disabled){background:var(--reflex-accent-pressed)}
 .reflex-panel .reflex-primary:disabled{background:var(--reflex-surface);color:var(--reflex-muted);border-color:var(--reflex-border)}
 .reflex-panel textarea{resize:vertical;min-height:96px;max-height:220px}
 .reflex-panel [role=status]{margin-top:12px;overflow-wrap:anywhere}.reflex-panel [role=status]:empty{display:none}
-@media(prefers-reduced-motion:reduce){.reflex-control button,.reflex-panel select,.reflex-panel textarea{transition:none}.reflex-control button:active:not(:disabled){transform:none}}
+@media(prefers-reduced-motion:reduce){.reflex-control button,.reflex-control .reflex-panel :is(select,textarea){transition:none}.reflex-control button:active:not(:disabled){transform:none}}
 `;
 
   // src/client.js
@@ -263,16 +263,26 @@ var ReflexClient = (() => {
     }, [open]);
     import_react.default.useEffect(() => {
       if (!open) return;
-      container.current?.querySelector("select")?.focus();
+      (panel.current?.querySelector("select:enabled") ?? panel.current?.querySelector(".reflex-close"))?.focus({ preventScroll: true });
       const outside = (event) => {
         if (!container.current?.contains(event.target)) setOpen(false);
       };
       document.addEventListener("pointerdown", outside);
-      return () => document.removeEventListener("pointerdown", outside);
+      document.addEventListener("focusin", outside);
+      return () => {
+        document.removeEventListener("pointerdown", outside);
+        document.removeEventListener("focusin", outside);
+      };
     }, [open]);
     function dismiss() {
       setOpen(false);
-      trigger.current?.focus();
+      trigger.current?.focus({ preventScroll: true });
+    }
+    function handleKeyDown(event) {
+      if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismiss();
     }
     const supported = input && typeof input.draft === "string" && Number.isSafeInteger(input.draftRev) && (typeof inputActions?.insertText === "function" || typeof inputActions?.setDraft === "function");
     const idle = supported && input.phase === "plain";
@@ -436,17 +446,12 @@ var ReflexClient = (() => {
     const canFill = supported && canApply(pending, sessionId, input) && !!preview.trim() && preview.length <= MAX_TEXT;
     return h(
       "div",
-      { className: "reflex-control", ref: container },
+      { className: "reflex-control", ref: container, onKeyDown: handleKeyDown },
       h("style", null, css),
       h("button", { type: "button", className: "reflex-trigger", ref: trigger, title: t("title"), "aria-expanded": open, "aria-label": t("title"), onClick: () => setOpen(!open) }, t("label"), " \u25BE"),
       open && h(
         "section",
-        { className: "reflex-panel", popover: "manual", ref: panel, style: placement, "aria-label": t("title"), onKeyDown: (event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            dismiss();
-          }
-        } },
+        { className: "reflex-panel", popover: "manual", ref: panel, style: placement, "aria-label": t("title") },
         h("div", { className: "reflex-head" }, h("strong", null, t("title")), h("button", { type: "button", className: "reflex-close", "aria-label": t("close"), title: t("close"), onClick: dismiss }, "\xD7")),
         h("p", null, t(pending ? "helpReturn" : "help")),
         h("label", null, t("mode"), h("select", { value: modeId, disabled: busy, onChange: (event) => setMode(event.target.value) }, modes.map((m) => h("option", { key: m.id, value: m.id }, t(m.id))))),

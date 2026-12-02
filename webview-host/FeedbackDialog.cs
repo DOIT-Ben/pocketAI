@@ -13,12 +13,9 @@ namespace DeepSeekFloat {
         internal const int MaxChars=1000;
         internal const int ContactMaxChars=100;
         internal static readonly string[] Categories={"问题","建议","其他"};
-        private readonly TextBox body=new EditorTextBox {BorderStyle=BorderStyle.None,Multiline=true,BackColor=PanelTheme.Back,ForeColor=PanelTheme.Ink};
-        private readonly Label bodyHint=new Label {AutoSize=false,BackColor=Color.Transparent,Cursor=Cursors.IBeam};
-        private readonly TextBox contact=new EditorTextBox {BorderStyle=BorderStyle.None,BackColor=PanelTheme.Back,ForeColor=PanelTheme.Ink};
-        private readonly Label contactHint=new Label {AutoSize=false,BackColor=Color.Transparent,Cursor=Cursors.IBeam};
-        private readonly InputPanel bodyFrame=new InputPanel {TabStop=false,BackColor=PanelTheme.Back};
-        private readonly InputPanel contactFrame=new InputPanel {TabStop=false,BackColor=PanelTheme.Back};
+        private readonly EditorTextBox body=new EditorTextBox {Multiline=true,AcceptsReturn=true,MaxLength=MaxChars,AccessibleName="反馈内容"};
+        private readonly EditorTextBox contact=new EditorTextBox {MaxLength=ContactMaxChars,AccessibleName="联系方式（选填）"};
+        private readonly InputPanel bodyFrame,contactFrame;
         private readonly PanelButton send=new PanelButton("发送反馈") {Primary=true};
         private readonly PanelButton[] chips;
         private readonly AnnouncingLabel status=new AnnouncingLabel();
@@ -52,20 +49,8 @@ namespace DeepSeekFloat {
             privacy.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);privacy.ForeColor=PanelTheme.Muted;
             foreach(var label in new[]{categoryLabel,bodyLabel,contactLabel})label.Font=PanelTheme.CompactFont();
             keyboardHint.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);keyboardHint.ForeColor=PanelTheme.Muted;
-            body.Font=PanelTheme.CompactFont();body.MaxLength=MaxChars;body.AcceptsReturn=true;body.AccessibleName="反馈内容";
-            bodyHint.Text="请描述遇到的情况、操作步骤与预期结果…";bodyHint.Font=PanelTheme.CompactFont();bodyHint.ForeColor=PanelTheme.Muted;bodyHint.BackColor=PanelTheme.Back;bodyHint.AccessibleName="反馈内容提示";
-            bodyHint.Click+=delegate{body.Focus();};
-            contact.Font=PanelTheme.CompactFont();contact.MaxLength=ContactMaxChars;contact.AccessibleName="联系方式（选填）";
-            contactHint.Text="QQ 或邮箱，方便我们回复你";contactHint.Font=PanelTheme.CompactFont();contactHint.ForeColor=PanelTheme.Muted;contactHint.BackColor=PanelTheme.Back;
-            contactHint.Click+=delegate{contact.Focus();};
-            bodyFrame.Controls.Add(body);bodyFrame.Controls.Add(bodyHint);
-            contactFrame.Controls.Add(contact);contactFrame.Controls.Add(contactHint);
-            // Native TextBox HWNDs otherwise cover these labels even though
-            // DrawToBitmap still appears to show the placeholders.
-            bodyHint.BringToFront();contactHint.BringToFront();
-            body.Enter+=delegate{bodyFrame.Accent=true;};body.Leave+=delegate{bodyFrame.Accent=false;};
-            contact.Enter+=delegate{contactFrame.Accent=true;};contact.Leave+=delegate{contactFrame.Accent=false;};
-            bodyFrame.Click+=delegate{body.Focus();};contactFrame.Click+=delegate{contact.Focus();};
+            bodyFrame=new InputPanel(body,scale,"请描述遇到的情况、操作步骤与预期结果…");
+            contactFrame=new InputPanel(contact,scale,"QQ 或邮箱，方便我们回复你");
             chips=new PanelButton[Categories.Length];
             for(int i=0;i<chips.Length;i++) {
                 var chip=new PanelButton(Categories[i]) {Ghost=true,Segment=true,Chosen=i==0};var index=i;
@@ -73,7 +58,7 @@ namespace DeepSeekFloat {
                 chip.Click+=delegate{
                     if(sending)return;
                     for(int k=0;k<chips.Length;k++)chips[k].Chosen=k==index;
-                    bodyHint.Text=index==0?"请描述遇到的情况、操作步骤与预期结果…":index==1?"希望增加什么功能，或者怎样用起来更顺手？":"有什么想告诉我们？";
+                    bodyFrame.Placeholder=index==0?"请描述遇到的情况、操作步骤与预期结果…":index==1?"希望增加什么功能，或者怎样用起来更顺手？":"有什么想告诉我们？";
                 };
                 chips[i]=chip;
             }
@@ -100,12 +85,8 @@ namespace DeepSeekFloat {
             body.TextChanged+=delegate{
                 send.Enabled=!sending&&body.Text.Trim().Length>0;
                 counter.Text=body.Text.Length+" / "+MaxChars;
-                bodyHint.Visible=body.Text.Length==0;
                 if(!sending){status.Text="";issueLink.Visible=false;showFailure=false;Arrange();}
             };
-            contact.TextChanged+=delegate{contactHint.Visible=contact.Text.Length==0;};
-            body.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.Control&&e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Send();}};
-            contact.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Send();}};
             send.Click+=delegate{Send();};
             // The X chrome button and Escape both close; no extra close button.
             KeyPreview=true;
@@ -117,6 +98,10 @@ namespace DeepSeekFloat {
             Resize+=delegate{if(smoothFrame!=null)smoothFrame.SyncOwner();frameShape.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);};
             frameShape.UpdateShape(this,scale);
             OwnedWindowPlacement.Attach(this,delegate{return scale;},ApplyDpi);
+        }
+        protected override bool ProcessCmdKey(ref Message message,Keys keyData) {
+            if(keyData==(Keys.Control|Keys.Enter)&&(body.Focused||contact.Focused)){Send();return true;}
+            return base.ProcessCmdKey(ref message,keyData);
         }
         private int S(int value){return Math.Max(1,(int)Math.Round(value*scale));}
         private void Arrange() {
@@ -140,12 +125,8 @@ namespace DeepSeekFloat {
             bodyLabel.SetBounds(S(20),S(104),S(160),S(18));
             counter.SetBounds(S(180),S(104),Math.Max(1,width-S(160)),S(18));
             bodyFrame.SetBounds(S(20),S(128),width,S(112));
-            body.SetBounds(S(8),S(6),Math.Max(1,bodyFrame.Width-S(16)),Math.Max(1,bodyFrame.Height-S(12)));
-            bodyHint.SetBounds(S(8),S(8),Math.Max(1,bodyFrame.Width-S(16)),S(14));
             contactLabel.SetBounds(S(20),S(256),width,S(18));
             contactFrame.SetBounds(S(20),S(280),width,S(32));
-            contact.SetBounds(S(8),Math.Max(0,(contactFrame.Height-contact.Height)/2),Math.Max(1,contactFrame.Width-S(16)),contact.Height);
-            contactHint.SetBounds(S(8),Math.Max(0,(contactFrame.Height-S(14))/2),Math.Max(1,contactFrame.Width-S(16)),S(14));
             privacy.SetBounds(S(20),S(324),width,S(28));
             // Failure reasons can be long; two wrapped lines keep the whole
             // message readable instead of clipping mid-sentence, and the

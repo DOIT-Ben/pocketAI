@@ -11,8 +11,8 @@ namespace DeepSeekFloat {
         private readonly AnnouncingLabel status=new AnnouncingLabel();
         private readonly Label notesHeading=new Label {Text="更新说明",BackColor=Color.Transparent};
         private readonly Label privacy=new Label {Text="仅更新程序文件，保留设置和登录状态。",BackColor=Color.Transparent};
-        private readonly TextBox notes=new EditorTextBox {Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,TabStop=true};
-        private readonly InputPanel notesFrame=new InputPanel {TabStop=false,BackColor=PanelTheme.Back};
+        private readonly EditorTextBox notes=new EditorTextBox {Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,AccessibleName="更新说明（只读）"};
+        private readonly InputPanel notesFrame;
         private readonly PanelSwitch auto=new PanelSwitch("自动检查正式版本");
         private readonly ProgressBar progress=new ProgressBar {Minimum=0,Maximum=100,Style=ProgressBarStyle.Continuous};
         private readonly PanelButton action=new PanelButton("检查更新") {Primary=true};
@@ -23,13 +23,13 @@ namespace DeepSeekFloat {
         private SmoothFrame smoothFrame;private float scale;private bool rendering,arranging;
         internal UpdateDialog(UpdateCoordinator coordinator) {
             this.coordinator=coordinator;using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
+            notesFrame=new InputPanel(notes,scale,horizontalInset:10,verticalInset:8);
             Text=Brand.Name+" 更新";BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;Font=PanelTheme.CompactFont();DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;ShowInTaskbar=false;MaximizeBox=false;MinimizeBox=false;AutoScaleMode=AutoScaleMode.None;
             ClientSize=new Size(S(440),S(448));Controls.Add(surface);surface.Controls.Add(content);
             foreach(var c in new Control[]{heading,versions,status,notesHeading,privacy,notesFrame,auto,progress,action,cancel,releaseLink,close})content.Controls.Add(c);
             heading.Font=PanelTheme.CompactFont(PanelTheme.HeadingSize,true);versions.Font=PanelTheme.CompactFont();versions.ForeColor=PanelTheme.Muted;
-            notesHeading.Font=PanelTheme.CompactFont(PanelTheme.BodySize,true);notes.Font=PanelTheme.CompactFont();notes.BackColor=PanelTheme.Back;notes.ForeColor=PanelTheme.Muted;notes.AccessibleName="更新说明（只读）";
-            notesFrame.Controls.Add(notes);notes.Enter+=delegate{notesFrame.Accent=true;};notes.Leave+=delegate{notesFrame.Accent=false;};
+            notesHeading.Font=PanelTheme.CompactFont(PanelTheme.BodySize,true);notes.ForeColor=PanelTheme.Muted;
             privacy.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);privacy.ForeColor=PanelTheme.Muted;
             status.Font=PanelTheme.CompactFont();status.ForeColor=PanelTheme.Ink;
             releaseLink.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);releaseLink.LinkColor=PanelTheme.Accent;releaseLink.ActiveLinkColor=PanelTheme.AccentPressed;
@@ -71,7 +71,7 @@ namespace DeepSeekFloat {
                 surface.AutoScrollMinSize=new Size(0,S(448));content.SetBounds(surface.AutoScrollPosition.X,surface.AutoScrollPosition.Y,Math.Max(1,surface.ClientSize.Width),S(448));int w=content.Width-S(40);
                 heading.SetBounds(S(20),S(16),Math.Max(1,w-S(40)),S(28));close.SetBounds(content.Width-S(52),S(16),S(32),S(28));
                 versions.SetBounds(S(20),S(60),w,S(22));status.SetBounds(S(20),S(96),w,S(42));progress.SetBounds(S(20),S(142),w,S(5));
-                notesHeading.SetBounds(S(20),S(166),w,S(22));notesFrame.SetBounds(S(20),S(196),w,S(120));notes.SetBounds(S(10),S(8),Math.Max(1,w-S(20)),S(104));
+                notesHeading.SetBounds(S(20),S(166),w,S(22));notesFrame.SetBounds(S(20),S(196),w,S(120));
                 auto.SetBounds(S(20),S(332),w,S(30));privacy.SetBounds(S(20),S(368),w,S(18));
                 releaseLink.SetBounds(S(20),S(402),Math.Max(1,w-S(216)),S(26));cancel.SetBounds(content.Width-S(222),S(400),S(80),S(30));action.SetBounds(content.Width-S(132),S(400),S(112),S(30));
             }finally{arranging=false;}

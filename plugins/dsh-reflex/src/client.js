@@ -125,12 +125,22 @@ function Control({ sessionId, useInput, inputActions, t }) {
   }, [open]);
   React.useEffect(() => {
     if (!open) return;
-    container.current?.querySelector('select')?.focus();
+    (panel.current?.querySelector('select:enabled') ?? panel.current?.querySelector('.reflex-close'))?.focus({ preventScroll: true });
     const outside = event => { if (!container.current?.contains(event.target)) setOpen(false); };
     document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+    };
   }, [open]);
-  function dismiss() { setOpen(false); trigger.current?.focus(); }
+  function dismiss() { setOpen(false); trigger.current?.focus({ preventScroll: true }); }
+  function handleKeyDown(event) {
+    if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dismiss();
+  }
   const supported = input && typeof input.draft === 'string' && Number.isSafeInteger(input.draftRev) && (typeof inputActions?.insertText === 'function' || typeof inputActions?.setDraft === 'function');
   const idle = supported && input.phase === 'plain';
   const references = (input?.occurrences || []).length > 0;
@@ -222,10 +232,10 @@ function Control({ sessionId, useInput, inputActions, t }) {
   }
 
   const canFill = supported && canApply(pending, sessionId, input) && !!preview.trim() && preview.length <= MAX_TEXT;
-  return h('div', { className: 'reflex-control', ref: container },
+  return h('div', { className: 'reflex-control', ref: container, onKeyDown: handleKeyDown },
     h('style', null, css),
     h('button', { type: 'button', className: 'reflex-trigger', ref: trigger, title: t('title'), 'aria-expanded': open, 'aria-label': t('title'), onClick: () => setOpen(!open) }, t('label'), ' ▾'),
-    open && h('section', { className: 'reflex-panel', popover: 'manual', ref: panel, style: placement, 'aria-label': t('title'), onKeyDown: event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss(); } } },
+    open && h('section', { className: 'reflex-panel', popover: 'manual', ref: panel, style: placement, 'aria-label': t('title') },
       h('div', { className: 'reflex-head' }, h('strong', null, t('title')), h('button', { type: 'button', className: 'reflex-close', 'aria-label': t('close'), title: t('close'), onClick: dismiss }, '×')),
       h('p', null, t(pending ? 'helpReturn' : 'help')),
       h('label', null, t('mode'), h('select', { value: modeId, disabled: busy, onChange: event => setMode(event.target.value) }, modes.map(m => h('option', { key: m.id, value: m.id }, t(m.id))))),

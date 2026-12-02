@@ -26,6 +26,7 @@ namespace DeepSeekFloat
         private WebView2 view;
         private Task<bool> loading;
         private bool busy,disposed,filled;
+        private int focusVersion;
         internal bool Expanded { get; private set; }
         internal QuickAnswerWindow(string text,Point anchor,ChatWindow main)
         {
@@ -35,6 +36,7 @@ namespace DeepSeekFloat
             using(var g=Graphics.FromHwnd(IntPtr.Zero))scale=g.DpiX/96f;
             Text=Brand.Name+" 划词浮窗";AutoScaleMode=AutoScaleMode.None;
             KeyPreview=true;KeyDown+=delegate(object sender,KeyEventArgs e) { if(e.KeyCode==Keys.Escape) { e.Handled=true;Close(); } };
+            Deactivate+=delegate{focusVersion++;};
             FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;BackColor=PanelTheme.Back;
             Font=PanelTheme.TextFont();
             header.BackColor=PanelTheme.Back;
@@ -122,6 +124,9 @@ namespace DeepSeekFloat
             if(busy||disposed||text==null||action==null)return;
             if(filled){message.Text="继续提问可直接使用下方对话框";return;}
             busy=true;pendingAction=action;Expand();retry.Enabled=continueMain.Enabled=false;
+            Activate();Native.SetForegroundWindow(Handle);
+            if(Native.GetForegroundWindow()==Handle)view.Focus();
+            int version=focusVersion;
             message.Text="正在准备独立问答…";
             try {
                 if(loading==null)loading=LoadWebsite();
@@ -138,8 +143,9 @@ namespace DeepSeekFloat
                 filled=true;
                 message.Text="请求已填入，请在下方点击发送";
                 retry.Text="已填入";
-                if(disposed)return;
-                Activate();Native.SetForegroundWindow(Handle);view.Focus();
+                await ComposerFocus.TryFocusAsync(view,client,delegate {
+                    return !disposed&&version==focusVersion;
+                });
             }catch(Exception) { if(!disposed)message.Text="问答未完成，可在下方继续"; }
             finally {busy=false;if(!disposed){retry.Enabled=!filled;continueMain.Enabled=true;}}
         }

@@ -18,13 +18,13 @@ export const css = `
 .reflex-control .reflex-close:hover:not(:disabled){background:var(--reflex-close-hover);color:var(--reflex-ink)}.reflex-control .reflex-close:active:not(:disabled){background:var(--reflex-close-pressed)}
 .reflex-panel p,.reflex-panel label,.reflex-panel [role=status]{font-size:var(--reflex-caption-size);line-height:1.6;color:color-mix(in srgb,currentColor 80%,transparent)}
 .reflex-panel p{margin:4px 0 8px}.reflex-panel label{display:block;margin:8px 0 4px}
-.reflex-panel select,.reflex-panel textarea{display:block;width:100%;margin-top:4px;padding:8px;background:transparent;color:var(--text-primary,var(--reflex-ink));font-size:var(--reflex-body-size);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--reflex-control-radius);line-height:1.6;transition:border-color var(--reflex-hover-duration) ease}
+.reflex-control .reflex-panel :is(select,textarea){display:block;width:100%;margin-top:4px;padding:8px;background:transparent;color:var(--text-primary,var(--reflex-ink));caret-color:currentColor;font-size:var(--reflex-body-size);border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:var(--reflex-control-radius);line-height:1.6;transition:border-color var(--reflex-hover-duration) ease}
 .reflex-panel select{min-height:var(--reflex-input-height)}.reflex-panel select:disabled{color:var(--reflex-muted)}
-.reflex-panel select:focus-visible,.reflex-panel textarea:focus-visible{border-color:var(--reflex-accent);outline:1px solid var(--reflex-accent);outline-offset:-2px;box-shadow:none}
+.reflex-control .reflex-panel :is(select,textarea):focus{border-color:var(--reflex-accent);outline:1px solid var(--reflex-accent);outline-offset:-2px;box-shadow:none}
 .reflex-actions{margin-top:8px}.reflex-actions.reflex-phase{margin-top:16px}.reflex-panel .reflex-primary{background:var(--reflex-accent);color:white;font-weight:600}
 .reflex-panel .reflex-primary:hover:not(:disabled){background:var(--reflex-accent-hover)}.reflex-panel .reflex-primary:active:not(:disabled){background:var(--reflex-accent-pressed)}
 .reflex-panel .reflex-primary:disabled{background:var(--reflex-surface);color:var(--reflex-muted);border-color:var(--reflex-border)}
 .reflex-panel textarea{resize:vertical;min-height:96px;max-height:220px}
 .reflex-panel [role=status]{margin-top:12px;overflow-wrap:anywhere}.reflex-panel [role=status]:empty{display:none}
-@media(prefers-reduced-motion:reduce){.reflex-control button,.reflex-panel select,.reflex-panel textarea{transition:none}.reflex-control button:active:not(:disabled){transform:none}}
+@media(prefers-reduced-motion:reduce){.reflex-control button,.reflex-control .reflex-panel :is(select,textarea){transition:none}.reflex-control button:active:not(:disabled){transform:none}}
 `;

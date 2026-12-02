@@ -1,5 +1,4 @@
 using System;
-using System.Drawing;
 using System.Windows.Forms;
 namespace DeepSeekFloat {
     internal sealed class HotkeyBox : EditorTextBox {
@@ -14,8 +13,7 @@ namespace DeepSeekFloat {
         internal HotkeyBox(int value,bool allowUnbound=false) {
             this.allowUnbound=allowUnbound;
             ReadOnly=true;previous=value;Combination=value;Text=HotkeyBindings.Format(value);
-            BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;BorderStyle=BorderStyle.None;
-            TextAlign=HorizontalAlignment.Center;HideSelection=true;
+            HideSelection=true;
         }
         private void Report(string message,bool invalid) {
             Feedback=message;Invalid=invalid;AccessibleDescription=message;
