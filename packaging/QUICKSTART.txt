@@ -1,6 +1,6 @@
 pocketAI — Windows x64 (see VERSION for this package's version)
 
-首次打开会显示四步使用引导，可跳过；设置 → 使用帮助可以重新查看。
+首次打开会显示四步使用引导，可跳过。设置 → 更多 → 使用帮助可以重新查看。
 点标题栏的客户端名称切换 DeepSeek、豆包、千问或 Kimi。首次使用时按各官网提示登录。
 后台启动在首次唤起时加载所选客户端。
 Ctrl+Space：唤出 / 收起；Ctrl+Shift+D：选中文字带入，检查草稿后自行发送。

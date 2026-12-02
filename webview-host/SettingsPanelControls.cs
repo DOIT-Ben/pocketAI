@@ -209,10 +209,19 @@ namespace DeepSeekFloat {
             for(int i=0;i<names.Length;i++) {
                 int index=i;var button=new PanelButton(names[i]) {Segment=true,BackColor=PanelTheme.Back};button.AccessibleRole=AccessibleRole.RadioButton;
                 button.Click+=delegate {SelectedIndex=index;};
-                button.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right||e.KeyCode==Keys.Home||e.KeyCode==Keys.End){SelectedIndex=e.KeyCode==Keys.Home?0:e.KeyCode==Keys.End?choices.Length-1:(selected+(e.KeyCode==Keys.Right?1:choices.Length-1))%choices.Length;choices[selected].Focus();e.Handled=true;e.SuppressKeyPress=true;}};
+                button.KeyDown+=delegate(object sender,KeyEventArgs e){if(Navigate(e.KeyData)){e.Handled=true;e.SuppressKeyPress=true;}};
                 choices[i]=button;Controls.Add(button);
             }
             SelectedIndex=0;Resize+=delegate{Arrange();};
+        }
+        protected override bool ProcessDialogKey(Keys keyData) {
+            return Navigate(keyData)||base.ProcessDialogKey(keyData);
+        }
+        private bool Navigate(Keys key) {
+            if(key!=Keys.Left&&key!=Keys.Right&&key!=Keys.Home&&key!=Keys.End)return false;
+            SelectedIndex=key==Keys.Home?0:key==Keys.End?choices.Length-1:(selected+(key==Keys.Right?1:choices.Length-1))%choices.Length;
+            choices[selected].Focus();
+            return true;
         }
         private void Arrange() {
             float scale;using(var graphics=CreateGraphics())scale=graphics.DpiX/96f;

@@ -1027,6 +1027,7 @@ namespace DeepSeekFloat
             if(frame!=null)frame.BackColor=PanelTheme.Back;
             if(edgeDock!=null)edgeDock.ApplyTheme();
             if(smoothFrame!=null)smoothFrame.InvalidateTheme();
+            if(activeSettings!=null)activeSettings.ApplyTheme();
             browser.DefaultBackgroundColor=PanelTheme.Back;
             ApplyWebProfileTheme(browser.CoreWebView2);
             Invalidate(true);

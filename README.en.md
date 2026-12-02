@@ -31,7 +31,7 @@ A skippable introduction appears on first use and can be reopened from Settings.
 | Selected-text import | Bring selected text into a draft to translate, explain, or ask about it. Existing drafts are preserved; you review and send. |
 | Persistent chat modes | Apply translation, explanation, questions, polishing or summarization to drafts on all four clients. Each prompt is visible in the composer. |
 | Compact and reading layouts | Use the compact window for quick questions and the wider layout for longer answers. Resize from any edge or corner. |
-| Settings panel | Customize shortcuts, hide behavior, input focus, and window size. Content scrolls on smaller screens while the save controls stay visible. |
+| Settings tabs | Switch between Window, Shortcuts, Selection, Quick Commands, and Chat Modes. Edits stay in place and Save stays at the bottom. |
 | Smooth window frame | Rounded corners stay visible while dragging, with animated feedback on buttons and switches. |
 
 Useful for follow-up questions while researching, lesson preparation, translating passages, and quick coding questions. Sign-in and the hosted model service require internet access. Each provider manages its website, pricing and session expiry.
@@ -88,11 +88,11 @@ Choose Translate, Explain, or Ask in one toolbar. Existing drafts are preserved,
 
 ### Settings and first-use introduction
 
-An independent panel groups shortcuts, hide behavior, and window layouts. A skippable four-step introduction helps on first use.
+Settings has five tabs, with scrolling confined to the current page. A skippable four-step introduction helps on first use.
 
 <table>
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/settings.png" width="380" alt="pocketAI settings for shortcuts, focus, hide behavior, and window size" /></td>
+    <td align="center"><img src="docs/assets/screenshots/settings.png" width="380" alt="Five pocketAI settings tabs with Save fixed at the bottom" /></td>
     <td align="center"><img src="docs/assets/screenshots/getting-started.png" width="380" alt="pocketAI introduction: official website sign-in without an API key" /></td>
   </tr>
 </table>
@@ -105,8 +105,8 @@ Choose a file from [Releases](https://github.com/DOIT-Ben/pocketAI/releases/late
 
 | File | How to use it |
 | --- | --- |
-| `pocketAI-1.2.1-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
-| `pocketAI-1.2.1-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
+| `pocketAI-1.2.2-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
+| `pocketAI-1.2.2-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
 | `SHA256SUMS.txt` | Verify the downloaded files against their SHA-256 checksums. GitHub also provides source archives. |
 
 Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime**. V1 has been verified on Windows 11; Windows 10 has not been validated across devices. The installer checks prerequisites and points to [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) or [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) if needed. It does not silently download other software. A native ARM64 build is not available.
@@ -114,7 +114,7 @@ Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime
 Current releases are unsigned, so Windows may display an unknown-publisher prompt. See the [signing policy](docs/code-signing.md). Download from this repository's Releases and verify the checksum:
 
 ```powershell
-Get-FileHash .\pocketAI-1.2.1-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.2-Setup-x64.exe -Algorithm SHA256
 ```
 
 If you use DeepSeek-Reflex v1.1.2, check for updates from the tray. Install the v1.1.4 compatibility update, then choose **Continue upgrading to pocketAI** after restart. The updater checks for unsent drafts before installation.
@@ -125,7 +125,7 @@ The current package starts with `pocketAI.exe`. An older install may still conta
 
 ## Getting started
 
-The first visible launch offers a four-step introduction. You can skip it, or reopen it later from **Settings → 使用帮助 (Help)**. Startup in the background waits until you explicitly open the window. The introduction shows your current shortcut settings.
+The first visible launch offers a four-step introduction. You can skip it, or reopen it later from **Settings → 更多 (More) → 使用帮助 (Help)**. Startup in the background waits until you explicitly open the window. The introduction shows your current shortcut settings.
 
 1. Click the client name in the title bar and choose DeepSeek, Doubao, Qianwen or Kimi. Sign in on each website when prompted. Reopening the app restores your last choice.
 2. Press **Ctrl+Space** to open or minimize it. You can change the hide action to the tray in Settings.
@@ -135,7 +135,7 @@ The first visible launch offers a four-step introduction. You can skip it, or re
 
 The main window starts at about **900 × 1200 pixels** and fits any smaller work area. Existing custom dimensions carry forward. The compact and reading presets are 410 × 616 and 752 × 720 DIP. Website zoom defaults to 90%. Double-click the title bar to enlarge or restore the window; dragging an edge saves a custom size.
 
-Selected-text import depends on the source application's accessibility support. It first uses Windows UI Automation and may fall back to copying and restoring the clipboard. Password fields, scanned images, empty selections, and input longer than 20,000 characters are not supported. If capture fails, copy the text and use **导入剪贴板 (Import clipboard)** in Settings. Enable automatic selection under **划词浮窗 (Selection popup)** in Settings. The popup starts disabled. When enabled, it uses read-only UI Automation by default. Optional clipboard compatibility attempts one copy when UI Automation cannot read the selection, then restores the original clipboard if it still holds that copy.
+Selected-text import depends on the source application's accessibility support. It first uses Windows UI Automation and may fall back to copying and restoring the clipboard. Password fields, scanned images, empty selections, and input longer than 20,000 characters are not supported. If capture fails, copy the text and use **粘贴导入 (Import clipboard)** under **Settings → 更多 (More)**. Enable automatic selection in the **划词 (Selection)** tab. The popup starts disabled. When enabled, it uses read-only UI Automation by default. Optional clipboard compatibility attempts one copy when UI Automation cannot read the selection, then restores the original clipboard if it still holds that copy.
 
 ### Persistent chat modes
 

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -96,14 +97,16 @@ namespace DeepSeekFloat {
     // Only this test window is scaled. No Windows display preference is changed.
     dialog.ApplyDpi(scale,new Rectangle(area.Left+20,area.Top+20,(int)(460*scale),(int)(564*scale)));Pump(30);
     Check(area.Contains(dialog.Bounds),"initial constrained settings fit the actual work area");
+    dialog.ClientSize=new Size(dialog.Width,Math.Min(dialog.Height,(int)(360*scale)));Pump(20);
+    var tabs=Field<PanelChoices>(dialog,"pageTabs");
     var focus=Field<PanelSwitch>(dialog,"focus");focus.Checked=!focus.Checked;bool edited=focus.Checked;
     Rectangle stable=Rectangle.Empty;
     for(int cycle=0;cycle<3;cycle++){
-     Call(dialog,"ShowCommandsPage",true);Pump(20);
+     tabs.Controls.OfType<Button>().Single(tab=>tab.Text=="快捷指令").PerformClick();Pump(20);
      Check(area.Contains(dialog.Bounds),"commands page remains inside the work area");
-     var commandsSave=Field<PanelButton>(dialog,"saveCommands");
+     var commandsSave=Field<PanelButton>(dialog,"save");
      Check(area.Contains(commandsSave.RectangleToScreen(commandsSave.ClientRectangle)),"commands save remains on screen");
-     Call(dialog,"ShowGeneralPage");Pump(20);
+     tabs.Controls.OfType<Button>().Single(tab=>tab.Text=="窗口").PerformClick();Pump(20);
      Console.WriteLine("Settings bounds="+dialog.Bounds+" work area="+area+" scale="+scale);
      Check(area.Contains(dialog.Bounds),"returning to general settings remains inside the work area");
      foreach(string name in new[]{"save","cancel"}){var button=Field<PanelButton>(dialog,name);Check(area.Contains(button.RectangleToScreen(button.ClientRectangle)),name+" remains on screen");}
@@ -111,13 +114,16 @@ namespace DeepSeekFloat {
      Check(focus.Checked==edited,"page navigation preserves the unsaved ordinary setting");
      if(cycle==0)stable=dialog.Bounds;else Check(dialog.Bounds==stable,"repeated navigation does not drift");
     }
-    Call(dialog,"ShowCommandsPage",true);Call(dialog,"SaveCommands",(Action<string>)null);Pump(20);
-    Check(!Field<bool>(dialog,"onCommandsPage")&&area.Contains(dialog.Bounds),"saving commands returns to a fitted general page");
+    tabs.Controls.OfType<Button>().Single(tab=>tab.Text=="快捷指令").PerformClick();
+    Field<PanelButton>(dialog,"save").PerformClick();Pump(20);
+    Check(Field<Panel>(dialog,"commandsPage").Visible&&area.Contains(dialog.Bounds),"saving commands leaves the active page fitted");
     using(var image=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(image,dialog.ClientRectangle);image.Save(Path.Combine(root,"settings-constrained.png"));}
-    Field<PanelButton>(dialog,"cancel").PerformClick();Check(dialog.DialogResult==DialogResult.Cancel,"cancel still closes without applying ordinary settings");
+    Field<PanelButton>(dialog,"cancel").PerformClick();
+    Check(Field<PanelButton>(dialog,"discardEditing").Visible,"closing catches unsaved preferences in another tab");
+    Field<PanelButton>(dialog,"discardEditing").PerformClick();Check(dialog.DialogResult==DialogResult.Cancel,"confirmed discard closes without applying ordinary settings");
    }
    using(var commands=new SettingsDialog(WindowSettings.Defaults(),delegate{return null;},null,"commands")){
-    commands.Show();Pump(20);Check(Field<bool>(commands,"onCommandsPage")&&Screen.FromControl(commands).WorkingArea.Contains(commands.Bounds),"direct commands startup remains fitted");commands.Close();
+    commands.Show();Pump(20);Check(Field<Panel>(commands,"commandsPage").Visible&&Screen.FromControl(commands).WorkingArea.Contains(commands.Bounds),"direct commands startup remains fitted");commands.Close();
    }
   }
   static void Menu(){

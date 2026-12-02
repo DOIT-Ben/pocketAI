@@ -91,11 +91,22 @@ internal static class SettingsTests {
  }
  static System.Collections.Generic.IEnumerable<Control> Children(Control parent) { foreach(Control child in parent.Controls) { yield return child;foreach(var descendant in Children(child))yield return descendant; } }
  static void PressKey(Control control,Keys keys) {typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(control,new object[]{new KeyEventArgs(keys)});}
+ static Button SettingsTab(SettingsDialog dialog,string name) {
+  return ((PanelChoices)Field(dialog,"pageTabs")).Controls.OfType<Button>().Single(button=>button.Text==name);
+ }
+ static void SelectSettingsTab(SettingsDialog dialog,string name) {
+  var tab=SettingsTab(dialog,name);tab.Focus();tab.PerformClick();Application.DoEvents();
+ }
+ static void UseSettingsAction(SettingsDialog dialog,string text) {
+  ((Button)Field(dialog,"moreActions")).PerformClick();Pump(20);
+  var menu=(TrayMenu)Field(dialog,"actionsMenu");
+  menu.Items.OfType<ToolStripMenuItem>().Single(item=>item.Text==text).PerformClick();Pump(20);
+ }
  static void TestInteractionPolish(string directory) {
   var original=WindowSettings.Defaults();original.ToggleKeys=K(Keys.F20);original.CaptureKeys=K(Keys.F21);
   WindowSettings received=null;
   using(var dialog=new SettingsDialog(original,delegate(WindowSettings next){received=next;return null;},delegate(string action){})) {
-   dialog.Show();Application.DoEvents();var toggle=(HotkeyBox)Field(dialog,"toggle");var capture=(HotkeyBox)Field(dialog,"capture");var save=(PanelButton)Field(dialog,"save");var hint=(Label)Field(dialog,"hint");
+   dialog.Show();SelectSettingsTab(dialog,"快捷键");var toggle=(HotkeyBox)Field(dialog,"toggle");var capture=(HotkeyBox)Field(dialog,"capture");var save=(PanelButton)Field(dialog,"save");var hint=(Label)Field(dialog,"hint");
    dialog.Activate();Native.SetForegroundWindow(dialog.Handle);toggle.Focus();Pump(30);
    Console.WriteLine("Shortcut entry evidence: focused="+toggle.Focused+" recording="+toggle.Recording+" text="+toggle.Text+" hint="+hint.Text);
    Check(toggle.Recording&&toggle.Text.Contains("请按")&&hint.Text.Contains("Esc"),"focusing a shortcut shows recording instructions without changing its binding");
@@ -111,19 +122,22 @@ internal static class SettingsTests {
    Check(contentPanel.GetChildAtPoint(restoreCenter)==restore,"restore-default button sits above the full-width hint at its center");
    restore.PerformClick();
    Check(!toggle.Recording&&toggle.Combination==(int)(Keys.Control|Keys.Space)&&capture.Combination==(int)(Keys.Control|Keys.D|Keys.Shift)&&hint.Text.Contains("已恢复默认"),"restore-default resets both bindings pending save");
+   SelectSettingsTab(dialog,"窗口");
    var choices=(PanelChoices)Field(dialog,"windowMode");choices.SelectedIndex=0;var buttons=choices.Controls.OfType<PanelButton>().ToArray();buttons[0].Focus();PressKey(buttons[0],Keys.Right);
    Check(choices.SelectedIndex==1&&buttons[1].Focused&&buttons.Count(b=>b.TabStop)==1,"segmented choices support arrow navigation and one keyboard tab stop");
    PressKey(buttons[1],Keys.End);Check(choices.SelectedIndex==2,"segmented choices support End without moving the panel geometry");
    Check(buttons[0].BackColor==PanelTheme.Back,"segmented choices blend into the page without per-option boxes");
    var dialogScale=(float)Field(dialog,"scale");
-   int generalHeight=(int)Math.Round(824*dialogScale);
-   Check(dialog.ClientSize.Height==Math.Min(generalHeight,Screen.FromControl(dialog).WorkingArea.Height),"general page fits the dialog to the work area");
+   var defaultBounds=new Rectangle(dialog.Location,new Size(dialog.Width,(int)Math.Round(560*dialogScale)));
+   Check(dialog.ClientSize.Height==SettingsDialog.FitBounds(defaultBounds,Screen.FromControl(dialog).WorkingArea,dialogScale).Height,"tabbed window uses the compact height and fits the working area");
+   SelectSettingsTab(dialog,"划词");
    var autoSelection=(PanelSwitch)Field(dialog,"automaticSelection");
    var clipboardFallback=(PanelSwitch)Field(dialog,"clipboardFallback");
    Check(!autoSelection.Checked&&!clipboardFallback.Checked&&!clipboardFallback.Enabled,"clipboard compatibility is off and disabled without automatic selection");
    autoSelection.PerformClick();Check(clipboardFallback.Enabled&&dialog.UpdateBlockReason!=null,"enabling selection unlocks compatibility and marks preferences dirty");
    clipboardFallback.PerformClick();Check(clipboardFallback.Checked,"clipboard compatibility requires a separate opt-in");
    clipboardFallback.PerformClick();autoSelection.PerformClick();
+   SelectSettingsTab(dialog,"窗口");
    var themeChoice=(PanelChoices)Field(dialog,"themeChoice");
    Check(themeChoice.SelectedIndex==0&&themeChoice.Controls.OfType<PanelButton>().Count()==3,"theme row defaults to following the system with three choices");
    float scale=(float)Field(dialog,"scale");var body=(Panel)Field(dialog,"body");var footer=(Panel)Field(dialog,"footer");
@@ -135,13 +149,15 @@ internal static class SettingsTests {
    }
    Check(body.VerticalScroll.Visible,"short settings viewport scrolls while the footer remains fixed");
    body.AutoScrollPosition=new Point(0,body.VerticalScroll.Maximum);Application.DoEvents();
-   var help=Children(body).OfType<Button>().Single(b=>b.Text=="使用帮助");var helpRect=body.RectangleToClient(help.RectangleToScreen(help.ClientRectangle));
-   Check(body.ClientRectangle.Contains(helpRect),"the last settings action remains reachable by scrolling");
+   var hideMode=(PanelChoices)Field(dialog,"hideMode");
+   Check(body.ClientRectangle.Contains(body.RectangleToClient(hideMode.RectangleToScreen(hideMode.ClientRectangle))),"the last window setting remains reachable by scrolling");
    var surface=(Panel)Field(dialog,"surface");using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"settings-compact-preview.png"));}
    dialog.ClientSize=preferred;body.AutoScrollPosition=Point.Empty;Application.DoEvents();
    ((ChromeButton)Field(dialog,"close")).Focus();Application.DoEvents();using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"settings-polished-preview.png"));}
    Native.PostMessage(((ChromeButton)Field(dialog,"close")).Handle,0x100,new IntPtr((int)Keys.Escape),IntPtr.Zero);Pump(35);
-   Check(!dialog.Visible&&dialog.DialogResult==DialogResult.Cancel,"Escape outside recording dismisses settings without applying edits");
+   Check(dialog.Visible&&((Button)Field(dialog,"keepEditing")).Visible,"Escape outside recording asks before discarding edits");
+   Click((Button)Field(dialog,"discardEditing"));
+   Check(!dialog.Visible&&dialog.DialogResult==DialogResult.Cancel&&received==null,"confirmed discard closes settings without applying edits");
    using(var themeDialog=new SettingsDialog(original,delegate(WindowSettings next){received=next;return null;},null)) {
     themeDialog.Show();Application.DoEvents();
     var choices2=(PanelChoices)Field(themeDialog,"themeChoice");choices2.SelectedIndex=2;var saveButton=(PanelButton)Field(themeDialog,"save");saveButton.Enabled=true;Click(saveButton);
@@ -408,7 +424,7 @@ internal static class SettingsTests {
   int applied=0;WindowSettings received=null;
   using(var dialog=new SettingsDialog(baseSettings,delegate(WindowSettings next){applied++;received=next;return null;},null,"commands")) {
    dialog.Show();Application.DoEvents();
-   Check(((Label)Field(dialog,"heading")).Text=="快捷指令"&&((Panel)Field(dialog,"commandsPage")).Visible,"settings opens the commands page on request");
+   Check(SettingsTab(dialog,"快捷指令").TabStop&&((Panel)Field(dialog,"commandsPage")).Visible,"settings opens the commands page on request");
    var nameBox=(TextBox)Field(dialog,"commandName");var bodyBox=(TextBox)Field(dialog,"commandBody");
    // The modes page carries its own identically-labelled entry button while
    // hidden, so visible-page scoping keeps the text selector unambiguous.
@@ -419,25 +435,26 @@ internal static class SettingsTests {
    Click(saveEntryButton());
    Check(((Label)Field(dialog,"nameError")).Text==""&&((List<PromptCommand>)Field(dialog,"draft")).Count==2,"valid entry joins the draft without touching the file");
    Check(!File.ReadAllText(Path.Combine(root,"commands.json")).Contains("今日待办"),"draft entry stays out of the file until saved");
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="返回"));
-   Check((bool)Field(dialog,"confirming")&&dialog.Visible,"unsaved command edits ask before leaving");
+   SelectSettingsTab(dialog,"窗口");
+   Check(((Panel)Field(dialog,"windowPage")).Visible&&dialog.Visible&&dialog.UpdateBlockReason.Contains("指令"),"leaving a tab keeps the pending command list in the settings session");
+   Click((Button)Field(dialog,"cancel"));
+   Check((bool)Field(dialog,"confirming")&&dialog.Visible,"closing another tab still asks before discarding command edits");
    Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="继续编辑"));
    Check(!(bool)Field(dialog,"confirming")&&dialog.Visible,"继续编辑 keeps editing");
+   SelectSettingsTab(dialog,"快捷指令");
    Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="保存指令"));
-   Check(File.ReadAllText(Path.Combine(root,"commands.json")).Contains("今日待办")&&((Label)Field(dialog,"heading")).Text=="小窗设置","saving commands persists the draft and returns to the general page");
+   Check(File.ReadAllText(Path.Combine(root,"commands.json")).Contains("今日待办")&&((Panel)Field(dialog,"commandsPage")).Visible,"saving commands persists the draft in its tab");
    Check(applied==0,"saving commands never applies general settings");
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="快捷指令"));
-   Check(((Panel)Field(dialog,"commandsPage")).Visible&&((Label)Field(dialog,"heading")).Text=="快捷指令"&&dialog.Visible,"settings actions row opens command management in place");
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="返回"));
-   Check(((Label)Field(dialog,"heading")).Text=="小窗设置"&&dialog.Visible,"returning from commands keeps the settings window open");
+   SelectSettingsTab(dialog,"窗口");
+   Check(((Panel)Field(dialog,"windowPage")).Visible&&dialog.Visible,"returning from commands keeps the settings window open");
    // A DPI change rescales every body child before the modes page has ever
    // been opened; the mode-list render used to throw there mid-layout,
    // which is exactly how controls go missing on screen.
    typeof(SettingsDialog).GetMethod("ApplyDpi",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,new object[]{1.5f,new Rectangle(dialog.Location,new Size((int)(dialog.Width*1.5),(int)(dialog.Height*1.5)))});
-   typeof(SettingsDialog).GetMethod("ShowModesPage",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,new object[]{true});Application.DoEvents();
+   SelectSettingsTab(dialog,"聊天模式");
    var addMode=(PanelButton)Field(dialog,"addMode");var page=(Panel)Field(dialog,"modesPage");
    Check(addMode.Visible&&addMode.Bottom+18<=page.ClientSize.Height,"a DPI change before the first modes visit never throws and keeps the action row inside the page");
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="返回"));
+   SelectSettingsTab(dialog,"窗口");
    var dockSwitch=(PanelSwitch)Field(dialog,"dock");dockSwitch.Checked=true;
    Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="保存"));
    Check(applied==1&&received!=null&&received.EdgeDockEnabled,"general save applies the edge dock preference");
@@ -448,7 +465,7 @@ internal static class SettingsTests {
    ((TextBox)Field(dialog,"commandBody")).Text="内容";
    Click(Children(dialog).OfType<ChromeButton>().Single(b=>b.Kind=="close"));
    Check((bool)Field(dialog,"confirming")&&dialog.Visible,"closing with unsaved command edits asks first");
-   Click(Children(dialog).OfType<Button>().Single(b=>b.Text=="放弃并返回"));
+   Click((Button)Field(dialog,"discardEditing"));
    Check(!dialog.Visible&&dialog.DialogResult==DialogResult.Cancel,"discarding unsaved edits from close leaves the dialog");
   }
   TestFeedback(directory);
@@ -620,7 +637,7 @@ internal static class SettingsTests {
   string routed=null;
   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),delegate(WindowSettings next){return null;},delegate(string action){routed=action;},"modes")) {
    dialog.Show();Application.DoEvents();
-   Check(((Label)Field(dialog,"heading")).Text=="聊天模式","modes page opens with its heading");
+   Check(SettingsTab(dialog,"聊天模式").TabStop&&((Panel)Field(dialog,"modesPage")).Visible,"settings opens on the requested modes tab");
    var modeList=(Panel)Field(dialog,"modeList");
    Check(modeList.Controls.OfType<Label>().Count()==7&&modeList.Controls.OfType<Label>().Any(l=>l.Text=="口语化"),"mode list shows ordinary, five builtins and the existing custom mode");
    typeof(SettingsDialog).GetMethod("EditBuiltinMode",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,new object[]{"translate"});
@@ -630,8 +647,8 @@ internal static class SettingsTests {
    Check(((TextBox)Field(dialog,"modeName")).ForeColor==PanelTheme.Muted,"readonly mode name retains its field boundary with muted text");SurfaceScreenshot(dialog,Path.Combine(directory,"readonly-mode-preview.png"));
    body.Text="请先列术语表再翻译。";
    typeof(SettingsDialog).GetMethod("SaveModeEntry",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,null);
-   Click((Button)Field(dialog,"saveModes"));
-   Check(routed=="modes"&&((Label)Field(dialog,"heading")).Text=="小窗设置","saving modes routes the reload action and returns to the general page");
+   Click((Button)Field(dialog,"save"));
+   Check(routed=="modes"&&((Panel)Field(dialog,"modesPage")).Visible,"saving modes routes the reload action and stays in its tab");
   }
   var persisted=ModeCatalog.Load();
   Check(persisted.Error==null&&persisted.Overrides["translate"]=="请先列术语表再翻译。"&&persisted.Custom.Count==1&&persisted.Custom[0].Name=="口语化","the modes page persists the edited override and keeps unrelated custom modes");
@@ -674,7 +691,7 @@ internal static class SettingsTests {
      Check(name.ReadOnly,"builtin name remains readonly: "+sample);name.Focus();name.SelectAll();Check(name.SelectedText==name.Text,"readonly name can still be selected for copying: "+sample);
     }
     using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null)) {
-     dialog.Show();Pump(10);var toggle=(HotkeyBox)Field(dialog,"toggle");var capture=(HotkeyBox)Field(dialog,"capture");toggle.Focus();Pump(10);
+     dialog.Show();SelectSettingsTab(dialog,"快捷键");var toggle=(HotkeyBox)Field(dialog,"toggle");var capture=(HotkeyBox)Field(dialog,"capture");toggle.Focus();Pump(10);
      Check(toggle.Recording&&toggle.SelectionLength==0,"shortcut recording has no automatic text selection: "+sample);
      dialog.SelectNextControl(toggle,true,true,true,true);Pump(10);Check(!toggle.Recording&&capture.Focused&&capture.Recording&&capture.SelectionLength==0,"Tab transfers shortcut recording without selecting text: "+sample);
      Native.SendMessage(capture.Handle,0x100,new IntPtr(27),IntPtr.Zero);Pump(10);Check(!capture.Recording&&!dialog.ShortcutEntryFocused&&dialog.Visible,"Escape exits shortcut recording without closing settings: "+sample);
@@ -774,11 +791,11 @@ internal static class SettingsTests {
   });
   run("final command save includes the currently edited entry",delegate{
    File.Delete(Path.Combine(Preferences.Root,"commands.json"));
-   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,"commands")){dialog.Show();Application.DoEvents();((TextBox)Field(dialog,"commandName")).Text="直接保存";((TextBox)Field(dialog,"commandBody")).Text="保留当前表单";Click((PanelButton)Field(dialog,"saveCommands"));if(!PromptCatalog.Load().Commands.Any(c=>c.Custom&&c.Name=="直接保存"))throw new Exception();}
+   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,"commands")){dialog.Show();Application.DoEvents();((TextBox)Field(dialog,"commandName")).Text="直接保存";((TextBox)Field(dialog,"commandBody")).Text="保留当前表单";Click((PanelButton)Field(dialog,"save"));if(!PromptCatalog.Load().Commands.Any(c=>c.Custom&&c.Name=="直接保存"))throw new Exception();}
   });
   run("final mode save includes the currently edited entry",delegate{
    File.Delete(Path.Combine(Preferences.Root,"modes.json"));
-   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,"modes")){dialog.Show();Application.DoEvents();Click((PanelButton)Field(dialog,"addMode"));((TextBox)Field(dialog,"modeBody")).Text="保留本次提示词";Click((PanelButton)Field(dialog,"saveModes"));if(!ModeCatalog.Load().Custom.Any(c=>c.Instruction=="保留本次提示词"))throw new Exception();}
+   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,"modes")){dialog.Show();Application.DoEvents();Click((PanelButton)Field(dialog,"addMode"));((TextBox)Field(dialog,"modeBody")).Text="保留本次提示词";Click((PanelButton)Field(dialog,"save"));if(!ModeCatalog.Load().Custom.Any(c=>c.Instruction=="保留本次提示词"))throw new Exception();}
   });
   run("native close asks before discarding a mode draft",delegate{
    using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>null,null,"modes")){CloseReason reason=CloseReason.None;dialog.FormClosing+=delegate(object sender,FormClosingEventArgs e){reason=e.CloseReason;};dialog.Show();Application.DoEvents();Click((PanelButton)Field(dialog,"addMode"));Native.SendMessage(dialog.Handle,0x10,IntPtr.Zero,IntPtr.Zero);Console.WriteLine("Native close reason="+reason+" visible="+dialog.Visible+" confirming="+((PanelButton)Field(dialog,"keepEditing")).Visible);if(!dialog.Visible||!((PanelButton)Field(dialog,"keepEditing")).Visible)throw new Exception();Click((PanelButton)Field(dialog,"discardEditing"));Pump(20);if(dialog.Visible)throw new Exception();}
@@ -795,7 +812,7 @@ internal static class SettingsTests {
     Console.WriteLine("Delete-mode state before="+window.Settings.ChatMode);if(ModeCatalog.Save(new ModeCatalog.Catalog())!=null)throw new Exception();
     ((System.Threading.Tasks.Task)Com(window,"ReloadChatModes",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod)).GetAwaiter().GetResult();
     Console.WriteLine("Delete-mode state after reload="+window.Settings.ChatMode);
-    Com(dialog,"ShowGeneralPage",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);Click((PanelButton)Field(dialog,"save"));
+    SelectSettingsTab(dialog,"窗口");Click((PanelButton)Field(dialog,"save"));
     Console.WriteLine("Delete-mode state after save="+window.Settings.ChatMode+" error="+((Label)Field(dialog,"error")).Text);
     if(window.Settings.ChatMode!="normal"||File.ReadAllText(Path.Combine(Preferences.Root,"window-settings.json")).Contains("m-audit"))throw new Exception();typeof(ChatWindow).GetField("quitting",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,true);window.Close();
    }
@@ -847,6 +864,7 @@ internal static class SettingsTests {
      var edge=window.PointToScreen(new Point(1,window.ClientSize.Height/2));var hit=Native.SendMessage(window.Handle,0x84,IntPtr.Zero,new IntPtr((edge.Y<<16)|(edge.X&0xffff))).ToInt32();
      Check(hit==10,"owner keeps its native resize edge while settings is open");
      bool wasPinned=(bool)Field(window,"pinned");Com(window,"SetPinned",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod,!wasPinned);Check(dialog.TopMost==window.TopMost,"owned settings follow changes to owner pinning");Com(window,"SetPinned",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod,wasPinned);
+     SelectSettingsTab(dialog,"快捷键");
      var shortcut=(HotkeyBox)Field(dialog,"toggle");shortcut.Focus();Pump(30);
      Check(!bindings.ToggleRegistered&&!bindings.CaptureRegistered,"shortcut entry temporarily releases both global bindings");
      PressKey(shortcut,Keys.Escape);Pump(30);Check(!shortcut.Recording&&!dialog.ShortcutEntryFocused&&bindings.ToggleRegistered,"Escape leaves shortcut entry and restores the toggle");
@@ -872,8 +890,11 @@ internal static class SettingsTests {
     Check(bindings.ToggleRegistered&&bindings.CaptureRegistered&&((Control)Field(window,"browser")).Enabled,"closing settings restores all bindings and owner controls");
    }
    Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);var saving=window.OwnedForms.OfType<SettingsDialog>().Single();
+   SelectSettingsTab(saving,"快捷键");
    var replacement=(HotkeyBox)Field(saving,"toggle");replacement.Focus();PressKey(replacement,(Keys)K(Keys.F22));((ChromeButton)Field(saving,"close")).Focus();Pump(30);Click((Button)Field(saving,"save"));Pump(30);
-   Check(saving.IsDisposed&&bindings.ToggleKeys==K(Keys.F22)&&bindings.ToggleRegistered&&bindings.CaptureRegistered&&WindowSettings.Load().ToggleKeys==K(Keys.F22),"successful save commits and registers the new shortcut only after saving");
+   Check(saving.Visible&&bindings.ToggleKeys==K(Keys.F22)&&bindings.ToggleRegistered&&!bindings.CaptureRegistered&&WindowSettings.Load().ToggleKeys==K(Keys.F22),"successful save commits the shortcut and retains the settings session registration scope");
+   saving.Close();Pump(30);
+   Check(saving.IsDisposed&&bindings.ToggleRegistered&&bindings.CaptureRegistered,"closing after save restores all saved shortcuts");
    Com(window,"ShowSettings",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.InvokeMethod);var exiting=window.OwnedForms.OfType<SettingsDialog>().Single();
    typeof(ChatWindow).GetField("quitting",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,true);window.Close();
    Check(exiting.IsDisposed&&!bindings.ToggleRegistered&&!bindings.CaptureRegistered,"exit disposes the retained settings session and releases its bindings");preferences.Save();
@@ -949,32 +970,102 @@ internal static class SettingsTests {
      dialog.Show();Application.DoEvents();float originalScale=(float)Field(dialog,"scale");
      dialog.ApplyDpi(targetScale,new Rectangle(dialog.Left,dialog.Top,(int)(460*targetScale),(int)(dialog.Height*targetScale/originalScale)));Application.DoEvents();
      var surface=(Panel)Field(dialog,"surface");string sample=theme+"-"+(int)(targetScale*100);
-     var header=(Label)Field(dialog,"heading");var version=(Label)Field(dialog,"appVersion");var update=(Button)Field(dialog,"checkUpdates");
-     Check(!header.Bounds.IntersectsWith(version.Bounds)&&!version.Bounds.IntersectsWith(update.Bounds),"header version has no overlapping title or update button: "+sample);
+     var header=(Label)Field(dialog,"heading");var version=(Label)Field(dialog,"appVersion");var update=(Button)Field(dialog,"checkUpdates");var more=(Button)Field(dialog,"moreActions");
+     Check(!header.Bounds.IntersectsWith(version.Bounds)&&!version.Bounds.IntersectsWith(update.Bounds)&&!update.Bounds.IntersectsWith(more.Bounds),"title and utility controls do not overlap: "+sample);
      using(var bitmap=new Bitmap(surface.Width,surface.Height)){surface.DrawToBitmap(bitmap,surface.ClientRectangle);bitmap.Save(Path.Combine(directory,"general-"+sample+".png"));}
+     SelectSettingsTab(dialog,"快捷键");
      foreach(string fieldName in new[]{"toggle","capture"}) {
       var field=(HotkeyBox)Field(dialog,fieldName);var frame=field.Parent;
       Check(frame.Parent.Controls.Cast<Control>().Where(other=>other!=frame&&other.Visible).All(other=>!other.Bounds.IntersectsWith(frame.Bounds)),"shortcut surface has no overlapping labels: "+sample);
       Check(frame.ClientRectangle.Contains(field.Bounds),"shortcut text stays inside its field: "+sample);
      }
+     var restore=(Button)Field(dialog,"restoreDefault");Click(restore);
+     Check(((HotkeyBox)Field(dialog,"capture")).Combination==(int)(Keys.Control|Keys.Shift|Keys.D),"shortcut reset still updates the draft: "+sample);
+     SelectSettingsTab(dialog,"窗口");
      foreach(string fieldName in new[]{"hideMode","windowMode","themeChoice"}) {
       var choice=(PanelChoices)Field(dialog,fieldName);Check(choice.Parent.ClientRectangle.Contains(choice.Bounds)&&choice.SelectedIndex==0,"setting retains its initial value and stays within its group: "+sample);
      }
-     dialog.ClientSize=new Size((int)(340*targetScale),(int)(440*targetScale));Application.DoEvents();
-     var viewport=(Panel)Field(dialog,"body");var help=Children(viewport).OfType<Button>().Single(button=>button.Text=="使用帮助");
-     viewport.ScrollControlIntoView(help);Application.DoEvents();
-     Check(!viewport.HorizontalScroll.Visible&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(help.RectangleToScreen(help.ClientRectangle))),"utility actions are reachable on a short narrow window: "+sample);
-     var restore=(Button)Field(dialog,"restoreDefault");Click(restore);
-     Check(((HotkeyBox)Field(dialog,"capture")).Combination==(int)(Keys.Control|Keys.Shift|Keys.D),"shortcut reset still updates the draft: "+sample);
-     viewport.ScrollControlIntoView(Children(viewport).OfType<Button>().Single(button=>button.Text=="快捷指令"));Application.DoEvents();
-     Click(Children(viewport).OfType<Button>().Single(button=>button.Text=="快捷指令"));
-     Check(((Label)Field(dialog,"heading")).Text=="快捷指令","management entry still opens its editor: "+sample);
-     Click((Button)Field(dialog,"backToGeneral"));
+     dialog.ClientSize=new Size((int)(340*targetScale),(int)(360*targetScale));Application.DoEvents();
+     var viewport=(Panel)Field(dialog,"body");var tabs=(PanelChoices)Field(dialog,"pageTabs");var save=(Button)Field(dialog,"save");var footer=(Panel)Field(dialog,"footer");
+     var tabBounds=tabs.Bounds;var saveBounds=save.RectangleToScreen(save.ClientRectangle);var windowBounds=dialog.Bounds;
+     var names=new[]{"窗口","快捷键","划词","快捷指令","聊天模式"};
+     Check(tabs.Controls.Cast<Control>().Select(tab=>tab.Text).SequenceEqual(names)&&tabs.Parent==footer.Parent&&tabs.Parent!=viewport,"five tabs are ordered above the scrollable body: "+sample);
+     foreach(string name in names) {
+      SelectSettingsTab(dialog,name);
+      Check(save.Visible&&save.Parent==footer&&save.RectangleToScreen(save.ClientRectangle)==saveBounds&&tabs.Bounds==tabBounds&&dialog.Bounds==windowBounds,"tabs and Save stay fixed on "+name+" "+sample);
+      Check(viewport.Controls.Cast<Control>().Count(page=>page.Visible)==1&&!viewport.HorizontalScroll.Visible,"only one page shows and fits horizontally on "+name+" "+sample);
+     }
+     var end=(Button)Field(dialog,"resetMode");viewport.ScrollControlIntoView(end);Application.DoEvents();
+     var scroll=viewport.AutoScrollPosition;
+     Check(scroll.Y<0&&viewport.ClientRectangle.Contains(viewport.RectangleToClient(end.RectangleToScreen(end.ClientRectangle)))&&save.RectangleToScreen(save.ClientRectangle)==saveBounds,"short mode page scrolls to its last action under the fixed footer: "+sample);
+     SelectSettingsTab(dialog,"划词");
+     Check(viewport.AutoScrollPosition==Point.Empty&&more.Visible&&update.Visible&&!version.Visible,"short page stays at the top and header actions remain visible: "+sample);
+     SelectSettingsTab(dialog,"聊天模式");
+     Check(viewport.AutoScrollPosition==scroll,"returning to a tab restores its scroll position: "+sample);
+     SelectSettingsTab(dialog,"窗口");
      ((PanelChoices)Field(dialog,"hideMode")).SelectedIndex=1;((PanelChoices)Field(dialog,"windowMode")).SelectedIndex=1;((PanelChoices)Field(dialog,"themeChoice")).SelectedIndex=2;
-     Click((Button)Field(dialog,"save"));Check(applied!=null&&applied.Theme=="dark"&&applied.Mode=="compact"&&applied.HideToTrayOnToggle,"save applies the selected theme size and hide behavior: "+sample);
+     Click(save);Check(applied!=null&&applied.Theme=="dark"&&applied.Mode=="compact"&&applied.HideToTrayOnToggle&&dialog.Visible&&dialog.UpdateBlockReason==null,"save applies appearance and keeps the current tab open: "+sample);
     }
    }
   }finally{PanelTheme.SetMode(previous);}
+  TestSettingsTabDrafts();
+ }
+ static void TestSettingsTabDrafts() {
+  var commandPath=Path.Combine(Preferences.Root,"commands.json");var modePath=Path.Combine(Preferences.Root,"modes.json");
+  var oldCommands=File.Exists(commandPath)?File.ReadAllBytes(commandPath):null;
+  var oldModes=File.Exists(modePath)?File.ReadAllBytes(modePath):null;
+  var previousTheme=PanelTheme.Mode;
+  try {
+   File.Delete(commandPath);File.Delete(modePath);PanelTheme.SetMode(UiTheme.Light);
+   var actions=new List<string>();WindowSettings applied=null;
+   using(var dialog=new SettingsDialog(WindowSettings.Defaults(),next=>{applied=next;return null;},actions.Add)) {
+    dialog.Show();Pump(30);
+    var windowTab=SettingsTab(dialog,"窗口");windowTab.Focus();
+    Native.PostMessage(windowTab.Handle,0x100,new IntPtr((int)Keys.Right),IntPtr.Zero);Pump(30);
+    Check(SettingsTab(dialog,"快捷键").Focused&&((Panel)Field(dialog,"shortcutsPage")).Visible,"queued Right key switches and focuses the next tab");
+    var toggle=(HotkeyBox)Field(dialog,"toggle");toggle.Focus();PressKey(toggle,(Keys)WindowSettings.Defaults().CaptureKeys);
+    SelectSettingsTab(dialog,"窗口");Click((Button)Field(dialog,"save"));
+    Check(applied==null&&((Label)Field(dialog,"error")).Text.Contains("快捷键"),"saving the window tab explains invalid pending shortcuts in another tab");
+    SelectSettingsTab(dialog,"快捷键");toggle.Focus();PressKey(toggle,(Keys)K(Keys.F20));
+    SelectSettingsTab(dialog,"划词");
+    ((PanelSwitch)Field(dialog,"automaticSelection")).PerformClick();((PanelSwitch)Field(dialog,"clipboardFallback")).PerformClick();
+    SelectSettingsTab(dialog,"快捷指令");
+    var commandName=(TextBox)Field(dialog,"commandName");var commandBody=(TextBox)Field(dialog,"commandBody");
+    commandName.Text=new string('字',17);commandBody.Text="未保存的指令";Click((Button)Field(dialog,"saveEntry"));
+    var nameError=(Label)Field(dialog,"nameError");var validation=nameError.Text;
+    SelectSettingsTab(dialog,"聊天模式");
+    Click((Button)Field(dialog,"addMode"));
+    var modeName=(TextBox)Field(dialog,"modeName");var modeBody=(TextBox)Field(dialog,"modeBody");
+    modeName.Text="页签测试模式";modeBody.Text="未保存的提示词";
+    SelectSettingsTab(dialog,"窗口");
+    ((PanelChoices)Field(dialog,"themeChoice")).SelectedIndex=2;
+    ((PanelChoices)Field(dialog,"opacityChoice")).SelectedIndex=1;
+    Check(!File.Exists(commandPath)&&!File.Exists(modePath)&&applied==null&&actions.Count==0,"switching tabs never saves drafts");
+    Click((Button)Field(dialog,"checkUpdates"));
+    Check(actions.SequenceEqual(new[]{"updates"})&&dialog.UpdateBlockReason.Contains("指令"),"checking for updates keeps the window open and blocks installation for drafts in other tabs");
+    UseSettingsAction(dialog,"粘贴导入");
+    Check(dialog.Visible&&((Button)Field(dialog,"keepEditing")).Visible&&actions.Count==1,"clipboard import waits for confirmation before discarding hidden drafts");
+    Click((Button)Field(dialog,"keepEditing"));
+    SelectSettingsTab(dialog,"快捷指令");
+    Check(commandName.Text.Length==17&&commandBody.Text=="未保存的指令"&&validation.Length>0&&nameError.Text==validation,"command draft and its field validation survive a tab round trip");
+    commandName.Text="页签测试指令";Click((Button)Field(dialog,"save"));
+    Check(PromptCatalog.Load().Commands.Any(c=>c.Custom&&c.Name=="页签测试指令"&&c.Instruction=="未保存的指令")&&!File.Exists(modePath)&&applied==null&&dialog.Visible,"saving commands commits only the command catalog");
+    SelectSettingsTab(dialog,"窗口");Click((Button)Field(dialog,"save"));
+    PanelTheme.SetMode(UiTheme.Dark);dialog.ApplyTheme();
+    Check(applied!=null&&applied.ToggleKeys==K(Keys.F20)&&applied.AutomaticSelection==true&&applied.SelectionClipboardFallback&&applied.OpacityPercent==85&&applied.Theme=="dark","window, shortcut and selection changes survive tab switches and save together");
+    Check(dialog.UpdateBlockReason.Contains("模式"),"saving preferences leaves the unsaved mode draft protected");
+    SelectSettingsTab(dialog,"聊天模式");
+    Check(modeName.Text=="页签测试模式"&&modeBody.Text=="未保存的提示词"&&modeBody.BackColor==PanelTheme.Back&&modeBody.ForeColor==PanelTheme.Ink,"mode draft survives other saves and an in-place theme change");
+    Click((Button)Field(dialog,"save"));
+    Check(ModeCatalog.Load().Custom.Any(m=>m.Name=="页签测试模式"&&m.Instruction=="未保存的提示词")&&dialog.UpdateBlockReason==null&&dialog.Visible,"mode save persists the remaining draft and clears the update block");
+    UseSettingsAction(dialog,"使用帮助");
+    Check(!dialog.Visible&&actions.SequenceEqual(new[]{"updates","commands","modes","help"}),"utility actions route once and a clean settings session closes normally");
+   }
+  }finally{
+   if(oldCommands==null)File.Delete(commandPath);else File.WriteAllBytes(commandPath,oldCommands);
+   if(oldModes==null)File.Delete(modePath);else File.WriteAllBytes(modePath,oldModes);
+   PanelTheme.SetMode(previousTheme);
+  }
  }
  static void TestEditorLayout(string directory) {
   var previousTheme=PanelTheme.Mode;
@@ -1087,7 +1178,7 @@ internal static class SettingsTests {
    }
    using(var guide=new GettingStartedDialog(guideSettings)){Check(guide.Step==0&&!GettingStarted.NeedsIntroduction,"manual help remains available after startup acknowledgement");}
    using(var dialog=new SettingsDialog(WindowSettings.Defaults(),delegate(WindowSettings next){return null;},delegate(string action){Check(action=="help","settings help action routes to the guide");})) {
-    dialog.Show();Application.DoEvents();Children(dialog).OfType<Button>().Single(b=>b.Text=="使用帮助").PerformClick();Check(!dialog.Visible,"help entry closes settings before opening another modal");
+    dialog.Show();Application.DoEvents();UseSettingsAction(dialog,"使用帮助");Check(!dialog.Visible,"help entry closes settings before opening another modal");
    }
    File.Delete(Path.Combine(root,"window-settings.json"));
    Check(!Preferences.AutomaticSelectionEnabled(),"fresh install never enables experimental mouse hook");

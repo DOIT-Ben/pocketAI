@@ -5,6 +5,10 @@ using System.Linq;
 using System.Windows.Forms;
 namespace DeepSeekFloat {
     internal sealed class SettingsDialog : Form {
+        private enum Page { Window, Shortcuts, Selection, Commands, Modes }
+        private static readonly int[] PageHeights={300,196,106,436,516};
+        private const int DefaultWidth=460,DefaultHeight=560,BodyTop=100,FooterHeight=68;
+        private const string SavedMessage="已保存";
         private readonly HotkeyBox toggle,capture,screenshot;
         private readonly PanelSwitch focus=new PanelSwitch("唤出后直接在输入框打字");
         private readonly PanelSwitch dock=new PanelSwitch("拖到屏幕边缘时收纳为标签");
@@ -18,19 +22,19 @@ namespace DeepSeekFloat {
         private readonly Label hint=new Label {AutoSize=false,BackColor=Color.Transparent,ForeColor=PanelTheme.Muted};
         private readonly Panel surface=new Panel {Name="settings-surface",Dock=DockStyle.Fill,BackColor=PanelTheme.Back};
         private readonly Panel body=new Panel {Name="settings-body",AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
-        private readonly Panel content=new Panel {BackColor=PanelTheme.Back,TabStop=false};
+        private readonly PanelChoices pageTabs=new PanelChoices("窗口","快捷键","划词","快捷指令","聊天模式") {Name="settings-tabs",AccessibleName="设置页签",AccessibleRole=AccessibleRole.PageTabList};
+        private readonly Panel windowPage=new Panel {Name="settings-window",BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel shortcutsPage=new Panel {Name="settings-shortcuts",BackColor=PanelTheme.Back,TabStop=false};
+        private readonly Panel selectionPage=new Panel {Name="settings-selection",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel commandsPage=new Panel {Name="settings-commands",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel modesPage=new Panel {Name="settings-modes",BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel footer=new Panel {Name="settings-footer",BackColor=PanelTheme.Back};
         private readonly Panel commandList=new Panel {AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
         private readonly Panel modeList=new Panel {AutoScroll=true,BackColor=PanelTheme.Back,TabStop=false};
         private readonly PanelButton save=new PanelButton("保存") {Primary=true};
-        private readonly PanelButton cancel=new PanelButton("取消") {DialogResult=DialogResult.Cancel};
-        private readonly PanelButton saveCommands=new PanelButton("保存指令") {Primary=true};
-        private readonly PanelButton saveModes=new PanelButton("保存模式") {Primary=true};
-        private readonly PanelButton backToGeneral=new PanelButton("返回");
-        private readonly PanelButton keepEditing=new PanelButton("继续编辑");
-        private readonly PanelButton discardEditing=new PanelButton("放弃并返回") {Ghost=true};
+        private readonly PanelButton cancel=new PanelButton("关闭");
+        private readonly PanelButton keepEditing=new PanelButton("继续编辑") {Primary=true};
+        private readonly PanelButton discardEditing=new PanelButton("放弃修改");
         private readonly PanelButton addCommand=new PanelButton("填入示例") {Ghost=true};
         private readonly PanelButton restoreDefault=new PanelButton("恢复默认") {Ghost=true};
         private readonly PanelButton saveEntry=new PanelButton("保存到列表");
@@ -49,7 +53,15 @@ namespace DeepSeekFloat {
         private readonly Label heading;
         private readonly Label appVersion;
         private readonly PanelButton checkUpdates;
-        private readonly WindowSettings original;
+        private readonly PanelButton moreActions=new PanelButton("更多") {Ghost=true,AccessibleName="更多设置操作"};
+        private readonly Func<WindowSettings,string> apply;
+        private readonly Action<string> quickAction;
+        private readonly Panel[] pages;
+        private readonly int[] scrollPositions=new int[PageHeights.Length];
+        private readonly string[] pageMessages=new string[PageHeights.Length];
+        private int activePage=-1;
+        private TrayMenu actionsMenu;
+        private WindowSettings original;
         private static readonly string[][] Examples={
             new[]{"提炼要点","请从下面的材料提炼 3–5 个要点，用简短列表输出，不添加材料中没有的事实。"},
             new[]{"润色表达","请润色下面的文字，保持原意和语言，让表达更清楚、自然、简洁。"},
@@ -57,8 +69,8 @@ namespace DeepSeekFloat {
         };
         private List<PromptCommand> draft=new List<PromptCommand>();
         private ModeCatalog.Catalog modeDraft;
-        private string loadError,modeLoadError;
-        private bool commandsDirty,editorDirty,confirming,confirmCloses,onCommandsPage,onModesPage;
+        private string pendingCloseAction,preCloseMessage;
+        private bool commandsLoaded,commandsDirty,editorDirty,confirming;
         private bool modesDirty,modeEditorDirty;
         // Null = nothing loaded in the editor; a builtin id edits the prompt
         // override only; a custom id edits name+prompt.
@@ -76,6 +88,8 @@ namespace DeepSeekFloat {
         private Point rememberedScroll;
         private int rememberedSelectionStart,rememberedSelectionLength;
         private int sessionRestoreVersion;
+        private Color mutedColor=PanelTheme.Muted;
+        private Color errorColor=PanelTheme.Error;
         internal event Action<bool> ShortcutEntryChanged;
         internal bool ShortcutEntryFocused {get{return toggle.ContainsFocus||capture.ContainsFocus||screenshot.ContainsFocus;}}
         internal void ShowSessionError(string message){error.Text=message;}
@@ -83,36 +97,28 @@ namespace DeepSeekFloat {
             int previous=original.Mode=="reading"?2:original.Mode=="compact"?1:0;
             original.Mode="custom";if(windowMode.SelectedIndex==previous)windowMode.SelectedIndex=0;
         }
-        // Action rows keep >=24 DIP of tail padding inside the scrollable
-        // page, so a height-clamped window cuts into padding before it cuts
-        // into controls.
-        private const int GeneralContentHeight=692,CommandsContentHeight=436,ModesContentHeight=516;
-        // Header 52 + content + viewport slack 12 + footer band 80: the dialog
-        // is exactly as tall as the active page, so nothing scrolls by default.
-        private int DialogHeight(){return (onCommandsPage||onModesPage?144:132)+(onCommandsPage?CommandsContentHeight:onModesPage?ModesContentHeight:GeneralContentHeight);}
-        private void ApplyDialogHeight(){
-            // During construction no owner has been assigned yet. Asking for
-            // Screen.FromControl would create the HWND before ShowDialog can
-            // inherit its owner's native topmost band.
-            var area=(IsHandleCreated?Screen.FromControl(this):Screen.FromRectangle(Bounds)).WorkingArea;
-            var requested=new Rectangle(Location,new Size(Width,S(DialogHeight())));
-            var fitted=FitBounds(requested,area,scale);
-            if(Bounds!=fitted){Bounds=fitted;Arrange();}
-        }
         internal SettingsDialog(WindowSettings settings,Func<WindowSettings,string> apply,Action<string> quickAction=null,string openPage=null) {
+            this.apply=apply;this.quickAction=quickAction;
             original=settings.Clone();toggle=new HotkeyBox(settings.ToggleKeys);capture=new HotkeyBox(settings.CaptureKeys);screenshot=new HotkeyBox(settings.ScreenshotKeys,true);
             toggle.AccessibleName="唤出 / 收起快捷键";capture.AccessibleName="选中文字取词快捷键";screenshot.AccessibleName="截图提问快捷键";
             using(var graphics=Graphics.FromHwnd(IntPtr.Zero))scale=graphics.DpiX/96f;
             Text=Brand.Name+" 设置";Font=PanelTheme.CompactFont();BackColor=PanelTheme.Back;ForeColor=PanelTheme.Ink;DoubleBuffered=true;
             FormBorderStyle=FormBorderStyle.None;MaximizeBox=false;MinimizeBox=false;ShowInTaskbar=false;StartPosition=FormStartPosition.Manual;
-            AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(S(460),S(DialogHeight()));Padding=Padding.Empty;
+            AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(S(DefaultWidth),S(DefaultHeight));Padding=Padding.Empty;
             Controls.Add(surface);
             heading=LabelAt(surface,"小窗设置",20,14,292,28,PanelTheme.HeadingSize,true);
             surface.Controls.Add(close);close.Click+=delegate{AttemptClose();};
             heading.MouseDown+=Drag;surface.MouseDown+=Drag;
-            surface.Controls.Add(body);body.Controls.Add(content);body.Controls.Add(commandsPage);body.Controls.Add(modesPage);surface.Controls.Add(footer);
-            content.Size=new Size(S(420),S(GeneralContentHeight));
-            var keys=GeneralSection("快捷键",0,174);
+            surface.Controls.Add(pageTabs);
+            foreach(Control tab in pageTabs.Controls)tab.AccessibleRole=AccessibleRole.PageTab;
+            surface.Controls.Add(body);surface.Controls.Add(footer);
+            pages=new[]{windowPage,shortcutsPage,selectionPage,commandsPage,modesPage};
+            for(int i=0;i<pages.Length;i++) {
+                pages[i].Visible=false;
+                pages[i].Size=new Size(S(DefaultWidth-40),S(PageHeights[i]));
+                body.Controls.Add(pages[i]);
+            }
+            var keys=GeneralSection(shortcutsPage,"全局快捷键",0,174);
             KeyRow(keys,"唤出 / 收起",toggle,28);KeyRow(keys,"选中文字取词",capture,70);KeyRow(keys,"截图提问",screenshot,112);
             hint.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);hint.Text="点击录入；Tab 完成，Esc 取消。";Place(keys,hint,0,152,330,20);
             restoreDefault.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);restoreDefault.AccessibleName="恢复默认快捷键";tips.SetToolTip(restoreDefault,"回到 Ctrl+Space 与 Ctrl+Shift+D");Place(keys,restoreDefault,346,150,74,24);restoreDefault.Anchor=AnchorStyles.Top|AnchorStyles.Right;
@@ -129,12 +135,12 @@ namespace DeepSeekFloat {
                 input.Leave+=delegate{if(IsHandleCreated&&!IsDisposed)BeginInvoke(new Action(delegate{if(!IsDisposed&&ShortcutEntryChanged!=null)ShortcutEntryChanged(ShortcutEntryFocused);}));};
                 input.ExitCaptureRequested+=delegate{close.Focus();};
             }
-            var behavior=GeneralSection("窗口行为",190,130);
+            var behavior=GeneralSection(windowPage,"窗口行为",154,130);
             focus.Checked=settings.FocusOnOpen;Place(behavior,focus,0,26,420,32);focus.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             dock.Checked=settings.EdgeDockEnabled;Place(behavior,dock,0,64,420,32);dock.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             tips.SetToolTip(dock,"拖到屏幕左右边缘释放即收纳为标签，点击标签恢复。");
             hideMode.SelectedIndex=settings.HideToTrayOnToggle?1:0;GeneralChoice(behavior,"收起方式",hideMode,96);
-            var selection=GeneralSection("划词浮窗",336,90);
+            var selection=GeneralSection(selectionPage,"划词浮窗",0,90);
             automaticSelection.Checked=settings.AutomaticSelection==true;
             clipboardFallback.Checked=settings.SelectionClipboardFallback;
             clipboardFallback.Enabled=automaticSelection.Checked;
@@ -142,78 +148,31 @@ namespace DeepSeekFloat {
             Place(selection,automaticSelection,0,24,420,32);automaticSelection.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             Place(selection,clipboardFallback,0,58,420,32);clipboardFallback.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
             tips.SetToolTip(clipboardFallback,"松开鼠标后尝试复制一次，若剪贴板仍是本次复制的内容，再恢复原内容。");
-            var appearance=GeneralSection("外观",442,138);
+            var appearance=GeneralSection(windowPage,"外观",0,138);
             windowMode.SelectedIndex=settings.Mode=="reading"?2:settings.Mode=="compact"?1:0;GeneralChoice(appearance,"窗口尺寸",windowMode,26);
             themeChoice.SelectedIndex=settings.Theme=="dark"?2:settings.Theme=="light"?1:0;GeneralChoice(appearance,"主题",themeChoice,66);
             themeChoice.AccessibleName="界面主题";
             opacityChoice.SelectedIndex=settings.OpacityPercent==70?2:settings.OpacityPercent==85?1:0;
             opacityChoice.AccessibleName="主小窗不透明度";GeneralChoice(appearance,"不透明度",opacityChoice,106);
-            var actions=new Panel {Margin=Padding.Empty,Padding=Padding.Empty,BackColor=PanelTheme.Back};
-            Place(content,actions,0,658,420,PanelTheme.ControlHeight);actions.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
-            var refresh=new PanelButton("刷新页面") {Ghost=true};var import=new PanelButton("粘贴导入") {Ghost=true};var help=new PanelButton("使用帮助") {Ghost=true};
-            tips.SetToolTip(import,"导入剪贴板中的文字");
-            var actionButtons=new[]{refresh,import,help};
-            foreach(var button in actionButtons){button.Margin=Padding.Empty;button.Enabled=quickAction!=null;actions.Controls.Add(button);}
-            // In-place navigation, unlike the three actions above that close the
-            // window; always available so the commands page is discoverable.
-            var commands=new PanelButton("快捷指令");commands.Margin=Padding.Empty;commands.AccessibleName="快捷指令管理";
-            tips.SetToolTip(commands,"自定义取词栏「更多指令」中的条目");
-            commands.Click+=delegate{ShowCommandsPage(true);};
-            var management=GeneralSection("内容与模式",596,54);
-            Place(management,commands,0,24,206,30);
-            var modes=new PanelButton("聊天模式");modes.Margin=Padding.Empty;modes.AccessibleName="聊天模式提示词";
-            tips.SetToolTip(modes,"自定义各模式的提示词，或新增自己的模式");
-            modes.Click+=delegate{ShowModesPage(true);};
-            Place(management,modes,214,24,206,30);
-            management.Resize+=delegate{int half=Math.Max(1,(management.ClientSize.Width-S(8))/2);commands.SetBounds(0,S(24),half,S(30));modes.SetBounds(half+S(8),S(24),half,S(30));};
-
-            appVersion=LabelAt(surface,"v"+System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location).ProductVersion,132,20,92,22,PanelTheme.CaptionSize,false);appVersion.ForeColor=PanelTheme.Muted;
+            foreach(var choice in new[]{windowMode,themeChoice,opacityChoice,hideMode})
+                choice.SelectedIndexChanged+=delegate{ClearSavedMessage();};
+            foreach(var setting in new[]{focus,dock,automaticSelection,clipboardFallback})
+                setting.Click+=delegate{ClearSavedMessage();};
+            appVersion=LabelAt(surface,"v"+System.Diagnostics.FileVersionInfo.GetVersionInfo(System.Reflection.Assembly.GetExecutingAssembly().Location).ProductVersion,116,17,82,24,PanelTheme.CaptionSize,false);appVersion.ForeColor=PanelTheme.Muted;
             checkUpdates=new PanelButton("检查更新") {Ghost=true,AccessibleName="检查正式版本更新",Enabled=quickAction!=null};
-            Place(surface,checkUpdates,310,16,86,28);checkUpdates.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+            surface.Controls.Add(checkUpdates);surface.Controls.Add(moreActions);
             checkUpdates.Click+=delegate{if(quickAction!=null)quickAction("updates");};
-            var allActions=new[]{refresh,import,help};
-            Action arrangeActions=delegate{for(int i=0;i<allActions.Length;i++){int left=actions.Width*i/allActions.Length,right=actions.Width*(i+1)/allActions.Length;allActions[i].SetBounds(left,0,right-left,actions.Height);}};
-            actions.Resize+=delegate{arrangeActions();};arrangeActions();
-            // Same close-then-act contract as the other quick actions; the host
-            // restores a docked window before showing the feedback dialog.
-            var feedback=new PanelButton("反馈") {Ghost=true};feedback.Margin=Padding.Empty;feedback.AccessibleName="发送反馈";
-            tips.SetToolTip(feedback,"把建议直接发给开发者");
-            feedback.Click+=delegate{DialogResult=DialogResult.Cancel;Close();if(quickAction!=null)quickAction("feedback");};
-            actions.Controls.Add(feedback);allActions=new[]{refresh,import,help,feedback};arrangeActions();
-            refresh.Click+=delegate{DialogResult=DialogResult.Cancel;Close();quickAction("refresh");};
-            import.Click+=delegate{DialogResult=DialogResult.Cancel;Close();quickAction("import");};
-            help.Click+=delegate{DialogResult=DialogResult.Cancel;Close();quickAction("help");};
-            BuildCommandsPage(quickAction);
-            BuildModesPage(quickAction);
+            moreActions.Enabled=quickAction!=null;moreActions.Click+=delegate{ShowActionsMenu();};
+            BuildCommandsPage();
+            BuildModesPage();
             error.Font=PanelTheme.CompactFont(PanelTheme.CaptionSize);footer.Controls.Add(error);
+            error.TextChanged+=delegate{error.ForeColor=error.Text==SavedMessage?PanelTheme.Muted:PanelTheme.Error;};
             footer.Controls.Add(keepEditing);footer.Controls.Add(discardEditing);
             footer.Controls.Add(cancel);footer.Controls.Add(save);
-            footer.Controls.Add(backToGeneral);footer.Controls.Add(saveCommands);
-            footer.Controls.Add(saveModes);
-            save.Click+=delegate {
-                if(toggle.Recording||capture.Recording||screenshot.Recording){hint.Text="请先完成或取消快捷键录入。";return;}
-                var next=original.Clone();next.ToggleKeys=toggle.Combination;next.CaptureKeys=capture.Combination;next.FocusOnOpen=focus.Checked;next.EdgeDockEnabled=dock.Checked;next.HideToTrayOnToggle=hideMode.SelectedIndex==1;
-                next.ScreenshotKeys=screenshot.Combination;
-                next.OpacityPercent=SelectedOpacity;
-                next.AutomaticSelection=automaticSelection.Checked;
-                next.SelectionClipboardFallback=clipboardFallback.Checked;
-                next.Mode=windowMode.SelectedIndex==2?"reading":windowMode.SelectedIndex==1?"compact":"custom";
-                next.Theme=themeChoice.SelectedIndex==2?"dark":themeChoice.SelectedIndex==1?"light":"auto";
-                string failure=apply(next);if(failure!=null){error.Text=failure;return;}
-                DialogResult=DialogResult.OK;Close();
-            };
-            CancelButton=cancel;
+            save.Click+=delegate{SaveActivePage();};
             cancel.Click+=delegate{AttemptClose();};
-            saveCommands.Click+=delegate{SaveCommands(quickAction);};
-            saveModes.Click+=delegate{SaveModes(quickAction);};
-            backToGeneral.Click+=delegate{AttemptLeave(false);};
-            keepEditing.Click+=delegate{confirming=false;confirmCloses=false;UpdateFooterButtons();error.Text="";};
-            discardEditing.Click+=delegate{
-                confirming=false;
-                if(confirmCloses){closingApproved=true;DialogResult=DialogResult.Cancel;Close();return;}
-                if(onModesPage)DiscardModeEdits();else DiscardCommandEdits();
-                ShowGeneralPage();
-            };
+            keepEditing.Click+=delegate{ContinueEditing();};
+            discardEditing.Click+=delegate{CloseAndRoute(pendingCloseAction);};
             Shown+=delegate {
                 if(initialPlacementDone)return;
                 initialPlacementDone=true;
@@ -226,16 +185,16 @@ namespace DeepSeekFloat {
             };
             body.Layout+=delegate{ArrangeContent();};surface.Resize+=delegate{Arrange();};
             Controls.Add(frame);smoothFrame=new SmoothFrame(this,scale,delegate{frame.UpdateShape(this,scale,smoothFrame.Ready);},false);
-            if(openPage=="commands")ShowCommandsPage(true);
-            else if(openPage=="modes")ShowModesPage(true);
-            else ShowGeneralPage();
+            pageTabs.SelectedIndex=(int)(openPage=="commands"?Page.Commands:openPage=="modes"?Page.Modes:Page.Window);
+            pageTabs.SelectedIndexChanged+=delegate{ActivatePage();};
+            ActivatePage();
             Arrange();frame.UpdateShape(this,scale);
             Resize+=delegate{if(smoothFrame!=null)smoothFrame.SyncOwner();frame.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);};
             ResizeBegin+=delegate{smoothFrame.BeginInteractiveResize();};ResizeEnd+=delegate{smoothFrame.EndInteractiveResize();};
         }
         // ----- commands page -----
         private readonly ToolTip tips=new ToolTip();
-        private void BuildCommandsPage(Action<string> quickAction) {
+        private void BuildCommandsPage() {
             var intro=LabelAt(commandsPage,"选中网页文字后，这些指令会出现在取词栏的指令菜单里。",0,0,420,18,PanelTheme.CaptionSize,false);intro.ForeColor=PanelTheme.Muted;
             var intro2=LabelAt(commandsPage,"内置翻译、解释、提问不可修改；在下方新增自己的指令。",0,17,420,16,PanelTheme.CaptionSize,false);intro2.ForeColor=PanelTheme.Muted;
             Place(commandsPage,commandList,0,36,420,106);commandList.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
@@ -248,8 +207,8 @@ namespace DeepSeekFloat {
                 editorDirty=true;ClearFieldErrors();FocusEditor(commandName);
             };
             saveEntry.Click+=delegate{SaveEntry();};
-            commandName.TextChanged+=delegate{editorDirty=true;};
-            commandBody.TextChanged+=delegate{editorDirty=true;};
+            commandName.TextChanged+=delegate{editorDirty=true;ClearSavedMessage();};
+            commandBody.TextChanged+=delegate{editorDirty=true;ClearSavedMessage();};
             tips.SetToolTip(addCommand,"用示例预填下面的表单");
             tips.SetToolTip(saveEntry,"校验并加入上面的列表；点右下「保存指令」才写入文件生效");
         }
@@ -301,7 +260,7 @@ namespace DeepSeekFloat {
                 var captured=item;
                 var label=RowLabel(captured.Name,width);commandList.Controls.Add(label);label.SetBounds(S(8),y+2,width-S(120),S(24));
                 RowAction(commandList,"编辑",width-S(108),y,delegate{editing=captured;commandName.Text=captured.Name;commandBody.Text=captured.Instruction;editorDirty=false;ClearFieldErrors();FocusEditor(commandName);});
-                RowAction(commandList,"删除",width-S(54),y,delegate{draft.Remove(captured);commandsDirty=true;if(editing==captured){editing=null;ClearEditor();}RenderCommandList();});
+                RowAction(commandList,"删除",width-S(54),y,delegate{draft.Remove(captured);commandsDirty=true;ClearSavedMessage();if(editing==captured){editing=null;ClearEditor();}RenderCommandList();});
                 y+=S(30);
             }
             if(draft.Count==0) {
@@ -332,42 +291,60 @@ namespace DeepSeekFloat {
             commandsDirty=true;editorDirty=false;error.Text="";
             RenderCommandList();
         }
-        private void SaveCommands(Action<string> quickAction) {
+        private void SaveCommands() {
             if(editorDirty){SaveEntry();if(editorDirty)return;}
             string failure=PromptCatalog.Save(draft);
             if(failure!=null){error.Text=failure;return;}
-            commandsDirty=false;editorDirty=false;error.Text="";
+            commandsDirty=false;editorDirty=false;error.Text=SavedMessage;
             if(quickAction!=null)quickAction("commands");
-            ShowGeneralPage();
-        }
-        private void DiscardCommandEdits() {
-            LoadDraft();editing=null;ClearEditor();
         }
         private void LoadDraft() {
             var catalog=PromptCatalog.Load();
             draft=catalog.Commands.Where(c=>c.Custom).ToList();
-            loadError=catalog.Error;
+            commandsLoaded=true;
+            pageMessages[(int)Page.Commands]=catalog.Error;
+            RenderCommandList();
         }
         private void ClearEditor(){commandName.Text="";commandBody.Text="";editorDirty=false;ClearFieldErrors();}
         private void ClearFieldErrors(){nameError.Text="";instructionError.Text="";}
-        private int SelectedOpacity {get{return opacityChoice.SelectedIndex==2?70:opacityChoice.SelectedIndex==1?85:100;}}
-        private bool UnsavedCommands {get{return commandsDirty||editorDirty;}}
+        private bool RecordingShortcut {get{return toggle.Recording||capture.Recording||screenshot.Recording;}}
+        private WindowSettings ReadSettingsDraft() {
+            var next=original.Clone();
+            next.ToggleKeys=toggle.Combination;
+            next.CaptureKeys=capture.Combination;
+            next.ScreenshotKeys=screenshot.Combination;
+            next.FocusOnOpen=focus.Checked;
+            next.EdgeDockEnabled=dock.Checked;
+            next.HideToTrayOnToggle=hideMode.SelectedIndex==1;
+            next.OpacityPercent=opacityChoice.SelectedIndex==2?70:opacityChoice.SelectedIndex==1?85:100;
+            next.AutomaticSelection=automaticSelection.Checked;
+            next.SelectionClipboardFallback=clipboardFallback.Checked;
+            next.Mode=windowMode.SelectedIndex==2?"reading":windowMode.SelectedIndex==1?"compact":"custom";
+            next.Theme=themeChoice.SelectedIndex==2?"dark":themeChoice.SelectedIndex==1?"light":"auto";
+            return next;
+        }
+        private string UnsavedArea() {
+            if(commandsDirty||editorDirty)return "快捷指令";
+            if(modesDirty||modeEditorDirty)return "聊天模式";
+            var next=ReadSettingsDraft();
+            if(next.AutomaticSelection!=(original.AutomaticSelection==true)||next.SelectionClipboardFallback!=original.SelectionClipboardFallback)
+                return "划词设置";
+            if(next.ToggleKeys!=original.ToggleKeys||next.CaptureKeys!=original.CaptureKeys||next.ScreenshotKeys!=original.ScreenshotKeys)
+                return "快捷键设置";
+            if(next.OpacityPercent!=original.OpacityPercent||next.FocusOnOpen!=original.FocusOnOpen||next.EdgeDockEnabled!=original.EdgeDockEnabled||
+                next.HideToTrayOnToggle!=original.HideToTrayOnToggle||next.Mode!=original.Mode||next.Theme!=original.Theme)
+                return "窗口设置";
+            return null;
+        }
         internal string UpdateBlockReason {
             get {
-                if(toggle.Recording||capture.Recording||screenshot.Recording)return "请先完成或取消设置中的快捷键录入，再安装更新。";
-                if(UnsavedCommands)return "快捷指令有未保存的修改，请先保存或放弃修改。";
-                if(UnsavedModes)return "聊天模式有未保存的修改，请先保存或放弃修改。";
-                string nextMode=windowMode.SelectedIndex==2?"reading":windowMode.SelectedIndex==1?"compact":"custom";
-                string nextTheme=themeChoice.SelectedIndex==2?"dark":themeChoice.SelectedIndex==1?"light":"auto";
-                if(automaticSelection.Checked!=(original.AutomaticSelection==true)||clipboardFallback.Checked!=original.SelectionClipboardFallback)
-                    return "划词设置有未保存的修改，请先保存或取消设置，再安装更新。";
-                if(toggle.Combination!=original.ToggleKeys||capture.Combination!=original.CaptureKeys||screenshot.Combination!=original.ScreenshotKeys||SelectedOpacity!=original.OpacityPercent||focus.Checked!=original.FocusOnOpen||dock.Checked!=original.EdgeDockEnabled||(hideMode.SelectedIndex==1)!=original.HideToTrayOnToggle||nextMode!=original.Mode||nextTheme!=original.Theme)
-                    return "设置有未保存的修改，请先保存或取消设置，再安装更新。";
-                return null;
+                if(RecordingShortcut)return "请先完成或取消设置中的快捷键录入，再安装更新。";
+                var area=UnsavedArea();
+                return area==null?null:area+"有未保存的修改，请先保存或放弃修改，再安装更新。";
             }
         }
         // ----- modes page -----
-        private void BuildModesPage(Action<string> quickAction) {
+        private void BuildModesPage() {
             var intro=LabelAt(modesPage,"内置模式可改提示词，也可新增自己的模式；普通对话不加任务提示词。",0,0,420,18,PanelTheme.CaptionSize,false);intro.ForeColor=PanelTheme.Muted;
             // 196 DIP fits ordinary + all five builtins (24/28-row rhythm)
             // without scrolling, so the default view never shows the
@@ -389,8 +366,8 @@ namespace DeepSeekFloat {
                 modeBody.Text=ChatModes.All.First(m=>m.Id==editingModeId).Instruction;
                 ClearModeFieldErrors();UpdateModeEditorState();RenderModeList();
             };
-            modeName.TextChanged+=delegate{modeEditorDirty=true;};
-            modeBody.TextChanged+=delegate{modeEditorDirty=true;};
+            modeName.TextChanged+=delegate{modeEditorDirty=true;ClearSavedMessage();};
+            modeBody.TextChanged+=delegate{modeEditorDirty=true;ClearSavedMessage();};
             tips.SetToolTip(addMode,"用示例预填下面的表单，开始一个新模式");
             tips.SetToolTip(saveModeEntry,"校验并加入上面的列表；点右下「保存模式」才写入文件生效");
             tips.SetToolTip(resetMode,"把内置模式的提示词恢复为出厂文案");
@@ -425,6 +402,7 @@ namespace DeepSeekFloat {
                 RowAction(modeList,"编辑",width-S(108),y,delegate{EditCustomMode(captured);});
                 RowAction(modeList,"删除",width-S(54),y,delegate{
                     modeDraft.Custom.Remove(captured);modesDirty=true;
+                    ClearSavedMessage();
                     modeDraft.QuickModes.Remove(captured.Id);
                     if(modeDraft.QuickModes.Count==0)modeDraft.QuickModes.Add("question");
                     if(editingModeId==captured.Id)ClearModeEditor();
@@ -500,67 +478,104 @@ namespace DeepSeekFloat {
             modesDirty=true;modeEditorDirty=false;error.Text="";
             RenderModeList();UpdateModeEditorState();
         }
-        private void SaveModes(Action<string> quickAction) {
+        private void SaveModes() {
             if(modeEditorDirty){SaveModeEntry();if(modeEditorDirty)return;}
             string failure=ModeCatalog.Save(modeDraft);
             if(failure!=null){error.Text=failure;return;}
-            modesDirty=false;modeEditorDirty=false;error.Text="";
+            modesDirty=false;modeEditorDirty=false;error.Text=SavedMessage;
             if(quickAction!=null)quickAction("modes");
-            ShowGeneralPage();
-        }
-        private void DiscardModeEdits(){LoadModeDraft();ClearModeEditor();}
-        private void LoadModeDraft() {
-            modeDraft=ModeCatalog.Load();
-            modeLoadError=modeDraft.Error;
         }
         private void ClearModeEditor(){editingModeId=null;editingModeCustom=false;modeName.ReadOnly=false;modeName.Text="";modeBody.Text="";modeEditorDirty=false;ClearModeFieldErrors();UpdateModeEditorState();}
         private void ClearModeFieldErrors(){modeNameError.Text="";modeInstructionError.Text="";}
-        private bool UnsavedModes {get{return modesDirty||modeEditorDirty;}}
-        // ----- page switching -----
-        // All three pages switch through the same shape; only the freshly
-        // loaded state and the load-error text differ per page.
-        private void ActivatePage(Panel page,string title,int height,string pageError) {
-            onCommandsPage=page==commandsPage;onModesPage=page==modesPage;confirming=false;
-            heading.Text=title;
-            foreach(Control candidate in new Control[]{content,commandsPage,modesPage})candidate.Visible=candidate==page;
-            error.Text=pageError??"";error.ForeColor=PanelTheme.Error;
-            page.Size=new Size(S(420),S(height));
-            body.AutoScrollMinSize=new Size(0,S(height));
-            // A layout pass that throws mid-way (now guarded) or a clipped
-            // first paint can leave bands of these hand-painted controls
-            // unpainted, which reads as crushed rows. Repaint the settled
-            // page fully, children included.
-            if(IsHandleCreated)page.Invalidate(true);
+        private void ActivatePage() {
+            body.SuspendLayout();
+            if(activePage>=0) {
+                scrollPositions[activePage]=-body.AutoScrollPosition.Y;
+                pageMessages[activePage]=error.Text==SavedMessage?null:error.Text;
+                pages[activePage].Hide();
+            }
+            body.AutoScrollPosition=Point.Empty;
+            activePage=pageTabs.SelectedIndex;
+            if((Page)activePage==Page.Commands&&!commandsLoaded)LoadDraft();
+            if((Page)activePage==Page.Modes&&modeDraft==null) {
+                modeDraft=ModeCatalog.Load();
+                pageMessages[activePage]=modeDraft.Error;
+                RenderModeList();
+            }
+            pages[activePage].Show();
+            error.Text=pageMessages[activePage]??"";
+            body.ResumeLayout(true);
             UpdateFooterButtons();
-            ApplyDialogHeight();
-            Arrange();
+            body.AutoScrollPosition=new Point(0,scrollPositions[activePage]);
+            pages[activePage].Invalidate(true);
         }
-        private void ShowGeneralPage(){ActivatePage(content,"小窗设置",GeneralContentHeight,null);}
-        private void ShowCommandsPage(bool fresh) {
-            if(fresh){LoadDraft();editing=null;ClearEditor();}
-            RenderCommandList();
-            ActivatePage(commandsPage,"快捷指令",CommandsContentHeight,loadError);
+        private void SaveActivePage() {
+            if((Page)activePage==Page.Commands){SaveCommands();return;}
+            if((Page)activePage==Page.Modes){SaveModes();return;}
+            if(RecordingShortcut){hint.Text="请先完成或取消快捷键录入。";return;}
+            var next=ReadSettingsDraft();
+            var validation=HotkeyBindings.Validate(next.ToggleKeys,next.CaptureKeys,next.ScreenshotKeys);
+            if(validation!=null){error.Text=validation+" 可在「快捷键」修改。";return;}
+            string failure=apply(next);
+            if(failure!=null){error.Text=failure;return;}
+            original=next.Clone();
+            error.Text=SavedMessage;
         }
-        private void ShowModesPage(bool fresh) {
-            if(fresh){LoadModeDraft();ClearModeEditor();}
-            RenderModeList();
-            ActivatePage(modesPage,"聊天模式",ModesContentHeight,modeLoadError);
+        private void ClearSavedMessage() {
+            if(error.Text==SavedMessage)error.Text="";
         }
-        private void AttemptClose(){AttemptLeave(true);}
-        private void AttemptLeave(bool closes) {
-            if(onCommandsPage&&UnsavedCommands) { confirmCloses=closes;confirming=true;error.Text="有未保存的指令修改。";error.ForeColor=PanelTheme.Error;UpdateFooterButtons();return; }
-            if(onModesPage&&UnsavedModes) { confirmCloses=closes;confirming=true;error.Text="有未保存的模式修改。";error.ForeColor=PanelTheme.Error;UpdateFooterButtons();return; }
-            if(onCommandsPage||onModesPage) { ShowGeneralPage();return; }
-            DialogResult=DialogResult.Cancel;Close();
+        private void ShowActionsMenu() {
+            if(actionsMenu!=null)actionsMenu.Dispose();
+            actionsMenu=new TrayMenu(scale);
+            actionsMenu.AddAction("使用帮助",delegate{AttemptClose("help");});
+            actionsMenu.AddAction("反馈",delegate{AttemptClose("feedback");});
+            actionsMenu.AddDivider();
+            actionsMenu.AddAction("刷新页面",delegate{AttemptClose("refresh");});
+            actionsMenu.AddAction("粘贴导入",delegate{AttemptClose("import");});
+            actionsMenu.Show(moreActions.PointToScreen(new Point(moreActions.Width-actionsMenu.Width,moreActions.Height+S(4))));
+        }
+        private void AttemptClose(string action=null) {
+            if(confirming)return;
+            var area=UnsavedArea();
+            if(area!=null){ConfirmClose(action);return;}
+            CloseAndRoute(action);
+        }
+        private void ConfirmClose(string action) {
+            if(actionsMenu!=null)actionsMenu.Close();
+            preCloseMessage=error.Text;
+            pendingCloseAction=action;
+            confirming=true;
+            error.Text="有未保存的修改，关闭将放弃所有页签草稿。";
+            UpdateFooterButtons();
+            keepEditing.Focus();
+        }
+        private void ContinueEditing() {
+            confirming=false;
+            pendingCloseAction=null;
+            error.Text=preCloseMessage;
+            UpdateFooterButtons();
+            save.Focus();
+        }
+        private void CloseAndRoute(string action) {
+            closingApproved=true;
+            DialogResult=DialogResult.Cancel;
+            Close();
+            if(!IsDisposed&&Visible){closingApproved=false;return;}
+            if(action!=null&&quickAction!=null)quickAction(action);
         }
         private void UpdateFooterButtons() {
-            bool commands=onCommandsPage,modes=onModesPage;
-            save.Visible=!commands&&!modes;cancel.Visible=!commands&&!modes;
-            saveCommands.Visible=commands&&!confirming;saveModes.Visible=modes&&!confirming;
-            backToGeneral.Visible=(commands||modes)&&!confirming;
-            keepEditing.Visible=discardEditing.Visible=(commands||modes)&&confirming;
-            if(!commands&&!modes)error.ForeColor=PanelTheme.Error;
+            bool commands=(Page)activePage==Page.Commands,modes=(Page)activePage==Page.Modes;
+            save.Text=commands?"保存指令":modes?"保存模式":"保存";
+            UpdateSaveAvailability();
+            save.Visible=cancel.Visible=!confirming;
+            keepEditing.Visible=discardEditing.Visible=confirming;
+            pageTabs.Enabled=body.Enabled=!confirming;
+            checkUpdates.Enabled=moreActions.Enabled=!confirming&&quickAction!=null;
             Arrange();
+        }
+        private void UpdateSaveAvailability() {
+            save.Enabled=(Page)activePage!=Page.Shortcuts||
+                HotkeyBindings.Validate(toggle.Combination,capture.Combination,screenshot.Combination)==null;
         }
         // ----- shared layout -----
         private void PositionAtOwner() {
@@ -578,72 +593,74 @@ namespace DeepSeekFloat {
             var box=(HotkeyBox)sender;string validation=HotkeyBindings.Validate(toggle.Combination,capture.Combination,screenshot.Combination);
             hint.Text=validation??box.Feedback;hint.ForeColor=validation!=null||box.Invalid?PanelTheme.Error:PanelTheme.Muted;
             tips.SetToolTip(hint,hint.Text);
-            error.Text="";save.Enabled=validation==null;
+            if((Page)activePage==Page.Shortcuts&&!confirming)error.Text="";
+            UpdateSaveAvailability();
         }
         private void Arrange() {
             if(arranging)return;arranging=true;
             try {
                 int width=Math.Max(1,surface.ClientSize.Width-S(40));
-                heading.Width=Math.Min(S(96),Math.Max(1,surface.Width-S(180)));
-                appVersion.Visible=!onCommandsPage&&!onModesPage&&surface.Width>=S(390);
-                checkUpdates.Visible=!onCommandsPage&&!onModesPage;
-                appVersion.SetBounds(S(132),S(20),S(92),S(22));
-                checkUpdates.SetBounds(surface.Width-S(150),S(16),S(86),S(28));
-                close.SetBounds(surface.Width-S(52),S(16),S(32),S(28));
-                // Viewport runs to just above the footer; the old 136 left a
-                // band of dead white between the last row and the buttons.
-                body.SetBounds(S(20),S(52),width,Math.Max(1,surface.Height-S(132)));
-                footer.SetBounds(S(20),surface.Height-S(72),width,S(64));
-                error.SetBounds(0,0,width,S(28));
-                Button primary,secondary;
-                int primaryWidth,secondaryWidth;
-                if(!onCommandsPage&&!onModesPage){primary=save;secondary=cancel;primaryWidth=secondaryWidth=78;}
-                else if(confirming){primary=keepEditing;secondary=discardEditing;primaryWidth=80;secondaryWidth=96;}
-                else if(onCommandsPage){primary=saveCommands;secondary=backToGeneral;primaryWidth=86;secondaryWidth=70;}
-                else{primary=saveModes;secondary=backToGeneral;primaryWidth=86;secondaryWidth=70;}
-                int right=Math.Max(1,footer.ClientSize.Width);
-                primary.SetBounds(right-S(primaryWidth),S(34),S(primaryWidth),S(PanelTheme.CompactControlHeight));
-                secondary.SetBounds(right-S(primaryWidth)-S(6)-S(secondaryWidth),S(34),S(secondaryWidth),S(PanelTheme.CompactControlHeight));
+                heading.SetBounds(S(20),S(14),Math.Min(S(96),Math.Max(1,surface.Width-S(210))),S(28));
+                appVersion.Visible=surface.Width>=S(398);
+                appVersion.SetBounds(S(116),S(17),S(82),S(24));
+                checkUpdates.SetBounds(surface.Width-S(200),S(14),S(82),S(28));
+                moreActions.SetBounds(surface.Width-S(114),S(14),S(54),S(28));
+                close.SetBounds(surface.Width-S(52),S(14),S(32),S(28));
+                pageTabs.SetBounds(S(20),S(52),width,S(36));
+                footer.SetBounds(S(20),surface.Height-S(FooterHeight),width,S(FooterHeight));
+                body.SetBounds(S(20),S(BodyTop),width,Math.Max(1,footer.Top-S(BodyTop)));
+                error.SetBounds(0,0,width,S(24));
+                int buttonTop=S(26),buttonHeight=S(PanelTheme.CompactControlHeight);
+                int primaryWidth=S(90),secondaryWidth=S(84),right=footer.ClientSize.Width;
+                var primary=confirming?keepEditing:save;
+                var secondary=confirming?discardEditing:cancel;
+                primary.SetBounds(right-primaryWidth,buttonTop,primaryWidth,buttonHeight);
+                secondary.SetBounds(right-primaryWidth-S(8)-secondaryWidth,buttonTop,secondaryWidth,buttonHeight);
             }finally{arranging=false;}
             ArrangeContent();
-            if(onCommandsPage)ArrangeSubpage(commandsPage,CommandsContentHeight,commandList);
-            if(onModesPage)ArrangeSubpage(modesPage,ModesContentHeight,modeList);
-        }
-        private void ArrangeSubpage(Panel page,int height,Panel list) {
-            page.SetBounds(0,0,Math.Max(1,body.ClientSize.Width),S(height));
-            // Subpage children carry no Right anchors at all — anchoring
-            // inside an AutoScroll parent with a nonzero scroll position
-            // mangles child rectangles into slivers (BUG-017). Stretch every
-            // row here instead, except the fixed-width action buttons, so
-            // they stay side by side instead of smearing into gray bars
-            // (BUG-014).
-            foreach(Control row in page.Controls) {
-                var button=row as PanelButton;
-                if(button!=null&&(button.Ghost||button.Segment))continue;
-                row.Width=Math.Max(1,page.ClientSize.Width-row.Left);
-            }
-            list.Width=Math.Max(1,page.ClientSize.Width);
-            page.Invalidate(true);
         }
         private void ArrangeContent() {
-            if(arranging)return;arranging=true;
+            if(arranging||activePage<0)return;
+            arranging=true;
             try {
-                body.AutoScrollMinSize=new Size(0,S(onCommandsPage?CommandsContentHeight:onModesPage?ModesContentHeight:GeneralContentHeight));
-                content.SetBounds(0,body.AutoScrollPosition.Y,Math.Max(1,body.ClientSize.Width),S(GeneralContentHeight));
-                // Native anchor rounding can leave the last column one pixel outside
-                // a scrollbar-reduced viewport. Keep each row inside it; the hint
-                // spans under the restore-default button, which sits above it.
-                foreach(Control row in content.Controls)row.Width=Math.Max(1,content.ClientSize.Width-row.Left);
+                var page=pages[activePage];
+                int height=S(PageHeights[activePage]);
+                body.AutoScrollMinSize=new Size(0,height);
+                // Reserve the vertical gutter even on the first layout after
+                // switching from a page that did not have a scrollbar.
+                int gutter=height>body.Height?Math.Max(body.Width-body.ClientSize.Width,SystemInformation.VerticalScrollBarWidth):0;
+                page.SetBounds(0,body.AutoScrollPosition.Y,Math.Max(1,body.Width-gutter),height);
+                // Size the rows explicitly. Right anchors under AutoScroll can
+                // corrupt their bounds when a page is already scrolled (BUG-017).
+                foreach(Control row in page.Controls)row.Width=Math.Max(1,page.ClientSize.Width-row.Left);
             }finally{arranging=false;}
         }
         private int S(int value){return Math.Max(1,(int)Math.Round(value*scale));}
         internal void ApplyDpi(float value,Rectangle bounds) {
             if(value<=0)return;
-            float ratio=value/scale;scale=value;
+            float ratio=value/scale;
+            int scroll=-body.AutoScrollPosition.Y;
+            body.AutoScrollPosition=Point.Empty;
+            for(int i=0;i<scrollPositions.Length;i++)scrollPositions[i]=(int)Math.Round(scrollPositions[i]*ratio);
+            scale=value;
             surface.Scale(new SizeF(ratio,ratio));
             Bounds=FitBounds(bounds,Screen.FromRectangle(bounds).WorkingArea,scale);
             if(smoothFrame!=null)smoothFrame.UpdateScale(value);
-            Arrange();frame.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);
+            Arrange();
+            body.AutoScrollPosition=new Point(0,(int)Math.Round(scroll*ratio));
+            frame.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);
+        }
+        internal void ApplyTheme() {
+            RefreshColors(this);
+            mutedColor=PanelTheme.Muted;errorColor=PanelTheme.Error;
+            if(actionsMenu!=null)actionsMenu.Close();
+            if(smoothFrame!=null)smoothFrame.InvalidateTheme();
+            Invalidate(true);
+        }
+        private void RefreshColors(Control control) {
+            if(control.BackColor!=Color.Transparent)control.BackColor=PanelTheme.Back;
+            control.ForeColor=control.ForeColor==mutedColor?PanelTheme.Muted:control.ForeColor==errorColor?PanelTheme.Error:PanelTheme.Ink;
+            foreach(Control child in control.Controls)RefreshColors(child);
         }
         protected override void WndProc(ref Message m) {
             if(m.Msg==0x2e0){ApplyDpi(WindowDpi.MessageScale(m.WParam),WindowDpi.Suggested(m.LParam));m.Result=IntPtr.Zero;return;}
@@ -651,13 +668,22 @@ namespace DeepSeekFloat {
         }
         protected override void OnFormClosing(FormClosingEventArgs e) {
             base.OnFormClosing(e);
-            if(!e.Cancel&&!closingApproved&&(e.CloseReason==CloseReason.UserClosing||e.CloseReason==CloseReason.TaskManagerClosing)&&((onCommandsPage&&UnsavedCommands)||(onModesPage&&UnsavedModes))) {
-                e.Cancel=true;DialogResult=DialogResult.None;AttemptLeave(true);
+            if(e.Cancel||closingApproved||(e.CloseReason!=CloseReason.UserClosing&&e.CloseReason!=CloseReason.TaskManagerClosing))return;
+            var area=UnsavedArea();
+            if(area!=null) {
+                e.Cancel=true;DialogResult=DialogResult.None;
+                if(!confirming)ConfirmClose(null);
             }
+        }
+        protected override bool ProcessDialogKey(Keys keyData) {
+            if(keyData!=Keys.Escape)return base.ProcessDialogKey(keyData);
+            if(confirming)ContinueEditing();else AttemptClose();
+            return true;
         }
         private void Place(Control parent,Control child,int x,int y,int w,int h){child.SetBounds(S(x),S(y),S(w),S(h));parent.Controls.Add(child);}
         internal void SuspendForToggle() {
             sessionRestoreVersion++;
+            if(actionsMenu!=null)actionsMenu.Close();
             rememberedFocus=ActiveControl;rememberedScroll=body.AutoScrollPosition;
             var text=rememberedFocus as TextBoxBase;
             if(text!=null){rememberedSelectionStart=text.SelectionStart;rememberedSelectionLength=text.SelectionLength;}
@@ -682,8 +708,8 @@ namespace DeepSeekFloat {
             // Right anchors stay off the scrollable subpages: anchoring plus
             // a nonzero AutoScrollPosition is the documented WinForms
             // corruption that mangles child rectangles into slivers
-            // (BUG-017); ArrangeSubpage stretches those rows explicitly.
-            var label=new Label {Text=text,Font=PanelTheme.CompactFont(size,bold),ForeColor=PanelTheme.Ink,BackColor=Color.Transparent,TextAlign=ContentAlignment.MiddleLeft};Place(parent,label,x,y,w,h);if(parent==content)label.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;return label;
+            // (BUG-017).
+            var label=new Label {Text=text,Font=PanelTheme.CompactFont(size,bold),ForeColor=PanelTheme.Ink,BackColor=Color.Transparent,TextAlign=ContentAlignment.MiddleLeft};Place(parent,label,x,y,w,h);return label;
         }
         private void KeyRow(Control parent,string label,HotkeyBox box,int y) {
             LabelAt(parent,label,0,y,112,34,PanelTheme.BodySize,false);
@@ -693,8 +719,8 @@ namespace DeepSeekFloat {
             parent.Resize+=delegate{arrange();};arrange();
             box.Enter+=delegate{keyFrame.Accent=true;};box.Leave+=delegate{keyFrame.Accent=false;};
         }
-        private Panel GeneralSection(string title,int y,int height) {
-            var section=new Panel {BackColor=PanelTheme.Back,TabStop=false};Place(content,section,0,y,420,height);
+        private Panel GeneralSection(Panel page,string title,int y,int height) {
+            var section=new Panel {BackColor=PanelTheme.Back,TabStop=false};Place(page,section,0,y,420,height);
             LabelAt(section,title,0,0,420,20,PanelTheme.BodySize,true);
             return section;
         }
@@ -706,6 +732,6 @@ namespace DeepSeekFloat {
         }
         private void Drag(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left){Native.ReleaseCapture();Native.SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);}}
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);WindowFrame.ConfigureNativeBorder(Handle);frame.UpdateShape(this,scale,smoothFrame!=null&&smoothFrame.Ready);}
-        protected override void Dispose(bool disposing){if(disposing){tips.Dispose();if(smoothFrame!=null)smoothFrame.Dispose();}base.Dispose(disposing);}
+        protected override void Dispose(bool disposing){if(disposing){tips.Dispose();if(actionsMenu!=null)actionsMenu.Dispose();if(smoothFrame!=null)smoothFrame.Dispose();}base.Dispose(disposing);}
     }
 }

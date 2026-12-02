@@ -68,8 +68,15 @@ namespace DeepSeekFloat {
         private static void SettingsDrafts() {
             using(var owner=new Form{Bounds=new Rectangle(350,180,520,400)})using(var d=new SettingsDialog(WindowSettings.Defaults(),s=>null,a=>{})) {
                 owner.Show();d.Show(owner);Pump();Check(d.UpdateBlockReason==null,"clean settings do not block update");((PanelSwitch)Field(d,"focus")).Checked=false;Check(d.UpdateBlockReason!=null,"general setting dirty blocks update");((PanelSwitch)Field(d,"focus")).Checked=true;
-                Invoke(d,"ShowCommandsPage",true);((TextBox)Field(d,"commandBody")).Text="unsaved command";Check(d.UpdateBlockReason.Contains("指令"),"command editor draft detected");Invoke(d,"DiscardCommandEdits");Invoke(d,"ShowModesPage",true);((TextBox)Field(d,"modeBody")).Text="unsaved mode";Check(d.UpdateBlockReason.Contains("模式"),"mode editor draft detected");Invoke(d,"DiscardModeEdits");Invoke(d,"ShowGeneralPage");
-                ((HotkeyBox)Field(d,"toggle")).Focus();Pump();Check(d.UpdateBlockReason.Contains("录入"),"hotkey recording blocks update");Invoke(d,"AttemptClose");
+                var tabs=(PanelChoices)Field(d,"pageTabs");
+                tabs.SelectedIndex=3;
+                ((TextBox)Field(d,"commandName")).Text="更新回归指令";((TextBox)Field(d,"commandBody")).Text="unsaved command";
+                tabs.SelectedIndex=0;Check(d.UpdateBlockReason.Contains("指令"),"command draft in an inactive tab blocks update");
+                tabs.SelectedIndex=3;((Button)Field(d,"save")).PerformClick();
+                tabs.SelectedIndex=4;((TextBox)Field(d,"modeBody")).Text="unsaved mode";
+                tabs.SelectedIndex=2;Check(d.UpdateBlockReason.Contains("模式"),"mode draft in an inactive tab blocks update");
+                tabs.SelectedIndex=1;((HotkeyBox)Field(d,"toggle")).Focus();Pump();
+                Check(d.UpdateBlockReason.Contains("录入"),"hotkey recording blocks update");
             }
         }
         private static void Dialogs() {

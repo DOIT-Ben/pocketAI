@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2 — Settings tabs
+
+- Split Settings into Window, Shortcuts, Selection, Quick Commands, and Chat Modes. The tabs and Save stay visible when the current page scrolls.
+- Keep unsaved edits and page scroll positions across tab switches. Confirm before closing or running a utility action that would discard edits.
+- Keep update checks in the header, and group Help, Feedback, Refresh, and Clipboard Import under More. [中文更新说明](docs/releases/1.2.2.md)
+
 ## 1.2.1 — pocketAI
 
 - Use the pocketAI name and pocket mark in the interaction preview, the DSH plugin prototype and the packaged notices.
