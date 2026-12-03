@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.6 — Preserve the window mode when dragging
+
+- Keep the selected window preset when dragging the title bar across displays. Switch to a custom size only after a completed edge resize changes the window dimensions. [中文更新说明](docs/releases/1.2.6.md)
+
 ## 1.2.5 — Fading scrollbars
 
 - Hide scrollbar chrome until scrolling or hovering at the right edge in native dialogs. Share a thin, theme-aware thumb across Settings, Feedback, Help, and Updates.

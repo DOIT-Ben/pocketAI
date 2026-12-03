@@ -3,6 +3,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 namespace DeepSeekFloat {
@@ -15,6 +16,39 @@ namespace DeepSeekFloat {
         private static Point Anchor(Screen screen){return new Point(screen.WorkingArea.Left+screen.WorkingArea.Width/2,screen.WorkingArea.Top+screen.WorkingArea.Height/2);}
         private static void ShowAt(ChatWindow window,Screen screen){Call(window,"ShowChatAt",WakeTarget.At(Anchor(screen)));Pump();}
         private static bool Centered(ChatWindow window,Screen screen){var bounds=window.Bounds;var area=screen.WorkingArea;Console.WriteLine("Wake evidence: target="+screen.DeviceName+" work="+area+" actual="+bounds+" dpi="+Native.GetDpiForWindow(window.Handle));return area.Contains(bounds)&&Math.Abs(bounds.Left-(area.Left+(area.Width-bounds.Width)/2))<=2&&Math.Abs(bounds.Top-(area.Top+(area.Height-bounds.Height)/2))<=2;}
+        private static void MoveCompactWindow(ChatWindow window,Screen target,Action<bool,string> check) {
+            var area=target.WorkingArea;
+            Native.SendMessage(window.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
+            if(!Native.SetWindowPos(window.Handle,IntPtr.Zero,area.Left+40,area.Top+40,0,0,0x15))
+                throw new InvalidOperationException("Could not move the isolated compact window");
+            Pump();
+            Native.SendMessage(window.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
+            Pump();
+            var size=window.Size;
+            var savedMode=WindowSettings.Load().Mode;
+            Console.WriteLine("Compact move: target="+target.DeviceName+" dpi="+Native.GetDpiForWindow(window.Handle)+" size="+size+" mode="+savedMode);
+            check(Screen.FromHandle(window.Handle).DeviceName==target.DeviceName&&size==WindowModes.CompactSize(area.Size)&&savedMode=="compact",
+                "moving across displays preserves the compact preset and its saved mode");
+        }
+        private static void SizeCompactWindow(ChatWindow window,bool commit,Action<bool,string> check) {
+            var initial=window.Bounds;
+            var target=initial;
+            target.Width+=24;
+            var bounds=new Native.RECT {left=target.Left,top=target.Top,right=target.Right,bottom=target.Bottom};
+            var message=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(Native.RECT)));
+            try {
+                Native.SendMessage(window.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
+                Marshal.StructureToPtr(bounds,message,false);
+                Native.SendMessage(window.Handle,0x214,new IntPtr(2),message);
+                if(commit)window.Bounds=target;
+                Native.SendMessage(window.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
+            } finally { Marshal.FreeHGlobal(message); }
+            Pump();
+            if(commit)
+                check(window.Bounds==target&&WindowSettings.Load().Mode=="custom","committing an actual edge resize switches to custom mode");
+            else
+                check(window.Bounds==initial&&WindowSettings.Load().Mode=="compact","discarding an edge resize keeps the compact preset");
+        }
         internal static void Core(Action<bool,string> check){
             Rectangle left=new Rectangle(-1920,0,1920,1040),right=new Rectangle(0,40,2560,1400);
             check(WakePlacement.Center(new SizeF(410,616),1,left)==new Rectangle(-1165,212,410,616),"wake geometry centers on negative-coordinate work area");
@@ -67,6 +101,10 @@ namespace DeepSeekFloat {
                 var dragged=WakePlacement.Fit(new Rectangle(right.WorkingArea.Left+18,right.WorkingArea.Top+24,window.Width,window.Height),right.WorkingArea);window.Bounds=dragged;
                 typeof(Form).GetMethod("OnResizeEnd",Flags).Invoke(window,new object[]{EventArgs.Empty});Pump();check(window.Bounds==dragged,"queued DPI centering never overwrites a subsequent manual drag");
                 Call(window,"SwitchMode","compact");ShowAt(window,left);check(((WindowSettings)Field(window,"settings")).Mode=="compact"&&Centered(window,left)&&window.Size==WindowModes.CompactSize(left.WorkingArea.Size),"compact mode fits the destination work area at 3:4 during cross-screen wake");
+                MoveCompactWindow(window,right,check);
+                MoveCompactWindow(window,left,check);
+                SizeCompactWindow(window,false,check);
+                SizeCompactWindow(window,true,check);
                 Call(window,"SwitchMode","reading");ShowAt(window,right);check(((WindowSettings)Field(window,"settings")).Mode=="reading"&&Centered(window,right),"reading mode survives an actual cross-screen wake");
                 if(Native.GetForegroundWindow()==window.Handle)check(window.ContainsFocus,"wake activates the isolated chat window and gives it keyboard focus");else Console.WriteLine("SKIP physical foreground focus: Windows denied foreground activation");
                 using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,window.ClientRectangle);image.Save(Path.Combine(root,"wake-native-window.png"));}

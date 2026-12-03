@@ -156,6 +156,7 @@ namespace DeepSeekFloat
         private readonly WakeTarget startupTarget;
         private bool startupPositioned;
         private readonly bool startupHasDefaultSize;
+        private Size resizeStartSize;
         private EdgeDockController edgeDock;
         private FormWindowState restoreState=FormWindowState.Normal;
         private bool allowShow, quitting, initializing;
@@ -285,11 +286,13 @@ namespace DeepSeekFloat
             selectionBar.BringToFront();
             chrome.BringToFront();
             Resize += delegate { if(WindowState!=FormWindowState.Minimized)restoreState=WindowState;else if(activeSettings!=null&&!settingsGroupHidden){settingsGroupHidden=true;activeSettings.SuspendForToggle();}LayoutContent(); };
-            ResizeBegin += delegate {wakeVersion++;pendingWakePlacement=null;if(smoothFrame!=null)smoothFrame.BeginInteractiveResize();};
+            ResizeBegin += delegate {resizeStartSize=Size.Empty;wakeVersion++;pendingWakePlacement=null;if(smoothFrame!=null)smoothFrame.BeginInteractiveResize();};
             ResizeEnd += delegate {
+                bool resized=!resizeStartSize.IsEmpty&&resizeStartSize!=Size&&WindowState==FormWindowState.Normal;
+                resizeStartSize=Size.Empty;
                 if(smoothFrame!=null)smoothFrame.EndInteractiveResize();
                 SaveBounds();
-                if(settings.Mode!="custom") {
+                if(resized&&settings.Mode!="custom") {
                     var next=settings.Clone();next.Mode="custom";
                     try { next.Save();settings=next;if(activeSettings!=null)activeSettings.OwnerResized();RefreshMode(); } catch(Exception error) {if(!Preferences.IsStorageFailure(error))throw;}
                 }
@@ -1553,6 +1556,9 @@ for(const event of ['paste','drop'])addEventListener(event,e=>{const d=e.clipboa
             // Let Windows commit it (including Snap previews) before following
             // the resulting move / size events. Applying it here competes with
             // the native move loop and also lays out uncommitted proposals.
+            // WinForms raises ResizeEnd after moves too. Record the starting
+            // size only when Windows reports an actual edge sizing operation.
+            if(m.Msg==0x214&&resizeStartSize.IsEmpty&&WindowState==FormWindowState.Normal)resizeStartSize=Size;
             if(updatePreparing&&(m.Msg==0x10||m.Msg==0x312||m.Msg==Native.OpenMessage))return;
             if(m.Msg==0x10 && !quitting) { if(activeSettings!=null)HideSettingsGroup(true);else Hide();WriteHealth();return; }
             if(m.Msg==0x84 && WindowState==FormWindowState.Normal)

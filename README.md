@@ -106,8 +106,8 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `pocketAI-1.2.5-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
-| `pocketAI-1.2.5-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
+| `pocketAI-1.2.6-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
+| `pocketAI-1.2.6-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
 | `SHA256SUMS.txt` | 对照下载文件的 SHA-256。源码压缩包由 GitHub 自动提供。 |
 
 要求 **Windows 10/11 x64、.NET Framework 4.8、WebView2 Evergreen Runtime**。V1 在 Windows 11 上验证；Windows 10 兼容性尚未逐机验收。安装器会检查运行环境，缺少时提示安装 [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。安装包不静默下载其他软件。ARM64 原生版本尚未提供。
@@ -115,7 +115,7 @@
 当前发行包未签名，Windows 可能显示未知发布者提示。签名申请与接入情况见 [签名说明](docs/code-signing.md)。请从本仓库 Releases 下载，并核对哈希：
 
 ```powershell
-Get-FileHash .\pocketAI-1.2.5-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.6-Setup-x64.exe -Algorithm SHA256
 ```
 
 DeepSeek-Reflex v1.1.2 用户可以在托盘菜单检查更新。先安装兼容版 v1.1.4，重启后点 **继续升级 pocketAI**，再确认安装正式版。更新前会检查未发送草稿。
