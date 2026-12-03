@@ -45,12 +45,7 @@ namespace DeepSeekFloat
             if (movingTo == null || applyingPlacement || scale <= 0) return false;
             awaitingMoveDpi = true;
             var remembered = monitorSizes.Find(movingTo, settings.Mode);
-            float previousScale = WindowDpi.Scale(this);
-            var logical = remembered ?? new SizeF(Width / previousScale, Height / previousScale);
-            var area = movingTo.WorkingArea.Size;
-            var size = WindowModes.FitSize(logical, scale, area);
-            if (!remembered.HasValue && logical.Width * scale <= area.Width && logical.Height * scale <= area.Height)
-                return false;
+            var size = WindowModes.SizeForDisplay(Size, remembered, scale, movingTo.WorkingArea.Size);
             // Windows uses this size to compute the suggested rectangle and hold
             // the same point under the pointer throughout its native move loop.
             Marshal.WriteInt32(sizePointer, size.Width);
@@ -65,8 +60,7 @@ namespace DeepSeekFloat
             movingTo = null;
             if (target.DeviceName != Screen.FromHandle(Handle).DeviceName) return;
             var remembered = monitorSizes.Find(target, settings.Mode);
-            var logical = remembered ?? new SizeF(Width / dpiScale, Height / dpiScale);
-            var size = WindowModes.FitSize(logical, dpiScale, target.WorkingArea.Size);
+            var size = WindowModes.SizeForDisplay(Size, remembered, dpiScale, target.WorkingArea.Size);
             if (size != Size)
                 SetWindowBounds(WakePlacement.Fit(new Rectangle(Location, size), target.WorkingArea), size);
         }

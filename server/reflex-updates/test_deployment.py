@@ -41,12 +41,16 @@ class DeploymentTests(unittest.TestCase):
         return task, version, 'sha256:' + digest, manifest
 
     def script(self, extra=''):
-        source = REMOTE.replace("'/var/www/reflex-updates'", repr(str(self.root)))
+        source = self.worker_source()
         if extra:
             source = source.replace('fcntl.flock(lock,fcntl.LOCK_EX)', 'fcntl.flock(lock,fcntl.LOCK_EX)\n' + extra)
         file = self.root / ('worker-' + uuid.uuid4().hex + '.py')
         file.write_text(source)
         return file
+
+    def worker_source(self):
+        return (REMOTE.replace("'/var/www/reflex-updates'", repr(str(self.root)))
+                .replace("'/opt/reflex-updates/retired'", repr(str(self.root / 'retired'))))
 
     def run_worker(self, args, script=None):
         return subprocess.run([sys.executable, str(script or self.script()), *args], capture_output=True, timeout=8)
@@ -65,12 +69,28 @@ class DeploymentTests(unittest.TestCase):
 
     def test_crash_before_atomic_version_directory_then_retry(self):
         args = self.prepare('1.0.21')
-        source = REMOTE.replace("'/var/www/reflex-updates'", repr(str(self.root))).replace('os.rename(staging,target)', 'os._exit(91)')
+        source = self.worker_source().replace('os.rename(staging,target)', 'os._exit(91)')
         crash = self.root / 'crash.py'; crash.write_text(source)
         self.assertEqual(self.run_worker(args, crash).returncode, 91)
         self.assertFalse((self.root / 'releases/1.0.21').exists())
         self.assertEqual(self.run_worker(self.prepare('1.0.21')).returncode, 0)
         self.assertEqual(self.version(), 'v1.0.21')
+
+    def test_publication_rotates_to_six_and_keeps_active_legacy_channel(self):
+        legacy = self.run_worker(self.prepare('1.1.4'))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr.decode())
+        stable = self.root / 'stable.json'
+        legacy_manifest = stable.read_bytes()
+        for patch in range(9):
+            result = self.run_worker(self.prepare(f'1.2.{patch}', manifest='stable-pocketai.json'))
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+        public = self.root / 'releases'
+        self.assertEqual({path.name for path in public.iterdir()}, {'1.1.4', *(f'1.2.{patch}' for patch in range(4, 9))})
+        self.assertEqual(stable.read_bytes(), legacy_manifest)
+        self.assertEqual(self.version('stable-pocketai.json'), 'v1.2.8')
+        for patch in range(4):
+            archive = self.root / f'retired/1.2.{patch}/pocketAI-1.2.{patch}-Windows-x64.zip'
+            self.assertEqual(archive.read_bytes(), f'package fixture 1.2.{patch}'.encode())
 
     def test_lock_serializes_new_then_old_and_releases_after_failure(self):
         held = self.root / 'lock-held'

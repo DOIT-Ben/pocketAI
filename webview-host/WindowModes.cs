@@ -17,6 +17,10 @@ namespace DeepSeekFloat
             double ratio=Math.Min(scale,Math.Min(available.Width/(double)logical.Width,available.Height/(double)logical.Height));
             return new Size(Math.Max(1,(int)Math.Round(logical.Width*ratio)),Math.Max(1,(int)Math.Round(logical.Height*ratio)));
         }
+        internal static Size SizeForDisplay(Size source,SizeF? remembered,float scale,Size available)
+        {
+            return remembered.HasValue ? FitSize(remembered.Value,scale,available) : FitSize(source,1f,available);
+        }
         internal static Rectangle Calculate(string mode,Rectangle current,Rectangle area,float scale,SizeF? remembered=null)
         {
             var size=remembered.HasValue?FitSize(remembered.Value,scale,area.Size):mode=="reading"

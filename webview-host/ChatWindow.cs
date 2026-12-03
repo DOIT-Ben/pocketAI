@@ -688,8 +688,7 @@ namespace DeepSeekFloat
             }
             int version=wakeVersion;
             var state=WindowState==FormWindowState.Minimized?restoreState:WindowState;
-            var logical=remembered??new SizeF(before.Width/scale,before.Height/scale);
-            var placement=changed?new WakePlacement(target,logical,initialSize&&!remembered.HasValue):null;
+            var placement=changed?new WakePlacement(target,before.Size,remembered,initialSize&&!remembered.HasValue):null;
             pendingWakePlacement=placement;
             try{
                 if(WindowState!=FormWindowState.Normal)WindowState=FormWindowState.Normal;

@@ -16,15 +16,17 @@ namespace DeepSeekFloat {
     internal sealed class WakePlacement {
         internal readonly WakeTarget Target;
         private readonly bool useInitialSize;
-        private readonly SizeF logicalSize;
-        internal WakePlacement(WakeTarget target,SizeF logicalSize,bool useInitialSize) {
+        private readonly Size sourceSize;
+        private readonly SizeF? remembered;
+        internal WakePlacement(WakeTarget target,Size sourceSize,SizeF? remembered,bool useInitialSize) {
             Target=target;
             this.useInitialSize=useInitialSize;
-            this.logicalSize=logicalSize;
+            this.sourceSize=sourceSize;
+            this.remembered=remembered;
         }
         internal Rectangle Bounds(float scale) {
             var area=Target.Resolve().WorkingArea;
-            var size=useInitialSize?WindowModes.CompactSize(area.Size):WindowModes.FitSize(logicalSize,scale,area.Size);
+            var size=useInitialSize?WindowModes.CompactSize(area.Size):WindowModes.SizeForDisplay(sourceSize,remembered,scale,area.Size);
             return Center(size,1f,area);
         }
         internal static Rectangle Center(SizeF size,float scale,Rectangle area){

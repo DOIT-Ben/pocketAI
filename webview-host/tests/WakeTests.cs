@@ -68,8 +68,10 @@ namespace DeepSeekFloat {
             check(WakePlacement.Fit(custom,left)==custom,"same-screen fit preserves manual position and size");
             check(left.Contains(WakePlacement.Fit(new Rectangle(-2600,-300,3000,2400),left)),"disconnected or smaller monitor fit keeps the whole window visible");
             check(WakePlacement.Center(new SizeF(410,616),1.5f,new Rectangle(300,-900,900,600))==new Rectangle(442,-900,615,600),"vertical monitor work area is centered without covering its taskbar");
-            check(WindowModes.FitSize(new SizeF(600,800),2f,new Size(1100,1000))==new Size(750,1000),
+            check(WindowModes.SizeForDisplay(new Size(900,1200),null,2f,new Size(1100,1000))==new Size(750,1000),
                 "an unfamiliar shorter work area scales both dimensions by the same factor");
+            check(WindowModes.SizeForDisplay(new Size(900,1200),null,1.75f,new Size(2560,1516))==new Size(900,1200),
+                "an unfamiliar high-DPI display keeps the outer pixel size when it fits");
         }
         private static void PerDisplay(Action<bool,string> check,Screen primary,Screen secondary,string root) {
             var files=new[]{"webview-bounds.txt","window-settings.json","monitor-window-sizes.json"}.Select(name=>Path.Combine(root,name)).ToArray();
@@ -89,13 +91,11 @@ namespace DeepSeekFloat {
                     ShowAt(window,primary);
                     firstSize=window.Size;
                     check(firstSize==WindowModes.CompactSize(primary.WorkingArea.Size),"first opening on the primary display uses the portrait reference");
-                    var firstDpi=Native.GetDpiForWindow(window.Handle);
                     var sizes=MoveWindow(window,secondary);
-                    var scale=Native.GetDpiForWindow(window.Handle)/(double)firstDpi;
-                    scale=Math.Min(scale,Math.Min(secondary.WorkingArea.Width/(double)firstSize.Width,secondary.WorkingArea.Height/(double)firstSize.Height));
+                    var scale=Math.Min(1d,Math.Min(secondary.WorkingArea.Width/(double)firstSize.Width,secondary.WorkingArea.Height/(double)firstSize.Height));
                     var expected=new Size((int)Math.Round(firstSize.Width*scale),(int)Math.Round(firstSize.Height*scale));
-                    check(window.Size==expected&&WindowSettings.Load().Mode=="compact"&&sizes.All(size=>size==expected),
-                        "the first cross-screen move uses the destination DPI in one size change");
+                    check(window.Size==expected&&WindowSettings.Load().Mode=="compact"&&sizes.All(size=>size==expected)
+                        &&(expected!=firstSize||sizes.Length==0),"the first cross-screen move keeps the same outer size when it fits");
                     SizeCompactWindow(window,false,check);
                     SizeCompactWindow(window,true,check);
                     secondSize=window.Size;
@@ -134,14 +134,15 @@ namespace DeepSeekFloat {
                 Set(window,"initializing",true);Set(window,"allowShow",true);window.Text="DeepSeek-Reflex isolated wake acceptance";window.Show();Pump();
                 Screen pointer=left;Set(window,"captureWakeTarget",new Func<WakeTarget>(delegate{return WakeTarget.At(Anchor(pointer));}));
                 ShowAt(window,left);window.Bounds=WakePlacement.Fit(new Rectangle(left.WorkingArea.Left+40,left.WorkingArea.Top+40,window.Width,window.Height),left.WorkingArea);Pump();
-                var original=window.Bounds;var browser=Field(window,"browser");float firstScale=WindowDpi.Scale(window);var logical=new SizeF(original.Width/firstScale,original.Height/firstScale);
+                var original=window.Bounds;var browser=Field(window,"browser");
                 // The full suite may have already opened a window on this display.
                 var destinationSize=new MonitorWindowSizes().Find(right,settings.Mode);
                 var missing=WakeTarget.At(Anchor(left));typeof(WakeTarget).GetField("device",Flags).SetValue(missing,"disconnected-fixture-display");check(missing.Resolve().DeviceName==left.DeviceName,"captured target with a missing display identity resolves to an available screen");
                 pointer=right;Pump();check(window.Bounds==original,"moving the pointer target alone never moves the chat window");
                 Call(window,"ToggleWindow");Pump();check(window.Visible&&window.WindowState==FormWindowState.Normal&&Centered(window,right),"visible chat on another screen relocates instead of toggling closed");
-                var expected=WindowModes.FitSize(destinationSize??logical,WindowDpi.Scale(window),right.WorkingArea.Size);
-                check(Math.Abs(window.Width-expected.Width)<=2&&Math.Abs(window.Height-expected.Height)<=2,"physical cross-DPI wake uses the saved size or the source logical size");
+                var expected=destinationSize.HasValue?WindowModes.FitSize(destinationSize.Value,WindowDpi.Scale(window),right.WorkingArea.Size)
+                    :WindowModes.FitSize(original.Size,1f,right.WorkingArea.Size);
+                check(Math.Abs(window.Width-expected.Width)<=2&&Math.Abs(window.Height-expected.Height)<=2,"physical cross-DPI wake uses the saved size or keeps the source outer size");
                 check(Object.ReferenceEquals(browser,Field(window,"browser"))&&((WindowSettings)Field(window,"settings")).ChatMode=="translate","wake retains the existing WebView and chat mode");
                 var smooth=(SmoothFrame)Field(window,"smoothFrame");check(smooth.Aligned&&smooth.Visible,"cross-screen wake retains aligned native rounded corners");
                 var manual=WakePlacement.Fit(new Rectangle(right.WorkingArea.Left+26,right.WorkingArea.Top+32,window.Width,window.Height),right.WorkingArea);window.Bounds=manual;Pump();

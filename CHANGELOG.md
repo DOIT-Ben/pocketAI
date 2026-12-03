@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.8 — Keep the window size on its first move to a display
+
+- Keep the current outer size when dragging or waking the chat window on a display without a saved size. Scale down proportionally when needed to fit the work area. [中文更新说明](docs/releases/1.2.8.md)
+
 ## 1.2.7 — Remember window sizes by display
 
 - Keep 900 × 1200 pixels as the first-open reference. Match the destination display's DPI on the first move and restore that display's saved size on subsequent moves, including after an app restart. [中文更新说明](docs/releases/1.2.7.md)
