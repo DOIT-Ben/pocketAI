@@ -12,13 +12,14 @@ namespace DeepSeekFloat
             if(units>0)return new Size(units*3,units*4);
             return new Size(Math.Max(1,Math.Min(3,available.Width)),Math.Max(1,Math.Min(4,available.Height)));
         }
-        internal static Rectangle FitCompact(Rectangle current,Rectangle area)
+        internal static Size FitSize(SizeF logical,float scale,Size available)
         {
-            return WakePlacement.Fit(new Rectangle(current.Location,CompactSize(area.Size)),area);
+            double ratio=Math.Min(scale,Math.Min(available.Width/(double)logical.Width,available.Height/(double)logical.Height));
+            return new Size(Math.Max(1,(int)Math.Round(logical.Width*ratio)),Math.Max(1,(int)Math.Round(logical.Height*ratio)));
         }
-        internal static Rectangle Calculate(string mode,Rectangle current,Rectangle area,float scale)
+        internal static Rectangle Calculate(string mode,Rectangle current,Rectangle area,float scale,SizeF? remembered=null)
         {
-            var size=mode=="reading"
+            var size=remembered.HasValue?FitSize(remembered.Value,scale,area.Size):mode=="reading"
                 ?new Size(Math.Min((int)Math.Round(752*scale),area.Width),Math.Min((int)Math.Round(720*scale),area.Height))
                 :CompactSize(area.Size);
             int x=current.X+(current.Width-size.Width)/2,y=current.Y+(current.Height-size.Height)/2;

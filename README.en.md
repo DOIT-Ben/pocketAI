@@ -105,8 +105,8 @@ Choose a file from [Releases](https://github.com/DOIT-Ben/pocketAI/releases/late
 
 | File | How to use it |
 | --- | --- |
-| `pocketAI-1.2.6-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
-| `pocketAI-1.2.6-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
+| `pocketAI-1.2.7-Setup-x64.exe` | Run the installer. It installs for the current user without administrator privileges, with optional desktop and startup shortcuts. Uninstall through Windows Apps. |
+| `pocketAI-1.2.7-Windows-x64.zip` | Extract the entire folder and run `pocketAI.exe`. Keep all dependency DLLs beside the executable. |
 | `SHA256SUMS.txt` | Verify the downloaded files against their SHA-256 checksums. GitHub also provides source archives. |
 
 Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime**. V1 has been verified on Windows 11; Windows 10 has not been validated across devices. The installer checks prerequisites and points to [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) or [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48) if needed. It does not silently download other software. A native ARM64 build is not available.
@@ -114,7 +114,7 @@ Requires **Windows 10/11 x64, .NET Framework 4.8, and WebView2 Evergreen Runtime
 Current releases are unsigned, so Windows may display an unknown-publisher prompt. See the [signing policy](docs/code-signing.md). Download from this repository's Releases and verify the checksum:
 
 ```powershell
-Get-FileHash .\pocketAI-1.2.6-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.7-Setup-x64.exe -Algorithm SHA256
 ```
 
 If you use DeepSeek-Reflex v1.1.2, check for updates from the tray. Install the v1.1.4 compatibility update, then choose **Continue upgrading to pocketAI** after restart. The updater checks for unsent drafts before installation.
@@ -133,7 +133,7 @@ The first visible launch offers a four-step introduction. You can skip it, or re
 4. The title bar has minimize, pin, and layout controls on the left; Settings and hide are on the right. Closing the window or pressing Alt+F4 hides it to the tray. Choose **退出 (Exit)** in the tray menu to quit.
 5. If a shortcut conflicts with another application, click its field in Settings and press a new combination, then save. During recording, Esc cancels and Tab moves to the next control. Duplicate combinations and occupied shortcuts show explicit feedback.
 
-The first open and the title bar's compact preset target **900 × 1200 pixels**. Both fit smaller work areas at **3:4**. The reading preset is 752 × 720 DIP and website zoom defaults to 90%. Double-click the title bar to enlarge or restore the window. Dragging an edge saves a custom size.
+The first open targets **900 × 1200 pixels** and fits smaller work areas at **3:4**. The first move to another display follows its system scaling. Later moves restore that display's saved size. Dragging an edge updates the size for the current display. The reading layout starts at 752 × 720 DIP, and website zoom defaults to 90%. Double-click the title bar to enlarge or restore the window.
 
 Selected-text import depends on the source application's accessibility support. It first uses Windows UI Automation and may fall back to copying and restoring the clipboard. Password fields, scanned images, empty selections, and input longer than 20,000 characters are not supported. If capture fails, copy the text and use **粘贴导入 (Import clipboard)** under **Settings → 更多 (More)**. Enable automatic selection in the **划词 (Selection)** tab. The popup starts disabled. When enabled, it uses read-only UI Automation by default. Optional clipboard compatibility attempts one copy when UI Automation cannot read the selection, then restores the original clipboard if it still holds that copy.
 

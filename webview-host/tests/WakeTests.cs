@@ -16,19 +16,29 @@ namespace DeepSeekFloat {
         private static Point Anchor(Screen screen){return new Point(screen.WorkingArea.Left+screen.WorkingArea.Width/2,screen.WorkingArea.Top+screen.WorkingArea.Height/2);}
         private static void ShowAt(ChatWindow window,Screen screen){Call(window,"ShowChatAt",WakeTarget.At(Anchor(screen)));Pump();}
         private static bool Centered(ChatWindow window,Screen screen){var bounds=window.Bounds;var area=screen.WorkingArea;Console.WriteLine("Wake evidence: target="+screen.DeviceName+" work="+area+" actual="+bounds+" dpi="+Native.GetDpiForWindow(window.Handle));return area.Contains(bounds)&&Math.Abs(bounds.Left-(area.Left+(area.Width-bounds.Width)/2))<=2&&Math.Abs(bounds.Top-(area.Top+(area.Height-bounds.Height)/2))<=2;}
-        private static void MoveCompactWindow(ChatWindow window,Screen target,Action<bool,string> check) {
+        private static Size[] MoveWindow(ChatWindow window,Screen target) {
             var area=target.WorkingArea;
-            Native.SendMessage(window.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
-            if(!Native.SetWindowPos(window.Handle,IntPtr.Zero,area.Left+40,area.Top+40,0,0,0x15))
-                throw new InvalidOperationException("Could not move the isolated compact window");
-            Pump();
-            Native.SendMessage(window.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
-            Pump();
-            var size=window.Size;
-            var savedMode=WindowSettings.Load().Mode;
-            Console.WriteLine("Compact move: target="+target.DeviceName+" dpi="+Native.GetDpiForWindow(window.Handle)+" size="+size+" mode="+savedMode);
-            check(Screen.FromHandle(window.Handle).DeviceName==target.DeviceName&&size==WindowModes.CompactSize(area.Size)&&savedMode=="compact",
-                "moving across displays preserves the compact preset and its saved mode");
+            var sizes=new System.Collections.Generic.List<Size>();
+            EventHandler sized=delegate { sizes.Add(window.Size); };
+            var start=window.Location;
+            var end=new Point(area.Left+40,area.Top+40);
+            window.SizeChanged+=sized;
+            try {
+                Native.SendMessage(window.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
+                for(int step=1;step<=12;step++) {
+                    int x=start.X+(end.X-start.X)*step/12,y=start.Y+(end.Y-start.Y)*step/12;
+                    if(!Native.SetWindowPos(window.Handle,IntPtr.Zero,x,y,0,0,0x15))
+                        throw new InvalidOperationException("Could not move the isolated window");
+                    Application.DoEvents();
+                }
+                Pump();
+                Native.SendMessage(window.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
+                Pump();
+            } finally { window.SizeChanged-=sized; }
+            if(Screen.FromHandle(window.Handle).DeviceName!=target.DeviceName)throw new InvalidOperationException("Move did not reach the intended display");
+            Console.WriteLine("Display size: target="+target.DeviceName+" dpi="+Native.GetDpiForWindow(window.Handle)+" size="+window.Size+
+                " mode="+WindowSettings.Load().Mode+" resize events="+string.Join(", ",sizes));
+            return sizes.ToArray();
         }
         private static void SizeCompactWindow(ChatWindow window,bool commit,Action<bool,string> check) {
             var initial=window.Bounds;
@@ -58,11 +68,65 @@ namespace DeepSeekFloat {
             check(WakePlacement.Fit(custom,left)==custom,"same-screen fit preserves manual position and size");
             check(left.Contains(WakePlacement.Fit(new Rectangle(-2600,-300,3000,2400),left)),"disconnected or smaller monitor fit keeps the whole window visible");
             check(WakePlacement.Center(new SizeF(410,616),1.5f,new Rectangle(300,-900,900,600))==new Rectangle(442,-900,615,600),"vertical monitor work area is centered without covering its taskbar");
+            check(WindowModes.FitSize(new SizeF(600,800),2f,new Size(1100,1000))==new Size(750,1000),
+                "an unfamiliar shorter work area scales both dimensions by the same factor");
+        }
+        private static void PerDisplay(Action<bool,string> check,Screen primary,Screen secondary,string root) {
+            var files=new[]{"webview-bounds.txt","window-settings.json","monitor-window-sizes.json"}.Select(name=>Path.Combine(root,name)).ToArray();
+            var prior=files.Select(file=>File.Exists(file)?File.ReadAllBytes(file):null).ToArray();
+            try {
+                foreach(var file in files)File.Delete(file);
+                var settings=WindowSettings.Defaults();
+                settings.Mode="compact";
+                settings.ToggleKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F23);
+                settings.CaptureKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F24);
+                settings.AutomaticSelection=false;
+                settings.Save();
+                GettingStarted.Acknowledge();
+                Size firstSize,secondSize;
+                using(var window=new ChatWindow(new[]{"--background"})){
+                    Set(window,"initializing",true);
+                    ShowAt(window,primary);
+                    firstSize=window.Size;
+                    check(firstSize==WindowModes.CompactSize(primary.WorkingArea.Size),"first opening on the primary display uses the portrait reference");
+                    var firstDpi=Native.GetDpiForWindow(window.Handle);
+                    var sizes=MoveWindow(window,secondary);
+                    var scale=Native.GetDpiForWindow(window.Handle)/(double)firstDpi;
+                    scale=Math.Min(scale,Math.Min(secondary.WorkingArea.Width/(double)firstSize.Width,secondary.WorkingArea.Height/(double)firstSize.Height));
+                    var expected=new Size((int)Math.Round(firstSize.Width*scale),(int)Math.Round(firstSize.Height*scale));
+                    check(window.Size==expected&&WindowSettings.Load().Mode=="compact"&&sizes.All(size=>size==expected),
+                        "the first cross-screen move uses the destination DPI in one size change");
+                    SizeCompactWindow(window,false,check);
+                    SizeCompactWindow(window,true,check);
+                    secondSize=window.Size;
+                    sizes=MoveWindow(window,primary);
+                    check(window.Size==firstSize&&sizes.All(size=>size==firstSize),"the original display restores its own size without an intermediate size");
+                    sizes=MoveWindow(window,secondary);
+                    check(window.Size==secondSize&&sizes.All(size=>size==secondSize),"the other display restores its edited size without an intermediate size");
+                    Set(window,"quitting",true);window.Close();Pump();
+                }
+                using(var restarted=new ChatWindow(new[]{"--background"})){
+                    Set(restarted,"initializing",true);
+                    ShowAt(restarted,secondary);
+                    check(restarted.Size==secondSize&&(float)Field(restarted,"dpiScale")==WindowDpi.Scale(restarted),
+                        "restarting on the second display restores its saved size and matching chrome DPI");
+                    ShowAt(restarted,primary);
+                    check(restarted.Size==firstSize&&Centered(restarted,primary),"after restart the hotkey wake uses the first display's saved size");
+                    Set(restarted,"quitting",true);restarted.Close();Pump();
+                }
+            }finally{
+                for(int i=0;i<files.Length;i++){
+                    if(prior[i]==null)File.Delete(files[i]);
+                    else File.WriteAllBytes(files[i],prior[i]);
+                }
+            }
         }
         internal static void Desktop(Action<bool,string> check,string root){
             var screens=Screen.AllScreens.OrderBy(s=>s.Bounds.Left).ToArray();
             if(screens.Length<2){Console.WriteLine("SKIP physical dual-monitor wake checks: fewer than two connected displays");return;}
             Screen left=screens[0],right=screens[screens.Length-1];
+            var primary=screens.First(s=>s.Primary);
+            PerDisplay(check,primary,screens.First(s=>s.DeviceName!=primary.DeviceName),root);
             var settings=WindowSettings.Defaults();settings.ToggleKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F23);settings.CaptureKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F24);settings.ChatMode="translate";settings.Save();GettingStarted.Acknowledge();
             var previousForeground=Native.GetForegroundWindow();
             try{
@@ -71,11 +135,13 @@ namespace DeepSeekFloat {
                 Screen pointer=left;Set(window,"captureWakeTarget",new Func<WakeTarget>(delegate{return WakeTarget.At(Anchor(pointer));}));
                 ShowAt(window,left);window.Bounds=WakePlacement.Fit(new Rectangle(left.WorkingArea.Left+40,left.WorkingArea.Top+40,window.Width,window.Height),left.WorkingArea);Pump();
                 var original=window.Bounds;var browser=Field(window,"browser");float firstScale=WindowDpi.Scale(window);var logical=new SizeF(original.Width/firstScale,original.Height/firstScale);
+                // The full suite may have already opened a window on this display.
+                var destinationSize=new MonitorWindowSizes().Find(right,settings.Mode);
                 var missing=WakeTarget.At(Anchor(left));typeof(WakeTarget).GetField("device",Flags).SetValue(missing,"disconnected-fixture-display");check(missing.Resolve().DeviceName==left.DeviceName,"captured target with a missing display identity resolves to an available screen");
                 pointer=right;Pump();check(window.Bounds==original,"moving the pointer target alone never moves the chat window");
                 Call(window,"ToggleWindow");Pump();check(window.Visible&&window.WindowState==FormWindowState.Normal&&Centered(window,right),"visible chat on another screen relocates instead of toggling closed");
-                var expected=WakePlacement.Center(logical,WindowDpi.Scale(window),right.WorkingArea);
-                check(Math.Abs(window.Width-expected.Width)<=2&&Math.Abs(window.Height-expected.Height)<=2,"physical cross-DPI wake preserves logical window dimensions");
+                var expected=WindowModes.FitSize(destinationSize??logical,WindowDpi.Scale(window),right.WorkingArea.Size);
+                check(Math.Abs(window.Width-expected.Width)<=2&&Math.Abs(window.Height-expected.Height)<=2,"physical cross-DPI wake uses the saved size or the source logical size");
                 check(Object.ReferenceEquals(browser,Field(window,"browser"))&&((WindowSettings)Field(window,"settings")).ChatMode=="translate","wake retains the existing WebView and chat mode");
                 var smooth=(SmoothFrame)Field(window,"smoothFrame");check(smooth.Aligned&&smooth.Visible,"cross-screen wake retains aligned native rounded corners");
                 var manual=WakePlacement.Fit(new Rectangle(right.WorkingArea.Left+26,right.WorkingArea.Top+32,window.Width,window.Height),right.WorkingArea);window.Bounds=manual;Pump();
@@ -100,22 +166,22 @@ namespace DeepSeekFloat {
                 typeof(Form).GetMethod("OnResizeBegin",Flags).Invoke(window,new object[]{EventArgs.Empty});
                 var dragged=WakePlacement.Fit(new Rectangle(right.WorkingArea.Left+18,right.WorkingArea.Top+24,window.Width,window.Height),right.WorkingArea);window.Bounds=dragged;
                 typeof(Form).GetMethod("OnResizeEnd",Flags).Invoke(window,new object[]{EventArgs.Empty});Pump();check(window.Bounds==dragged,"queued DPI centering never overwrites a subsequent manual drag");
-                Call(window,"SwitchMode","compact");ShowAt(window,left);check(((WindowSettings)Field(window,"settings")).Mode=="compact"&&Centered(window,left)&&window.Size==WindowModes.CompactSize(left.WorkingArea.Size),"compact mode fits the destination work area at 3:4 during cross-screen wake");
-                MoveCompactWindow(window,right,check);
-                MoveCompactWindow(window,left,check);
-                SizeCompactWindow(window,false,check);
-                SizeCompactWindow(window,true,check);
+                Call(window,"SwitchMode","compact");ShowAt(window,left);check(((WindowSettings)Field(window,"settings")).Mode=="compact"&&Centered(window,left),"compact mode survives an actual cross-screen wake");
                 Call(window,"SwitchMode","reading");ShowAt(window,right);check(((WindowSettings)Field(window,"settings")).Mode=="reading"&&Centered(window,right),"reading mode survives an actual cross-screen wake");
                 if(Native.GetForegroundWindow()==window.Handle)check(window.ContainsFocus,"wake activates the isolated chat window and gives it keyboard focus");else Console.WriteLine("SKIP physical foreground focus: Windows denied foreground activation");
                 using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,window.ClientRectangle);image.Save(Path.Combine(root,"wake-native-window.png"));}
                 Set(window,"quitting",true);window.Close();Pump();
              }
-             foreach(bool changeScreen in new[]{true,false})using(var startup=new ChatWindow(new string[0])){
-                Set(startup,"initializing",true);Set(startup,"startupTarget",WakeTarget.At(Anchor(changeScreen?right:left)));
-                var initial=new Rectangle(left.WorkingArea.Left+40,left.WorkingArea.Top+40,820,1232);startup.Bounds=WakePlacement.Fit(initial,left.WorkingArea);initial=startup.Bounds;
-                startup.Show();Pump();
-                check(changeScreen?Centered(startup,right):startup.Bounds==initial,changeScreen?"foreground startup centers on the captured different display":"foreground startup on the same display retains its last rectangle");
-                Set(startup,"quitting",true);startup.Close();Pump();
+             foreach(bool changeScreen in new[]{true,false}){
+                var initial=WakePlacement.Fit(new Rectangle(left.WorkingArea.Left+40,left.WorkingArea.Top+40,820,1232),left.WorkingArea);
+                File.Delete(Path.Combine(root,MonitorWindowSizes.FileName));
+                Preferences.Write("webview-bounds.txt",string.Join(",",initial.X,initial.Y,initial.Width,initial.Height));
+                using(var startup=new ChatWindow(new string[0])){
+                    Set(startup,"initializing",true);Set(startup,"startupTarget",WakeTarget.At(Anchor(changeScreen?right:left)));
+                    startup.Show();Pump();
+                    check(changeScreen?Centered(startup,right):startup.Bounds==initial,changeScreen?"foreground startup centers on the captured different display":"foreground startup on the same display retains its last rectangle");
+                    Set(startup,"quitting",true);startup.Close();Pump();
+                }
              }
             }finally{if(previousForeground!=IntPtr.Zero)Native.SetForegroundWindow(previousForeground);}
         }

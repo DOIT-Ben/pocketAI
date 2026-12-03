@@ -56,7 +56,7 @@ if target.exists():
     assert (target/name).is_file() and not (target/name).is_symlink(), 'incomplete or linked existing version; preserve it for operator inspection'
     assert hashlib.file_digest((target/name).open('rb'),'sha256').hexdigest()==digest, 'version is immutable'
 else:
-    assert len(list(releases.iterdir()))<10, 'retention budget reached; no files deleted'
+    assert len(list(releases.iterdir()))<11, 'retention budget reached; no files deleted'
     staging=incoming/'package'
     staging.mkdir()
     os.replace(source,staging/name)

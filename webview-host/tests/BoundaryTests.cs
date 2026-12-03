@@ -77,10 +77,13 @@ namespace DeepSeekFloat {
   static void CompactStartup() {
    var boundsFile=Path.Combine(root,"webview-bounds.txt");
    var settingsFile=Path.Combine(root,"window-settings.json");
+   var monitorSizesFile=Path.Combine(root,MonitorWindowSizes.FileName);
    var priorBounds=File.Exists(boundsFile)?File.ReadAllBytes(boundsFile):null;
    var priorSettings=File.Exists(settingsFile)?File.ReadAllBytes(settingsFile):null;
+   var priorMonitorSizes=File.Exists(monitorSizesFile)?File.ReadAllBytes(monitorSizesFile):null;
    try{
     File.Delete(boundsFile);
+    File.Delete(monitorSizesFile);
     var settings=WindowSettings.Defaults();
     settings.ToggleKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F23);
     settings.CaptureKeys=(int)(Keys.Control|Keys.Alt|Keys.Shift|Keys.F24);
@@ -89,34 +92,31 @@ namespace DeepSeekFloat {
      var area=Screen.FromRectangle(fresh.Bounds).WorkingArea;
      var expected=WindowModes.CompactSize(area.Size);
      Check(fresh.Size==expected&&area.Contains(fresh.Bounds),"a fresh native main window starts at the fitted 3:4 size");
-     fresh.ApplyDpi(3f,new Rectangle(fresh.Location,new Size(1476,2196)));
-     Check(fresh.Size==expected&&area.Contains(fresh.Bounds),"300 percent DPI cannot enlarge a new portrait window past the fitted size");
     }
     var workArea=Screen.PrimaryScreen.WorkingArea;
     Preferences.Write("webview-bounds.txt",string.Join(",",workArea.Left,workArea.Top,718,1078));
     settings.Mode="compact";settings.Save();
     using(var upgraded=new ChatWindow(new[]{"--background"})){
      var area=Screen.FromRectangle(upgraded.Bounds).WorkingArea;
-     var compactSize=WindowModes.CompactSize(area.Size);
-     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds),"upgrading a saved 718 by 1078 compact window reapplies the 3:4 preset");
+     var compactSize=new Size(718,1078);
+     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds),"upgrading retains the last saved compact window size");
      var fields=File.ReadAllText(boundsFile).Split(',');
-     Check(fields[2]==upgraded.Width.ToString()&&fields[3]==upgraded.Height.ToString(),"the effective compact dimensions replace the old preset in saved bounds");
+     Check(fields[2]==upgraded.Width.ToString()&&fields[3]==upgraded.Height.ToString(),"startup retains rollback-compatible saved dimensions");
      Set(upgraded,"initializing",true);Set(upgraded,"allowShow",true);
      upgraded.Show();Application.DoEvents();
      var sizeButton=(ChromeButton)Field(upgraded,"mode");
-     var readingSize=WindowModes.Calculate("reading",upgraded.Bounds,area,(float)Field(upgraded,"dpiScale")).Size;
+     var readingSize=WindowModes.Calculate("reading",upgraded.Bounds,area,WindowDpi.Scale(upgraded)).Size;
      Check(sizeButton.CanSelect,"the native title bar size button can receive clicks");
      sizeButton.PerformClick();Application.DoEvents();
      Check(upgraded.Size==readingSize&&WindowSettings.Load().Mode=="reading","the title bar still switches to the reading preset");
      sizeButton.PerformClick();Application.DoEvents();
-     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds)&&WindowSettings.Load().Mode=="compact","the title bar returns to the fitted 3:4 compact window");
-     upgraded.ApplyDpi(3f,new Rectangle(upgraded.Location,new Size(1350,1800)));Application.DoEvents();
-     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds),"the compact window keeps its physical size when DPI changes");
+     Check(upgraded.Size==compactSize&&area.Contains(upgraded.Bounds)&&WindowSettings.Load().Mode=="compact","the title bar restores the remembered compact size on this display");
      Close(upgraded);
     }
    }finally{
     if(priorBounds==null)File.Delete(boundsFile);else File.WriteAllBytes(boundsFile,priorBounds);
     if(priorSettings==null)File.Delete(settingsFile);else File.WriteAllBytes(settingsFile,priorSettings);
+    if(priorMonitorSizes==null)File.Delete(monitorSizesFile);else File.WriteAllBytes(monitorSizesFile,priorMonitorSizes);
    }
   }
   static void DpiAndSmallGuide() {

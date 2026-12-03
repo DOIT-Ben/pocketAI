@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.7 — Remember window sizes by display
+
+- Keep 900 × 1200 pixels as the first-open reference. Match the destination display's DPI on the first move and restore that display's saved size on subsequent moves, including after an app restart. [中文更新说明](docs/releases/1.2.7.md)
+
 ## 1.2.6 — Preserve the window mode when dragging
 
 - Keep the selected window preset when dragging the title bar across displays. Switch to a custom size only after a completed edge resize changes the window dimensions. [中文更新说明](docs/releases/1.2.6.md)

@@ -15,16 +15,17 @@ namespace DeepSeekFloat {
     // One wake owns one captured target and size policy until native DPI settles.
     internal sealed class WakePlacement {
         internal readonly WakeTarget Target;
-        internal readonly bool UsesCompactSize;
+        private readonly bool useInitialSize;
         private readonly SizeF logicalSize;
-        internal WakePlacement(WakeTarget target,Size size,float scale,bool useCompactSize) {
+        internal WakePlacement(WakeTarget target,SizeF logicalSize,bool useInitialSize) {
             Target=target;
-            UsesCompactSize=useCompactSize;
-            logicalSize=new SizeF(size.Width/scale,size.Height/scale);
+            this.useInitialSize=useInitialSize;
+            this.logicalSize=logicalSize;
         }
         internal Rectangle Bounds(float scale) {
             var area=Target.Resolve().WorkingArea;
-            return UsesCompactSize?Center(WindowModes.CompactSize(area.Size),1f,area):Center(logicalSize,scale,area);
+            var size=useInitialSize?WindowModes.CompactSize(area.Size):WindowModes.FitSize(logicalSize,scale,area.Size);
+            return Center(size,1f,area);
         }
         internal static Rectangle Center(SizeF size,float scale,Rectangle area){
             int width=Math.Max(1,Math.Min(area.Width,(int)Math.Round(size.Width*scale)));
