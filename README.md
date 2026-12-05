@@ -106,8 +106,8 @@
 
 | 文件 | 怎么用 |
 | --- | --- |
-| `pocketAI-1.2.8-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
-| `pocketAI-1.2.8-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
+| `pocketAI-1.2.9-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
+| `pocketAI-1.2.9-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
 | `SHA256SUMS.txt` | 对照下载文件的 SHA-256。源码压缩包由 GitHub 自动提供。 |
 
 要求 **Windows 10/11 x64、.NET Framework 4.8、WebView2 Evergreen Runtime**。V1 在 Windows 11 上验证；Windows 10 兼容性尚未逐机验收。安装器会检查运行环境，缺少时提示安装 [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。安装包不静默下载其他软件。ARM64 原生版本尚未提供。
@@ -115,7 +115,7 @@
 当前发行包未签名，Windows 可能显示未知发布者提示。签名申请与接入情况见 [签名说明](docs/code-signing.md)。请从本仓库 Releases 下载，并核对哈希：
 
 ```powershell
-Get-FileHash .\pocketAI-1.2.8-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\pocketAI-1.2.9-Setup-x64.exe -Algorithm SHA256
 ```
 
 DeepSeek-Reflex v1.1.2 用户可以在托盘菜单检查更新。先安装兼容版 v1.1.4，重启后点 **继续升级 pocketAI**，再确认安装正式版。更新前会检查未发送草稿。
@@ -133,7 +133,7 @@ DeepSeek-Reflex v1.1.2 用户可以在托盘菜单检查更新。先安装兼容
 4. 标题栏左侧依次为最小化、置顶、尺寸切换；右侧为设置和收起。关闭或 Alt+F4 收进托盘，托盘菜单的“退出”才结束程序。
 5. 热键与其他软件冲突时，点设置中的按键框，再按新组合键；提示录入成功后保存。录入时按 Esc 取消，Tab 切换；重复组合键或已被占用的按键会明确提示。
 
-主窗口首次打开以 **900 × 1200 像素**为参考。屏幕空间较小时按 **3:4** 等比缩小。拖到或用快捷键唤出到尚无尺寸记录的屏幕时，沿用当前外框尺寸，空间不足时等比缩小。用过的屏幕会恢复各自保存的尺寸。手动拉伸只更新当前屏幕的记录。阅读预设初始为 752 × 720 DIP，网页默认缩放 90%。双击标题栏可以放大或恢复。
+主窗口首次打开以 **900 × 1200 像素**为参考。屏幕空间较小时按 **3:4** 等比缩小。拖动跨屏时外框保持稳定，松手后恢复目标屏保存的尺寸。Windows 开启动画效果时，窗口会平滑调整。目标屏没有尺寸记录时，沿用当前尺寸，空间不足时等比缩小。手动拉伸只更新当前屏幕的记录。阅读预设初始为 752 × 720 DIP，网页默认缩放 90%。双击标题栏可以放大或恢复。
 
 取词优先用 Windows UI Automation，必要时尝试复制并恢复剪贴板。Word、浏览器及其他应用能否取词，取决于其是否提供可访问的文字选择。密码框、扫描图片、空选择、超过 20,000 字的输入不支持直接取词；失败时可先复制，再用设置 → 更多 → **粘贴导入**。在设置 → **划词** 可开启全局划词。它默认关闭，开启后默认只读 UI Automation。若应用不提供选中文字，可单独开启剪贴板兼容模式。兼容模式在放开鼠标后尝试复制一次，若剪贴板仍属于本次复制则恢复原内容。
 

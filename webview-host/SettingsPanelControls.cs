@@ -80,19 +80,30 @@ namespace DeepSeekFloat {
     internal sealed class UiMotion : IDisposable {
         private readonly Timer timer=new Timer {Interval=15};
         private readonly System.Diagnostics.Stopwatch watch=new System.Diagnostics.Stopwatch();
-        private readonly Control owner;private float from,target;private int duration;private bool disposed;
+        private readonly Control owner;private readonly Action<float> changed;
+        private float from,target;private int duration;private bool disposed;
         internal float Value {get;private set;}
         internal bool Running {get{return !disposed&&timer.Enabled;}}
-        internal UiMotion(Control control){owner=control;timer.Tick+=delegate{Advance();};}
+        internal UiMotion(Control control,Action<float> changed=null){
+            owner=control;this.changed=changed??delegate(float value){owner.Invalidate();};
+            timer.Tick+=delegate{Advance();};
+        }
         internal void To(float value,int milliseconds=PanelTheme.HoverDuration) {
             if(disposed)return;
-            if(timer.Enabled)Advance();
+            if(timer.Enabled){Advance();if(disposed)return;}
             bool allowed=true;Native.SystemParametersInfo(0x1042,0,ref allowed,0);
-            if(!owner.IsHandleCreated||!owner.Visible||!SystemInformation.UIEffectsEnabled||!allowed){timer.Stop();Value=value;target=value;owner.Invalidate();return;}
+            if(!owner.IsHandleCreated||!owner.Visible||!SystemInformation.UIEffectsEnabled||!allowed){timer.Stop();target=value;SetValue(value);return;}
             if(target==value&&Value==value)return;
             from=Value;target=value;duration=milliseconds;watch.Restart();timer.Start();
         }
-        private void Advance(){if(disposed)return;float progress=Math.Min(1,watch.ElapsedMilliseconds/(float)duration);float eased=1-(1-progress)*(1-progress)*(1-progress);Value=from+(target-from)*eased;if(progress>=1){Value=target;timer.Stop();watch.Stop();}if(!owner.IsDisposed)owner.Invalidate();}
+        private void Advance(){
+            if(disposed)return;
+            float progress=Math.Min(1,watch.ElapsedMilliseconds/(float)duration);
+            float remaining=1-progress;
+            if(progress>=1){timer.Stop();watch.Stop();SetValue(target);}
+            else SetValue(from+(target-from)*(1-remaining*remaining*remaining));
+        }
+        private void SetValue(float value){Value=value;if(!owner.IsDisposed)changed(value);}
         public void Dispose(){if(disposed)return;disposed=true;timer.Stop();timer.Dispose();}
     }
     internal sealed class PanelButton : Button {

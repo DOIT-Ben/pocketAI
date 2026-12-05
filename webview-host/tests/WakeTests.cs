@@ -12,34 +12,54 @@ namespace DeepSeekFloat {
         private static object Field(object value,string name){return value.GetType().GetField(name,Flags).GetValue(value);}
         private static void Set(object value,string name,object data){value.GetType().GetField(name,Flags).SetValue(value,data);}
         private static object Call(object value,string name,params object[] args){return value.GetType().GetMethod(name,Flags).Invoke(value,args);}
-        private static void Pump(){var watch=System.Diagnostics.Stopwatch.StartNew();while(watch.ElapsedMilliseconds<150){Application.DoEvents();System.Threading.Thread.Sleep(5);}}
+        private static void Pump(int milliseconds=150){var watch=System.Diagnostics.Stopwatch.StartNew();while(watch.ElapsedMilliseconds<milliseconds){Application.DoEvents();System.Threading.Thread.Sleep(5);}}
         private static Point Anchor(Screen screen){return new Point(screen.WorkingArea.Left+screen.WorkingArea.Width/2,screen.WorkingArea.Top+screen.WorkingArea.Height/2);}
         private static void ShowAt(ChatWindow window,Screen screen){Call(window,"ShowChatAt",WakeTarget.At(Anchor(screen)));Pump();}
         private static bool Centered(ChatWindow window,Screen screen){var bounds=window.Bounds;var area=screen.WorkingArea;Console.WriteLine("Wake evidence: target="+screen.DeviceName+" work="+area+" actual="+bounds+" dpi="+Native.GetDpiForWindow(window.Handle));return area.Contains(bounds)&&Math.Abs(bounds.Left-(area.Left+(area.Width-bounds.Width)/2))<=2&&Math.Abs(bounds.Top-(area.Top+(area.Height-bounds.Height)/2))<=2;}
-        private static Size[] MoveWindow(ChatWindow window,Screen target) {
+        private static void MoveWindow(ChatWindow window,Screen target,Size expected,Action<bool,string> check) {
             var area=target.WorkingArea;
-            var sizes=new System.Collections.Generic.List<Size>();
-            EventHandler sized=delegate { sizes.Add(window.Size); };
+            var during=new System.Collections.Generic.List<Size>();
+            var after=new System.Collections.Generic.List<Size>();
+            bool released=false;
+            EventHandler sized=delegate { (released?after:during).Add(window.Size); };
             var start=window.Location;
+            var initial=window.Size;
             var end=new Point(area.Left+40,area.Top+40);
             window.SizeChanged+=sized;
             try {
                 Native.SendMessage(window.Handle,0x231,IntPtr.Zero,IntPtr.Zero);
-                for(int step=1;step<=12;step++) {
-                    int x=start.X+(end.X-start.X)*step/12,y=start.Y+(end.Y-start.Y)*step/12;
+                for(int step=1;step<=80;step++) {
+                    int x=start.X+(end.X-start.X)*step/80,y=start.Y+(end.Y-start.Y)*step/80;
                     if(!Native.SetWindowPos(window.Handle,IntPtr.Zero,x,y,0,0,0x15))
                         throw new InvalidOperationException("Could not move the isolated window");
                     Application.DoEvents();
                 }
                 Pump();
+                released=true;
                 Native.SendMessage(window.Handle,0x232,IntPtr.Zero,IntPtr.Zero);
-                Pump();
+                Pump(280);
             } finally { window.SizeChanged-=sized; }
             if(Screen.FromHandle(window.Handle).DeviceName!=target.DeviceName)throw new InvalidOperationException("Move did not reach the intended display");
             Console.WriteLine("Display size: target="+target.DeviceName+" dpi="+Native.GetDpiForWindow(window.Handle)+" size="+window.Size+
-                " mode="+WindowSettings.Load().Mode+" resize events="+string.Join(", ",sizes));
-            return sizes.ToArray();
+                " during drag=["+string.Join(", ",during)+"] after release=["+string.Join(", ",after)+"]");
+            check(during.Count==0,"the outer frame holds its size through the display seam until release");
+            check(window.Size==expected,"the released window uses the destination display's intended size");
+            if(initial!=expected) {
+                bool animations=true;
+                Native.SystemParametersInfo(0x1042,0,ref animations,0);
+                if(animations&&SystemInformation.UIEffectsEnabled&&(Math.Abs(initial.Width-expected.Width)>12||
+                    Math.Abs(initial.Height-expected.Height)>12))
+                    check(after.Count>1,"an enabled release animation uses intermediate sizes");
+            }
+            var previous=initial;
+            bool monotonic=true;
+            foreach(var size in after) {
+                monotonic&=Between(size.Width,previous.Width,expected.Width)&&Between(size.Height,previous.Height,expected.Height);
+                previous=size;
+            }
+            check(monotonic,"the release transition approaches the destination size without overshooting");
         }
+        private static bool Between(int value,int first,int second){return value>=Math.Min(first,second)&&value<=Math.Max(first,second);}
         private static void SizeCompactWindow(ChatWindow window,bool commit,Action<bool,string> check) {
             var initial=window.Bounds;
             var target=initial;
@@ -91,18 +111,15 @@ namespace DeepSeekFloat {
                     ShowAt(window,primary);
                     firstSize=window.Size;
                     check(firstSize==WindowModes.CompactSize(primary.WorkingArea.Size),"first opening on the primary display uses the portrait reference");
-                    var sizes=MoveWindow(window,secondary);
                     var scale=Math.Min(1d,Math.Min(secondary.WorkingArea.Width/(double)firstSize.Width,secondary.WorkingArea.Height/(double)firstSize.Height));
                     var expected=new Size((int)Math.Round(firstSize.Width*scale),(int)Math.Round(firstSize.Height*scale));
-                    check(window.Size==expected&&WindowSettings.Load().Mode=="compact"&&sizes.All(size=>size==expected)
-                        &&(expected!=firstSize||sizes.Length==0),"the first cross-screen move keeps the same outer size when it fits");
+                    MoveWindow(window,secondary,expected,check);
+                    check(WindowSettings.Load().Mode=="compact","crossing to a first-time display retains the compact mode");
                     SizeCompactWindow(window,false,check);
                     SizeCompactWindow(window,true,check);
                     secondSize=window.Size;
-                    sizes=MoveWindow(window,primary);
-                    check(window.Size==firstSize&&sizes.All(size=>size==firstSize),"the original display restores its own size without an intermediate size");
-                    sizes=MoveWindow(window,secondary);
-                    check(window.Size==secondSize&&sizes.All(size=>size==secondSize),"the other display restores its edited size without an intermediate size");
+                    MoveWindow(window,primary,firstSize,check);
+                    MoveWindow(window,secondary,secondSize,check);
                     Set(window,"quitting",true);window.Close();Pump();
                 }
                 using(var restarted=new ChatWindow(new[]{"--background"})){

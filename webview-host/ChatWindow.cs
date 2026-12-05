@@ -285,9 +285,13 @@ namespace DeepSeekFloat
             selectionBar.BringToFront();
             chrome.BringToFront();
             Resize += delegate { if(WindowState!=FormWindowState.Minimized)restoreState=WindowState;else if(activeSettings!=null&&!settingsGroupHidden){settingsGroupHidden=true;activeSettings.SuspendForToggle();}LayoutContent(); };
-            ResizeBegin += delegate {resizeStartSize=Size.Empty;wakeVersion++;pendingWakePlacement=null;if(smoothFrame!=null)smoothFrame.BeginInteractiveResize();};
+            ResizeBegin += delegate {
+                resizeStartSize=Size.Empty;wakeVersion++;pendingWakePlacement=null;BeginWindowMove();
+                if(smoothFrame!=null)smoothFrame.BeginInteractiveResize();
+            };
             ResizeEnd += delegate {
-                bool resized=!resizeStartSize.IsEmpty&&resizeStartSize!=Size&&WindowState==FormWindowState.Normal;
+                bool wasSizing=!resizeStartSize.IsEmpty;
+                bool resized=wasSizing&&resizeStartSize!=Size&&WindowState==FormWindowState.Normal;
                 resizeStartSize=Size.Empty;
                 if(smoothFrame!=null)smoothFrame.EndInteractiveResize();
                 if(resized&&settings.Mode!="custom") {
@@ -295,7 +299,7 @@ namespace DeepSeekFloat
                     try { next.Save();settings=next;if(activeSettings!=null)activeSettings.OwnerResized();RefreshMode(); } catch(Exception error) {if(!Preferences.IsStorageFailure(error))throw;}
                 }
                 if(resized)RememberWindowSize(true);
-                SaveBounds();
+                if(!CompleteWindowMove(wasSizing))SaveBounds();
                 WriteHealth();
             };
             Shown += delegate {
@@ -367,11 +371,12 @@ namespace DeepSeekFloat
                 previous.Dispose();
             }
             var placement=pendingWakePlacement;
-            bool moved=awaitingMoveDpi;
-            movingTo=null;awaitingMoveDpi=false;
+            var moveSize=dragDisplay!=null&&resizeStartSize.IsEmpty ? dragSize : pendingDpiMoveSize;
+            movingTo=null;pendingDpiMoveSize=Size.Empty;
             if(placement!=null)bounds=placement.Bounds(value);
+            else if(!moveSize.IsEmpty)bounds.Size=moveSize;
             var area=Screen.FromRectangle(bounds).WorkingArea;
-            SetWindowBounds(bounds,placement!=null||moved?bounds.Size:area.Size);
+            SetWindowBounds(bounds,placement!=null||!moveSize.IsEmpty?bounds.Size:area.Size);
             if(smoothFrame!=null)smoothFrame.UpdateScale(value);
             LayoutContent();
         }
@@ -1585,7 +1590,10 @@ for(const event of ['paste','drop'])addEventListener(event,e=>{const d=e.clipboa
             // the native move loop and also lays out uncommitted proposals.
             // WinForms raises ResizeEnd after moves too. Record the starting
             // size only when Windows reports an actual edge sizing operation.
-            if(m.Msg==0x214&&resizeStartSize.IsEmpty&&WindowState==FormWindowState.Normal)resizeStartSize=Size;
+            if(m.Msg==0x214&&resizeStartSize.IsEmpty&&WindowState==FormWindowState.Normal) {
+                resizeStartSize=Size;
+                movingTo=null;pendingDpiMoveSize=Size.Empty;
+            }
             if(updatePreparing&&(m.Msg==0x10||m.Msg==0x312||m.Msg==Native.OpenMessage))return;
             if(m.Msg==0x10 && !quitting) { if(activeSettings!=null)HideSettingsGroup(true);else Hide();WriteHealth();return; }
             if(m.Msg==0x84 && WindowState==FormWindowState.Normal)
@@ -1614,6 +1622,7 @@ for(const event of ['paste','drop'])addEventListener(event,e=>{const d=e.clipboa
         {
             if(disposing && !resourcesDisposed) {
                 resourcesDisposed=true;
+                StopDisplaySizeMotion();
                 idleTimer.Dispose();
                 if(updater!=null)updater.Dispose();if(updateDialog!=null){updateDialog.Dispose();updateDialog=null;}
                 if(activeSettings!=null){activeSettings.Dispose();activeSettings=null;}settingsOpen=false;settingsControlStates.Clear();

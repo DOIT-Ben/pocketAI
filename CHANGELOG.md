@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.9 — Keep the frame steady while dragging between displays
+
+- Keep the chat frame at its current size throughout a cross-display drag. Apply the destination display’s saved size when the drag ends, with a short transition when Windows animations are enabled. [中文更新说明](docs/releases/1.2.9.md)
+
 ## 1.2.8 — Keep the window size on its first move to a display
 
 - Keep the current outer size when dragging or waking the chat window on a display without a saved size. Scale down proportionally when needed to fit the work area. [中文更新说明](docs/releases/1.2.8.md)
