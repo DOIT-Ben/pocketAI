@@ -1,236 +1,265 @@
-简体中文 · [English](README.en.md)
+<div align="center">
 
-<p align="center">
-  <img src="docs/assets/logo.png" width="160" alt="pocketAI 口袋标识" />
-</p>
+# pocketAI
 
-<h1 align="center">pocketAI</h1>
-<p align="center"><strong>用快捷键打开常用的 AI 客户端。</strong><br>一个轻巧、可置顶、可用全局快捷键唤出的 Windows AI 聊天小窗。</p>
-<p align="center">
-  <a href="https://github.com/DOIT-Ben/pocketAI/releases"><img src="https://img.shields.io/github/v/release/DOIT-Ben/pocketAI" alt="Release" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-5240D3" alt="Windows x64" />
-</p>
+**极轻、克制的 Windows 桌面常驻 AI 侧窗 · 本地零 API 网页算力桥接器**
 
-看文档、备课或写代码时，按一下快捷键就能打开 pocketAI。问完再按一下，回到手头的工作。
+直连 DeepSeek / 豆包 / 千问 / Kimi 官方网页 · 不引入 API Key · 不覆盖草稿 · 永不自动发送
 
-**[下载最新版 →](https://github.com/DOIT-Ben/pocketAI/releases/latest)** · [问题反馈](https://github.com/DOIT-Ben/pocketAI/issues) · [更新记录](CHANGELOG.md)
+`Windows 10 / 11` · `3.91 MB 便携单文件` · `1.40 MiB 安装包` · `~5 MB 宿主内存` · `Tauri 2 + Rust + 原生 TS/CSS`
 
-这是独立的社区开源工具。标题栏可以切换 DeepSeek、豆包、千问和 Kimi，直接打开各自的官方聊天网页。
+[界面一览](#界面一览) · [1 分钟安装](#1-分钟快速开始) · [本地桥接与插件生态](#本地零-api-桥接器与插件生态) · [快捷键](#快捷键与交互速查) · [常见问题](#常见问题) · [源码构建](#从源码构建与测试)
 
-首次打开有可跳过的使用引导，设置中也能重新查看。版本变化见 [更新记录](CHANGELOG.md)。
+</div>
 
-## 为什么用它
+---
 
-| 能力 | 带来的便利 |
-| --- | --- |
-| 随时唤起 | 全局快捷键打开 / 收起同一个聊天窗口，保留当前对话。 |
-| 跟随鼠标所在屏幕 | 换屏唤起时居中；同屏再次唤起沿用上次的位置和大小。 |
-| 置顶陪伴 | 一边看 Word、网页或代码，一边问问题；置顶开关就在标题栏。 |
-| 客户端切换 | 标题栏显示当前客户端。每家分别登录，重启恢复上次选择，原有 DeepSeek 登录资料沿用。 |
-| 正常登录 | 使用官网账号、历史对话和附件功能；不需要单独申请 API Key。收起窗口保留当前网页。 |
-| 选中文字带入 | 用快捷键把文字带入小窗，翻译、解释或继续提问；保留已有草稿，由你确认后发送。 |
-| 持续对话模式 | 切换翻译、解释、理解提问、润色或总结，每条消息自动在输入框中填入对应提示词；随时切回普通对话。 |
-| 小窗与阅读模式 | 小窗随手问，阅读模式看长回答；支持拖动和四边四角拉伸。 |
-| 五页签设置 | 窗口、快捷键、划词、快捷指令、聊天模式分开设置。切页保留草稿，底部保存始终可见。 |
-| 平滑的外框 | 拖动时保留圆角，按钮和开关带有平滑的交互反馈。 |
+## 为什么做 pocketAI？
 
-适合查资料时快速追问、教师备课时解释概念、阅读外文时翻译段落，以及写代码时问一个短问题。官网、模型服务与登录仍需要联网，网站功能、收费和登录有效期由各服务提供方决定。
+- **快且轻**：告别动辄几百 MB 的 Electron 壳子。宿主进程由纯 Rust + 原生 TS/CSS 构建，单文件仅 `3.91 MB`，常驻工作集约 `5 MB`，后台标签 `15s` / 隐藏 `30s` 自动低内存挂起省电。
+- **零 API 成本**：直接复用你已登录的 DeepSeek、豆包、千问、Kimi 官方网页端算力，四端独立 WebView2 实例保活，切换标签不刷新、不丢草稿。
+- **不污染主上下文**：内置极薄的 **Local Web-LLM Bridge（本地桥接器）** 与**独立对话槽（Sidecar）**。无论在 DeepSeek Harness（DSH）、ChatGPT、Claude 还是文档网页里，划选文字即可「随手问 / 随手翻译」（可选附带或剥离上下文），零污染主会话。
+- **真正克制的体验**：纯白/纯暗发丝线界面、中文输入法穿透级 `Ctrl+Space` 唤起/收起、Windows 11 MSIX 前台抢焦兼容、收起联动隐藏伴生窗、草稿保护且永不自动发送。
 
-## 临时问题留在小窗，主任务保持专注
+---
 
-写代码时临时问一个概念、翻译一段资料或润色一段需求，可以在 pocketAI 中完成，再回到 DSH（DeepSeek Harness）等主任务工具继续工作。当前小窗独立运行，不会主动读取或写入 DSH 会话；只有你手动把内容带回主任务，它才会成为主任务的输入。
+## 界面一览
 
-- **无需 API Key，不消耗 DSH 配置的 API 额度。** 当前使用官网聊天入口，不通过 DSH 的模型渠道发起请求，也不由 pocketAI 按 token 计费。这不代表模型不处理 token、官网永久免费或没有使用限制；实际可用性与收费规则以官网为准。
-- **临时问答与主任务上下文分开。** 留在小窗里的问题和回答不会自动追加到主任务历史，避免后续主任务请求反复携带无关内容。小窗自身仍保留官网聊天历史，需要隔离不同话题时可在官网新建对话。
-- **减少不必要的上下文增长。** 将旁支问题移出主会话，有助于控制后续输入量；实际 API 费用与缓存命中取决于模型渠道和请求内容。追加一条问题不一定使已有前缀缓存失效，也不承诺固定节省比例，参见 [DeepSeek 官方缓存说明](https://api-docs.deepseek.com/guides/kv_cache/)。
-- **直接加载官网，省去项目自建转发。** pocketAI 不在聊天链路中增加项目自建模型网关或中转服务器；仍受本机网络、官网负载、登录状态与页面变化影响，不承诺“完全稳定”或“延迟最低”。
+### 主窗口（浅色 / 深色）
 
-### DSH 插件方向（规划中，当前版本未提供）
-
-源码目录 `plugins/dsh-reflex` 已提供独立插件原型，不包含在当前 Windows 发行包中。0.1.1 曾在 Windows 本机 DSH `0.1.5-rc.2` 隔离实例中验证安装、小窗唤起和手动预览回填。0.2.0 开发原型新增“一键带入”，已在隔离测试页面验证真实 HTTP → 辅助进程 → 管道 → 小窗 WebView，保留已有草稿且不自动发送；旧安装版继续使用“复制请求并打开 → 手动复制回复 → 预览确认填回”。系统剪贴板权限、官网登录后的完整往返和回复自动读取仍待验收或后续开发，详见 [ADR-0002 阶段记录](docs/adr/0002-review.md)。
-
-保留现有官网小窗与多模式逻辑：在 DSH 输入框旁提供入口，由用户主动将草稿或选中文字交给独立小窗，选择润色、翻译、总结等模式处理。结果经用户确认后，才填回原 DSH 草稿；填回不自动发送，不把整段临时问答写入主任务历史。
-
-此方向以独立官网小窗完成处理为前提，不以调用 DSH 当前模型 API 来实现“免费润色”，也不将持续文字模式注入主任务的系统提示词。草稿传递、结果读取与回填的可行性和兼容性仍需验证；若无法可靠回填，应保留手动复制路径。用户最终把结果发送给 DSH 后，该结果仍会进入主任务上下文，并按其模型渠道正常计费。
-
-## 适用范围与限制
-
-它解决的是“问一个问题，还要切换到浏览器找聊天标签页”的小麻烦：快捷键随时唤出同一个窗口，问完收起，继续工作。它提供窗口和取词交互，回答、账号与历史对话由当前选中的官网提供。
-
-- **目前仅支持 Windows x64，暂不支持 macOS。** 当前使用 WinForms、WebView2 和 Windows 原生窗口接口；Mac 需要另做窗口宿主，不能直接安装这个 EXE。
-- 需要联网和官网账号；不提供离线模型、独立 API 服务或其他模型切换。官网调整、网络或服务繁忙仍会影响使用。
-- 取词只在你主动操作时执行。填入不会自动发送；已有个人草稿会保留，可改用复制请求。各应用的取词兼容性不同，失败时可手动复制后导入。
-- 当前发行包未签名。跨显示器不同缩放比例的实体设备验收仍待补充；确认问题与修复证据见[缺陷档案](https://github.com/DOIT-Ben/pocketAI/tree/main/docs/bug-records)。
-
-## 一起把小窗磨好
-
-欢迎分享你在哪种工作场景用它，以及哪里还不顺手。报告问题时请附应用版本、Windows 版本、缩放比例、复现步骤和期望结果；截图请去掉私人对话。先搜索[已有 Issue](https://github.com/DOIT-Ben/pocketAI/issues)，也欢迎提交小范围修复、文档改进和兼容性测试结果。参与方式见[贡献指南](CONTRIBUTING.md)。
-
-## 看看实际界面
-
-下面是 pocketAI 在隔离测试环境渲染的窗口。主窗口和阅读模式中的对话为本地示例，程序界面目前为中文。
-
-<table>
+<table align="center">
   <tr>
-    <td align="center"><strong>默认主窗口</strong><br>约 900 × 1200 像素，可置顶和调整大小。<br><br><img src="docs/assets/screenshots/compact.png" width="360" alt="pocketAI 默认主窗口和示例对话" /></td>
-    <td align="center"><strong>阅读模式</strong><br>横向显示同一个聊天页面。<br><br><img src="docs/assets/screenshots/reading.png" width="480" alt="pocketAI 阅读模式和示例对话" /></td>
+    <td align="center"><img src="docs/images/main-light.png" alt="pocketAI 主窗口浅色模式" width="320" /><br /><sub>主窗口 · 浅色模式</sub></td>
+    <td align="center"><img src="docs/images/main-dark.png" alt="pocketAI 主窗口深色模式" width="320" /><br /><sub>主窗口 · 深色模式</sub></td>
   </tr>
 </table>
 
-<details>
-<summary>展开更多截图：取词栏、设置和引导</summary>
+### AI 动作栏与独立对话槽桥接（随手问 · 不污染主上下文）
 
-### 文字带入，确认后再发送
-
-翻译、解释和提问在同一条工具栏里选择。已有草稿会保留，填入不会自动发送。
-
-<img src="docs/assets/screenshots/selected-text.png" width="430" alt="pocketAI 划词浮窗的翻译、解释和提问按钮" />
-
-### 设置与快速上手
-
-设置按五个页签组织，只滚动当前页的内容。首次使用有可跳过的四步引导。
-
-<table>
+<table align="center">
   <tr>
-    <td align="center"><img src="docs/assets/screenshots/settings.png" width="380" alt="pocketAI 五页签设置与固定的底部保存按钮" /></td>
-    <td align="center"><img src="docs/assets/screenshots/getting-started.png" width="380" alt="pocketAI 第一步使用引导：官网登录，无需 API Key" /></td>
+    <td align="center"><img src="docs/images/main-actionbar.png" alt="pocketAI AI 动作栏展开态" width="320" /><br /><sub>AI 动作栏（翻译 / 解释 / 提问 / 润色 / 总结 / 粘贴导入）</sub></td>
+    <td align="center"><img src="docs/images/main-bridge-sidecar.png" alt="pocketAI 本地桥接独立槽与带上下文切换" width="320" /><br /><sub>本地桥接独立槽（实时切换「带上下文」与「独立槽」，零污染主对话）</sub></td>
   </tr>
 </table>
 
-</details>
+### DeepSeek Harness（DSH）原生插件实拍联动
 
-## 下载与安装
+<p align="center">
+  <img src="docs/images/dsh-plugin-live.png" alt="pocketAI 原生 DSH 插件实拍：划词随手问悬浮条与底部下一条指令预测条" width="760" /><br />
+  <sub>在真实 DSH 0.2.x–0.4.x / DSH Desktop 中划词呼出「复制 | ✦ 随手问  翻译  解释  总结  润色 | 上下文  模型下拉  ↗ 小窗」悬浮条，支持原地浮卡快答、卡内「继续追问…」及「↗ 在 pocketAI 继续聊」原会话续聊；底部自动提供 3 条下一条指令候选</sub>
+</p>
 
-在 [Releases](https://github.com/DOIT-Ben/pocketAI/releases/latest) 选择：
+### 设置、本地桥接管理与意见反馈
 
-| 文件 | 怎么用 |
-| --- | --- |
-| `pocketAI-1.2.9-Setup-x64.exe` | 双击安装，当前用户安装，无需管理员权限；可选桌面快捷方式、开机驻留托盘，可从 Windows 应用列表卸载。 |
-| `pocketAI-1.2.9-Windows-x64.zip` | 完整解压后运行文件夹里的 `pocketAI.exe`，无需安装；依赖 DLL 必须和 EXE 放在一起。 |
-| `SHA256SUMS.txt` | 对照下载文件的 SHA-256。源码压缩包由 GitHub 自动提供。 |
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/images/settings-light.png" alt="pocketAI 设置页面浅色模式" width="320" /><br /><sub>设置 · 外观、缩放、快捷键与常规</sub></td>
+    <td align="center"><img src="docs/images/settings-bridge-light.png" alt="pocketAI 设置页面本地桥接管理" width="320" /><br /><sub>设置 · 本地桥接（一键复制配置、网页预测开关与 Ollama 路由）</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/settings-dark.png" alt="pocketAI 设置页面深色模式" width="320" /><br /><sub>设置 · 深色模式</sub></td>
+    <td align="center"><img src="docs/images/feedback-light.png" alt="pocketAI 意见反馈窗口" width="320" /><br /><sub>意见反馈（多选标签 + 剪贴板/拖拽压缩截图）</sub></td>
+  </tr>
+</table>
 
-要求 **Windows 10/11 x64、.NET Framework 4.8、WebView2 Evergreen Runtime**。V1 在 Windows 11 上验证；Windows 10 兼容性尚未逐机验收。安装器会检查运行环境，缺少时提示安装 [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 或 [.NET Framework 4.8](https://dotnet.microsoft.com/download/dotnet-framework/net48)。安装包不静默下载其他软件。ARM64 原生版本尚未提供。
+---
 
-当前发行包未签名，Windows 可能显示未知发布者提示。签名申请与接入情况见 [签名说明](docs/code-signing.md)。请从本仓库 Releases 下载，并核对哈希：
+## 1 分钟快速开始
 
-```powershell
-Get-FileHash .\pocketAI-1.2.9-Setup-x64.exe -Algorithm SHA256
-```
+### 1. 安装桌面端（Windows 10 / 11）
 
-DeepSeek-Reflex v1.1.2 用户可以在托盘菜单检查更新。先安装兼容版 v1.1.4，重启后点 **继续升级 pocketAI**，再确认安装正式版。更新前会检查未发送草稿。
+- **安装包（推荐）**：下载并运行 Release 中的 `pocketAI_*_x64-setup.exe`（约 `1.40 MiB`）。
+- **单文件便携版**：下载 `pocketAI.exe`（约 `3.91 MB`），直接双击运行，首次在窗口内登录你想用的官方网页即可长期保持登录态。
 
-手动覆盖安装前请处理草稿，再从托盘菜单选择 **退出**。卸载保留个人设置和官网登录资料，重新安装可以继续使用。ZIP 也使用同一用户数据目录；它是免安装版本，数据不会跟着 ZIP 文件夹移动。
+### 2. 安装通用浏览器扩展（Chrome / Edge，零构建）
 
+覆盖 DSH Web、ChatGPT、DeepSeek、Claude、Gemini、Kimi、豆包及任意网页（详见 [浏览器扩展说明](plugins/browser-extension/README.md)）：
 
-## 快速上手
+1. 浏览器打开 `chrome://extensions` 或 `edge://extensions`，开启右上角「开发者模式」；
+2. 点击「加载已解压的扩展程序」，选择仓库中的 `plugins/browser-extension` 目录；
+3. 打开 `pocketAI` → 设置 →「本地桥接」→ 点击「**复制配置**」；
+4. 点击浏览器扩展图标，粘贴到「快速粘贴配置」点「**导入**」，看到绿点「已连接」即可开用。
 
-首次打开或首次更新到带引导的版本时，会出现四步使用说明。可点“跳过”直接进入聊天，完成或跳过后不再自动弹出；设置 → 更多 → **使用帮助** 可随时重看。后台开机启动不会弹出引导，等主动唤起小窗后才显示。说明里的唤起键、取词键和收起方式来自当前设置。
+### 3. 安装 DeepSeek Harness（DSH）原生插件
 
-1. 点标题栏的客户端名称，选择 DeepSeek、豆包、千问或 Kimi，首次使用时按该官网流程登录。下次切回沿用各自的登录态。
-2. 默认按 **Ctrl+Space** 唤出 / 最小化小窗；设置中可改成“收进托盘”。
-3. 在其他应用选中文字后，按 **Ctrl+Shift+D** 带入小窗；选择翻译、学生解释或理解提问，检查草稿后发送。
-4. 标题栏左侧依次为最小化、置顶、尺寸切换；右侧为设置和收起。关闭或 Alt+F4 收进托盘，托盘菜单的“退出”才结束程序。
-5. 热键与其他软件冲突时，点设置中的按键框，再按新组合键；提示录入成功后保存。录入时按 Esc 取消，Tab 切换；重复组合键或已被占用的按键会明确提示。
-
-主窗口首次打开以 **900 × 1200 像素**为参考。屏幕空间较小时按 **3:4** 等比缩小。拖动跨屏时外框保持稳定，松手后恢复目标屏保存的尺寸。Windows 开启动画效果时，窗口会平滑调整。目标屏没有尺寸记录时，沿用当前尺寸，空间不足时等比缩小。手动拉伸只更新当前屏幕的记录。阅读预设初始为 752 × 720 DIP，网页默认缩放 90%。双击标题栏可以放大或恢复。
-
-取词优先用 Windows UI Automation，必要时尝试复制并恢复剪贴板。Word、浏览器及其他应用能否取词，取决于其是否提供可访问的文字选择。密码框、扫描图片、空选择、超过 20,000 字的输入不支持直接取词；失败时可先复制，再用设置 → 更多 → **粘贴导入**。在设置 → **划词** 可开启全局划词。它默认关闭，开启后默认只读 UI Automation。若应用不提供选中文字，可单独开启剪贴板兼容模式。兼容模式在放开鼠标后尝试复制一次，若剪贴板仍属于本次复制则恢复原内容。
-
-### 持续对话模式
-
-四家客户端的持续模式都位于客户端名称旁，使用各家官网输入框。使用持续模式时，可选择普通对话、翻译、解释、理解提问、润色或总结。普通对话直接发送你输入的原文。任务模式会在草稿中显示对应指令，供你检查后发送。切换保留原文，所选模式在本机记忆。
-
-在设置 → **聊天模式** 可修改内置提示词、恢复默认，或新增最多 10 个自定义模式。名称最多 16 字，提示词最多 2000 字；删除正在使用的自定义模式后回到普通对话。
-
-空输入框保持为空；中文输入法组词期间不改写输入，完成组词后再应用。取词请求只处理一次，避免叠加持续模式前缀。手动修改的提示词会保留，清空输入框后下一条消息重新使用所选模式。行为与验证范围见[对话模式说明](docs/chat-modes.md)。
-
-### 划词浮窗与小窗快捷操作
-
-- 在设置 → **聊天模式** 中置顶最多 4 个模式，用于划词浮窗。展开后可转入主小窗继续编辑草稿，或接续能定位到的官网会话。
-- 小窗聚焦时，**Ctrl+1–4** 按 DeepSeek、豆包、千问、Kimi 的顺序切换，**Ctrl+Tab** 轮换。客户端菜单可把文字草稿转到下一家，原稿仍可编辑，目标已有草稿或附件时会提示。
-- **Ctrl+N** 新建当前客户端的对话，有待发内容时先处理。设置中录制截图提问的快捷键后，拖动框选鼠标所在屏幕的区域。图片交给官网的粘贴处理。使用系统剪贴板时，原内容会在本次复制仍有效时恢复。**Esc** 取消框选。
-- 通过标题栏模式菜单插入快捷 Prompt 或调整小窗不透明度（100%、85%、70%）。自定义片段在设置 → **快捷指令** 中管理。
-
-### 跟随鼠标唤起
-
-唤起时以鼠标所在屏幕为目标：**换到另一块屏幕就居中，同一块屏幕再次唤起就沿用上次位置和大小**。小窗已在左屏显示、鼠标已转到右屏时，唤起键会把小窗移到右屏；同屏已显示时仍按原设置收起。取词键记录按键那一刻的屏幕，取词等待期间移动鼠标不会改变本次弹出位置。托盘打开和已有实例唤起采用相同规则。
-
-鼠标移动时小窗不会自动跟随。设置打开时，唤出键可整组收起／恢复主窗和设置，保留当前页面、草稿、焦点与选区；快捷键录入期间暂挂全局热键，Tab 完成、Esc 取消。设置、反馈、帮助及登录／外链窗口首次打开围绕主窗居中。跨屏唤出保留最大化／置顶状态、聊天和草稿。小窗档按目标屏幕的可用区域保持 3:4，阅读和自定义尺寸按目标屏幕 DPI 调整。返回之前用过的屏幕也重新居中，不保存每屏位置历史。详见 [定位与验证记录](docs/testing/2026-10-13-wake-placement.md)。
-
-## 数据与隐私
-
-- 四个客户端共用 WebView2 浏览器进程，每家有独立的持久资料。托盘冷启动等到首次唤起才创建网页，切走的空闲页会释放，有草稿的页面按需挂起。
-- 浮窗失去焦点时会调低网页内存目标。短暂收起后可直接回到原页，连续收起或最小化一分钟后会卸下尚未操作的聊天首页，并保留标签页的临时登录态。对话、草稿和登录中的页面继续运行。
-- 直接访问所选官网。登录、聊天和上传附件均使用该服务的页面。
-- 快捷键取词、打开全局划词后的选区手势或明确导入时才读取文字。选中文字不写入应用日志；带入官网草稿后，发送由用户确认。
-- 不含项目自建遥测或统计服务；嵌入的官网和 Microsoft Runtime 仍遵循各自的数据政策。
-- 用户数据保存在 `%APPDATA%\cloud.doitbenai.deepseek-reflex`。新安装的默认路径为 `%LOCALAPPDATA%\Programs\pocketAI`。原位升级沿用已有启动路径和官网会话。
-
-## 从源码构建
-
-克隆后在项目根目录使用 **PowerShell 7**：
+支持 DSH 0.2.x–0.4.x / DSH Desktop，自动发现本机 `pocketAI`（无需手动复制密钥，详见 [DSH 插件说明](plugins/dsh-plugin-pocketai/README.md)）：
 
 ```powershell
-git clone https://github.com/DOIT-Ben/pocketAI.git
-cd pocketAI
-pwsh -NoProfile -File .\webview-host\build.ps1
+# 将 <pocketAI-repo> 替换为本地仓库路径
+dsh plugin --profile desktop add "link:<pocketAI-repo>/plugins/dsh-plugin-pocketai"
 ```
 
-首次构建从官方 NuGet 提取固定版本 `Microsoft.Web.WebView2 1.0.4258.31` 的必要文件；已有缓存可加 `-Offline`。使用本机 .NET Framework C# 5 编译器，输出 x64 应用；无需 Rust、Tauri、npm 或 API Key。
+---
+
+## 本地零 API 桥接器与插件生态
+
+`pocketAI` 坚持极薄的「本地网页算力桥接网关」定位，不往本体里塞臃肿业务，而是通过统一本地协议服务所有外部智能体与插件：
+
+### 安全边界
+
+- **严格回环监听**：仅绑定 `127.0.0.1:<port>`（默认 `37123`，端口被占时自动切换空闲端口）。
+- **防 DNS 重绑定与跨域隔离**：强制校验 `Host` 头（非 `127.0.0.1` / `localhost` 直接返回 `403`）；CORS 仅放行浏览器扩展与本机回环来源，拒绝外部网页访问。
+- **随机密钥与自动发现**：启动时通过系统加密随机源生成 32 位密钥，除 `/v1/bridge/health`（不回显密钥）外全路由强制常量时间 Bearer 校验；同机写入 `%APPDATA%\cloud.doitbenai.pocketai\bridge-state.json` 供 DSH / SDK 自动发现。
+- **独立对话槽（`session_mode: "sidecar"`）**：桥接提问默认在独立 `sidecar-*` WebView2 中展开，共享登录态但与主对话完全隔离，动作栏可一键实时切换「带上下文」与「独立槽」。
+
+### 协议与接口速查
+
+- **自定义 URI 协议**：
+  `pocketai://ask?client=deepseek&action=explain&include_context=1&session_mode=sidecar&text=...&context=...`
+- **本地 HTTP/1.1 API**：
+  - `GET /v1/bridge/health`：存活与能力探测（`port`、`ollama_configured`、`silent_complete_enabled`、`clients`）
+  - `GET /v1/bridge/actions`：读取内置与自定义 AI 动作列表
+  - `POST /v1/bridge/ask`：划词随手问 / 随手翻译（`text`、`context`、`include_context`、`session_mode: sidecar|current|new`、`open_url`）
+  - `POST /v1/bridge/quick-answer`：划词原地快答（后台按端独立并发队列调用已登录官方网页，返回回答与原始对话链接，支持在浮卡内多轮追问或一键在 pocketAI 原会话继续聊）
+  - `POST /v1/bridge/complete`：统一上下文补全 / 回合级下一条指令预测路由：
+    - `mode: "next_prompts"`：`本机 Ollama` → `显式开启的限流网页预测（遇验证交人工处理，绝不绕过）` → `瞬时上下文启发式 + 一键「↗ 网页深测」`
+    - `mode: "ghost_complete"`：仅路由本机 Ollama 小模型（如 `qwen2.5:1.5b`），绝不用网页端刷按键级请求
+  - `POST /v1/bridge/open-predict`：弹出预测窗口供人工完成登录或验证
+
+### 零依赖 JS / TS / Python SDK
+
+位于 `plugins/sdk/`（`pocketai-bridge.mjs` / `pocketai-bridge.d.ts` / `pocketai-bridge.py`），一行即可接入任意智能体或脚本：
+
+```js
+import { PocketAIBridge } from "./plugins/sdk/pocketai-bridge.mjs";
+
+const bridge = PocketAIBridge.fromLocal();
+await bridge.ask({
+  client: "deepseek",
+  action: "explain",
+  text: "Cordis",
+  context: "DeepSeek Harness 基于 Cordis 组合插件",
+  include_context: true,
+  session_mode: "sidecar",
+});
+```
+
+---
+
+## 快捷键与交互速查
+
+| 操作 | 默认方式 | 说明 |
+| --- | --- | --- |
+| 唤起 / 收起主窗 | `Ctrl + Space` | 中文输入法下稳定可用；收起时联动关闭设置/反馈伴生窗 |
+| 全局划词取词 | `Ctrl + Shift + D` | 捕获前台选中文本并套用默认动作填入输入框（不自动发送） |
+| 展开 / 收起动作栏 | 点击顶栏 `⚡` | 直接套用指令前缀或从剪贴板「粘贴导入」 |
+| 窗口置顶 | 点击顶栏 `📌` | 切换主窗 Always-on-Top |
+| 网页缩放 | `Ctrl + 滚轮` / `Ctrl + ±` | 或在设置中精确调节 `70%–150%` |
+| 最大化 / 还原 | 双击顶栏空白处 | 还原后保持上次窗口尺寸与屏幕位置 |
+| 刷新 / 设置 | 点击顶栏 `↻` / `⚙` | 刷新当前激活网页；打开设置（外观/热键/动作/本地桥接） |
+| 系统托盘 | 左键点击 / 右键菜单 | 左键显示/收起；右键支持粘贴导入、设置、意见反馈、退出 |
+
+---
+
+## 实测性能指标
+
+以下数据均来自 Windows Release 构建与实机验收测试：
+
+| 指标 | 实测结果 | 说明 |
+| --- | --- | --- |
+| 可执行文件体量 (`pocketAI.exe`) | `3.91 MB` (`4,098,560 B`) | 含完整本地 HTTP 桥接、Ollama 客户端、URI 协议与独立槽 |
+| Windows 安装包 (`NSIS`) | `1.40 MiB` | `lto = true`, `opt-level = "s"`, `strip = true` |
+| 前端全量构建产物 (`dist/`) | `~58 KB` | 原生 TypeScript + 单源 CSS (`src/ui.css`)，零外部 UI 框架 |
+| 主进程常驻内存（工作集） | `~5 MB` | 网页由系统共享 WebView2 承载，后台自动低内存挂起 |
+| 热键录制额外 OS 线程 | `0` | 基于原生 Win32 `SetTimer` / `KillTimer` 实现 |
+| Rust 严格静态检查 | `0 warnings` | `cargo clippy --all-targets -- -D warnings` |
+| 自动化与真机验收 | `25` Rust + `7` Node + `4` Python | 另含 9 项桥接 E2E、6 项热键录制回归及真实 DSH 0.2.x–0.4.x 全链路 E2E |
+
+---
+
+## 常见问题
+
+- **需要自己填 API Key 吗？**
+  不需要。`pocketAI` 直连四大官方网页端，首次在侧窗内像普通浏览器一样登录一次即可长期保活；本地桥接与插件直接复用该登录态。
+- **中文输入法下 `Ctrl+Space` 被占用怎么办？**
+  内置底层键盘钩子与临时内核 `RegisterHotKey` 录制机制，已在搜狗/微软拼音环境下实测通过；也可在设置中随时重录其他组合键（点空白处或按 `Esc` 取消）。
+- **为什么默认不自动发送消息？**
+  为了防止划词或插件误触发消耗额度或发出错误内容，所有主窗与独立槽填入都停留在草稿态，交由你确认后按回车发送；回合级网页预测同样默认关闭，仅在你手动开启后按最低 4 秒限流运行。
+- **按键级灰字补全怎么开启？**
+  在设置 →「本地桥接」→「本地模型（Ollama）」填入本机地址（默认 `http://127.0.0.1:11434`）并点「检测」保存即可（推荐 `qwen2.5:1.5b`），延迟 `<150ms`、零 API 费用且无平台风控。
+
+---
+
+## 从源码构建与测试
+
+### 环境要求
+
+- Windows 10 / 11（内置 WebView2 Runtime）
+- Node.js 22+ 与 `pnpm`
+- Rust Toolchain（Edition 2024）
+
+### 常用命令
+
+> **注意**：正式打包请务必运行 `pnpm tauri build`。直接运行 `cargo build` 不会内嵌前端静态产物，会导致顶栏为空白。
 
 ```powershell
-# 安装开发构建，或通过开关仅安装而不启动
-pwsh -NoProfile -File .\install.ps1 -NoLaunch
-pwsh -NoProfile -File .\start.ps1
+# 安装前端依赖
+pnpm install
 
-# 生成安装 EXE、免安装 ZIP 和校验文件；需要 NSIS 3
-pwsh -NoProfile -File .\packaging\build-release.ps1
+# 前端构建与完整 Windows Release 打包
+pnpm build
+pnpm tauri build
+
+# Rust 单元测试与严格 Clippy 检查
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+# 浏览器扩展 / SDK / DSH 插件编译与单测
+pnpm exec tsc -p plugins/dsh-plugin-pocketai/tsconfig.json
+node --check plugins/dsh-plugin-pocketai/client.js
+node --test plugins/browser-extension/test-shared.mjs plugins/sdk/test-sdk.mjs plugins/dsh-plugin-pocketai/tests/plugin.test.mjs
+
+# 可选反馈服务端单测
+python -m unittest discover -s server/reflex-feedback -p "test_*.py"
 ```
 
-可用 `-MakeNsisPath <makensis.exe路径>` 指定 [NSIS](https://nsis.sourceforge.io/Download) 编译器，`-OutputDirectory <路径>` 指定发行目录。默认生成在被 Git 忽略的 `release/`。安装脚本与 NSIS 安装器保留用户数据；安装脚本按精确路径发布受管文件并留下覆盖前的恢复副本。
+### 配置目录与隔离测试
 
-`VERSION` 是版本号唯一输入，程序集和安装包版本由构建生成；应用 manifest 必须保持同版本。
+- 默认数据目录：`%APPDATA%\cloud.doitbenai.pocketai\`（`settings.json`、`actions.json`、`bridge.json`、`bridge-state.json`，全部原子落盘）。
+- 隔离测试：设置环境变量 `POCKETAI_CONFIG_DIR=<临时目录>` 即可完全隔离真实配置、开机自启与注册表协议。
+- 实机验收脚本位于 `tools\`（`test-bridge-e2e.ps1`、`test-dsh-live-e2e.mjs`、`test-hotkey-toggle.ps1`、`test-hotkey-recorder.ps1`、`capture-windows.ps1`、`relaunch-installed.ps1`）。
 
-## 测试与项目结构
+---
 
-```powershell
-# 需要 Node.js，只用于模拟输入框聚焦的测试
-pwsh -NoProfile -File .\webview-host\tests\run-tests.ps1
-```
-
-覆盖设置迁移、热键冲突回滚、窗口几何、原生命中、圆角图块同步、设置动画、托盘收起与 GDI 数量。测试使用自有窗口和隔离偏好，不加载官网或读取已有账号内容；聚焦脚本采用模拟 DOM。物理按键、跨应用取词及官网登录需实际试用，详见 [测试说明](webview-host/tests/README.md)。
+## 项目结构
 
 ```text
-webview-host/     C# / WinForms / WebView2 源码、应用图标、构建与测试
-packaging/        安装器定义、发行包构建与快速说明
-docs/assets/     原创高清 Logo 与真实界面截图
-docs/adr/        贴边收纳与快捷指令的方案、证据和独立审查
-docs/design/     自包含交互预览
-docs/branding.md Logo 创作说明
-.github/         公开构建工作流
-VERSION          发行版本
-LICENSE          MIT
+pocketAI/
+├── index.html                        # 主窗口顶栏、AI 动作栏与桥接状态条
+├── settings.html                     # 设置窗口（含本地桥接面板）
+├── feedback.html                     # 意见反馈窗口
+├── src/
+│   ├── ui.css                        # 唯一设计令牌与共享基础组件样式
+│   ├── styles.css / main.ts / seg.ts # 主窗口交互与胶囊分段选择器
+│   ├── settings.css / settings.ts    # 设置与本地桥接管理
+│   └── feedback.css / feedback.ts    # 意见反馈（标签、压缩截图、提交回执）
+├── src-tauri/src/
+│   ├── lib.rs                        # 窗口编排、托盘、O(1) 布局、独立槽与桥接接入
+│   ├── bridge.rs                     # 零依赖 127.0.0.1 HTTP 桥接、URI 协议与 Ollama 路由
+│   ├── clients.rs                    # 四端官方网页定义、草稿安全填入与预测脚本
+│   ├── actions.rs                    # AI 动作目录、上下文提示词封装与原子写入
+│   ├── keycap.rs                     # Win32 底层键盘钩子与内核热键录制
+│   ├── memory.rs                     # WebView2 缩放、低内存提示与挂起/恢复
+│   ├── placement.rs                  # 多屏唤醒定位、透明度和 MSIX 抢焦兼容
+│   ├── selection.rs                  # 前台划词捕获与剪贴板读写
+│   ├── feedback.rs                   # 反馈载荷构造与 WinHTTP 上报
+│   └── startup.rs                    # Windows 开机自启快捷方式管理
+├── plugins/
+│   ├── browser-extension/            # Chrome / Edge MV3 通用浏览器插件（零构建）
+│   ├── dsh-plugin-pocketai/          # 原生 DeepSeek Harness (DSH 0.2.x–0.4.x) Cordis 插件
+│   └── sdk/                          # 零依赖 JS/TS 与 Python 本地桥接 SDK
+├── server/reflex-feedback/           # 可选私有反馈接收端（Python 标准库，无硬编码地址/密钥）
+├── tools/                            # Windows 实机桥接/热键/DSH 回归与截图脚本
+└── docs/images/                      # README 全部实拍界面截图
 ```
 
-欢迎通过 Issue 或 Pull Request 贡献。请参阅 [贡献说明](CONTRIBUTING.md)。已确认问题与待复验场景见 [Bug 档案](https://github.com/DOIT-Ben/pocketAI/tree/main/docs/bug-records)；登记问题不代表已经修复。
+---
 
-<details>
-<summary>新功能：贴边收纳与自定义取词指令（开发构建）</summary>
+## 坚守的五条设计底线
 
-把窗口拖到屏幕左右边缘释放，会收成一颗贴边小标签，点击标签或按唤起键即恢复原位置；设置里可用「拖到屏幕边缘时收纳为标签」开关。取词栏新增「更多指令」：内置翻译、解释、提问之外，可在 设置 → 快捷指令 中自定义条目（名称+指令，最多 20 条），从「更多指令」直接选用。方案见 [ADR-0001](docs/adr/0001-edge-dock-and-custom-prompts.md)，[独立审查记录](docs/adr/0001-review.md)含实施记录；物理拖拽手感与多屏接缝场景仍以实际使用为准。设计预览仍可在[交互预览与操作说明](docs/design/0001-reflex/README.md)查看。
-
-</details>
-
-## 开源许可
-
-本项目采用 [MIT License](LICENSE)。分发时请保留许可证与版权声明。
-
-第三方组件保留各自许可证，发行包附带相应声明；DeepSeek 网站、服务及商标不属于本项目的 MIT 授权范围。详见 [第三方声明](THIRD-PARTY-NOTICES.md) 和 [品牌说明](docs/branding.md)。
-
-<details>
-<summary>关于这个小窗的一点缘起</summary>
-
-我之前常用豆包随手问问题。它推出[付费服务](https://www.doubao.com/legal/ey01)后，我开始更多使用 DeepSeek：喜欢快速问答时的利落，也喜欢遇到复杂问题时能切到[深度思考](https://www.deepseek.com/news/deepseek-v3-1/)。于是做了这个小窗，让喜欢的问答体验随时唤起、问完收起——少一点切换，多一点顺手。
-
-</details>
+1. **仅直连官方网页**：不代理、不劫持账号会话，登录态完全留存在本机 WebView2。
+2. **不引入 API Key**：零密钥配置负担，直接复用网页端算力与可选本机 Ollama 小模型。
+3. **不覆盖用户草稿**：划词与桥接填入前严格校验输入框归属，保护未发送内容。
+4. **默认永不自动发送**：所有主窗与独立槽填入均由人确认发送；回合级网页预测默认关闭且遇验证交由人工处理。
+5. **原子写入与隐私隔离**：配置落盘使用临时文件原子替换，测试与日常配置完全隔离。

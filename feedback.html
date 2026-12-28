@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/ui.css" />
+    <link rel="stylesheet" href="/src/feedback.css" />
+    <title>pocketAI 反馈</title>
+    <script type="module" src="/src/feedback.ts" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="head" data-tauri-drag-region>
+        <h1 data-tauri-drag-region>意见反馈</h1>
+        <button class="icon close" id="close" title="关闭">
+          <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </header>
+
+      <main class="body" id="form-view">
+        <div class="field-row">
+          <label class="lbl">类型</label>
+          <nav class="seg" id="category">
+            <i class="thumb"></i>
+            <button data-id="问题">问题</button>
+            <button data-id="建议">建议</button>
+            <button data-id="体验优化">体验优化</button>
+            <button data-id="其他">其他</button>
+          </nav>
+        </div>
+
+        <div class="field-group">
+          <div class="field-head">
+            <label class="lbl">标签</label>
+            <span class="counter" id="tag-count"></span>
+          </div>
+          <div class="tag-grid" id="tag-list"></div>
+        </div>
+
+        <div class="field-group">
+          <div class="field-head">
+            <label class="lbl" for="fb-text">说明</label>
+            <span class="counter" id="counter">0 / 1000</span>
+          </div>
+          <textarea
+            id="fb-text"
+            class="field"
+            maxlength="1000"
+            placeholder="描述遇到的问题…"
+          ></textarea>
+        </div>
+
+        <div class="field-group">
+          <div class="field-head">
+            <label class="lbl">截图</label>
+            <span class="counter" id="img-count">0 / 3</span>
+          </div>
+          <input
+            type="file"
+            id="fb-files"
+            accept="image/png,image/jpeg,image/webp"
+            multiple
+            hidden
+          />
+          <button type="button" class="dropzone" id="dropzone">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3.5" y="5" width="17" height="14" rx="2.5"/>
+              <circle cx="8.8" cy="10" r="1.4"/>
+              <path d="M20.5 15.2l-4.2-4.1-4.8 4.8-2.3-2.2-5.7 5.3"/>
+            </svg>
+            <span>添加截图</span>
+          </button>
+          <div class="thumb-strip" id="thumb-strip" hidden></div>
+        </div>
+
+        <div class="field-group">
+          <label class="lbl" for="fb-contact">联系方式</label>
+          <input
+            id="fb-contact"
+            class="field"
+            maxlength="100"
+            placeholder="邮箱或 QQ（选填）"
+          />
+        </div>
+
+        <p class="privacy">仅开发者可见，不对外公开。</p>
+
+        <div class="feedback-status" id="status-box" hidden>
+          <p class="status-text" id="status-text" role="status"></p>
+        </div>
+
+        <footer class="foot">
+          <button class="btn-primary" id="send" disabled>发送</button>
+        </footer>
+      </main>
+
+      <main class="thanks" id="thanks-view" hidden>
+        <div class="thanks-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7.5"/></svg>
+        </div>
+        <h2>已收到，感谢反馈</h2>
+        <p class="thanks-sub" id="thanks-sub" hidden></p>
+        <div class="receipt-card">
+          <span class="receipt-lbl">编号</span>
+          <code class="receipt-id" id="receipt-id">-</code>
+          <button type="button" class="receipt-copy" id="copy-receipt">复制</button>
+        </div>
+        <button type="button" class="btn-primary thanks-close" id="done-close">关闭</button>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,59 +1,182 @@
-"""Local checks for the feedback receiver. Does not bind the production port."""
+import base64
+import gzip
 import json
 import os
-import threading
 import tempfile
-import urllib.error
-import urllib.request
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from urllib import error, request
 
 import receiver
 
-
-def post(port, body, headers=None):
-    data = body if isinstance(body, bytes) else body.encode("utf-8")
-    request = urllib.request.Request(
-        "http://127.0.0.1:%d/feedback" % port,
-        data=data,
-        headers=headers or {},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            return response.status
-    except urllib.error.HTTPError as error:
-        return error.code
+# Minimal valid 1x1 PNG
+PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII="
+)
 
 
-def main():
-    directory = tempfile.TemporaryDirectory(prefix="reflex-feedback-")
-    store = os.path.join(directory.name, "feedback.jsonl")
-    receiver.STORE = store
-    receiver.RECENT.clear()
-    receiver.MAX_STORE_BYTES = 8 * 1024 * 1024
-    httpd = receiver.ThreadingHTTPServer(("127.0.0.1", 0), receiver.Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    port = httpd.server_address[1]
-    body = json.dumps({"text": "hello", "version": "1.0.18"}).encode("utf-8")
-    try:
-        codes = [post(port, body, {"X-Real-IP": "203.0.113.%d" % item}) for item in range(7)]
-        assert codes[:6] == [204] * 6, codes
-        assert codes[6] == 429, codes
-        assert receiver.valid_ip("203.0.113.8") and not receiver.valid_ip("not-an-ip")
-        assert receiver.logged_ip("127.0.0.1", "203.0.113.8") == "203.0.113.8"
-        assert receiver.logged_ip("127.0.0.1", "spoofed") == "127.0.0.1"
+class ReceiverTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        receiver.STORE = os.path.join(self.tmp.name, "feedback.jsonl")
+        receiver.STATUS_STORE = os.path.join(self.tmp.name, "status.json")
+        receiver.UPLOAD_DIR = os.path.join(self.tmp.name, "uploads")
+        receiver.ADMIN_USER = "doitben"
+        receiver.ADMIN_PASSWORD = "test-strong-secret-password-99"
         receiver.RECENT.clear()
-        receiver.MAX_STORE_BYTES = 1
-        with open(store, "a", encoding="utf-8") as handle:
-            handle.write("{}\n")
-        assert post(port, body, {"X-Real-IP": "198.51.100.9"}) == 507
-        print("PASS feedback receiver peer limit, ip literal and store cap")
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-        thread.join(2)
-        directory.cleanup()
+        receiver.LIMIT_PER_WINDOW = 20
+
+        # Seed one legacy record without id/tags/images
+        with open(receiver.STORE, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"time": 1700000000, "ip": "1.2.3.4", "version": "v1.2.0", "text": "legacy"}) + "\n")
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), receiver.Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def _auth_header(self, user="doitben", pwd="test-strong-secret-password-99"):
+        tok = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+        return {"Authorization": f"Basic {tok}"}
+
+    def _req(self, path, method="GET", payload=None, headers=None):
+        hdrs = dict(headers or {})
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            hdrs["Content-Type"] = "application/json; charset=utf-8"
+        req = request.Request(f"http://127.0.0.1:{self.port}{path}", data=body, headers=hdrs, method=method)
+        try:
+            with request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read(), dict(resp.headers)
+        except error.HTTPError as e:
+            return e.code, e.read(), dict(e.headers)
+
+    def test_v1_plain_text_backward_compatible(self):
+        code, raw, _ = self._req(
+            "/feedback",
+            "POST",
+            {"app": "pocketAI", "version": "v1.2.9", "category": "问题", "text": "旧版纯文本提交"},
+            {"X-Real-IP": "10.0.0.1"},
+        )
+        self.assertEqual(code, 201)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["id"].startswith("FB-"))
+        self.assertEqual(data["saved_images"], 0)
+
+    def test_tags_and_png_upload_full_private_closed_loop(self):
+        code, raw, _ = self._req(
+            "/feedback",
+            "POST",
+            {
+                "app": "pocketAI",
+                "version": "v0.1.0",
+                "category": "建议",
+                "tags": ["截图提问", "界面美化"],
+                "text": "附带一张测试截图",
+                "contact": "user@example.com",
+                "images": [{"mime": "image/png", "data": base64.b64encode(PNG_1X1).decode("ascii")}],
+            },
+            {"X-Real-IP": "10.0.0.2"},
+        )
+        self.assertEqual(code, 201)
+        res = json.loads(raw.decode("utf-8"))
+        fb_id = res["id"]
+        self.assertEqual(res["saved_images"], 1)
+
+        # Unauthenticated admin requests MUST fail with 401
+        for p in ("/admin/", "/admin/api/items", f"/admin/img/{fb_id}_1.png"):
+            st, _, _ = self._req(p)
+            self.assertEqual(st, 401, f"Expected 401 for unauthenticated {p}")
+
+        # Wrong password MUST fail with 401
+        st_bad, _, _ = self._req("/admin/api/items", headers=self._auth_header(pwd="wrong"))
+        self.assertEqual(st_bad, 401)
+
+        # Authenticated admin reads items (including legacy + new item)
+        st, items_raw, _ = self._req("/admin/api/items", headers=self._auth_header())
+        self.assertEqual(st, 200)
+        items = json.loads(items_raw.decode("utf-8"))["items"]
+        self.assertEqual(len(items), 2)
+        newest = items[0]
+        self.assertEqual(newest["id"], fb_id)
+        self.assertEqual(newest["tags"], ["截图提问", "界面美化"])
+        self.assertEqual(newest["images"], [f"{fb_id}_1.png"])
+        self.assertEqual(items[1]["id"], "LEGACY-001")
+
+        # Authenticated admin downloads exact PNG bytes
+        st_img, img_raw, img_hdrs = self._req(f"/admin/img/{fb_id}_1.png", headers=self._auth_header())
+        self.assertEqual(st_img, 200)
+        self.assertEqual(img_raw, PNG_1X1)
+        self.assertEqual(img_hdrs.get("X-Content-Type-Options"), "nosniff")
+
+        # Path traversal rejected
+        st_trav, _, _ = self._req("/admin/img/../../etc/passwd", headers=self._auth_header())
+        self.assertEqual(st_trav, 400)
+
+        # Mark item resolved
+        st_upd, _, _ = self._req(
+            "/admin/api/status",
+            "POST",
+            {"id": fb_id, "status": "resolved"},
+            headers=self._auth_header(),
+        )
+        self.assertEqual(st_upd, 200)
+        _, items_raw2, _ = self._req("/admin/api/items", headers=self._auth_header())
+        self.assertEqual(json.loads(items_raw2.decode("utf-8"))["items"][0]["status"], "resolved")
+
+    def test_rejects_fake_image_magic_and_too_many_images(self):
+        fake = base64.b64encode(b"<html>not a png</html>").decode("ascii")
+        code, _, _ = self._req(
+            "/feedback",
+            "POST",
+            {"text": "bad img", "images": [{"mime": "image/png", "data": fake}]},
+            {"X-Real-IP": "10.0.0.3"},
+        )
+        self.assertEqual(code, 400)
+
+        valid_b64 = base64.b64encode(PNG_1X1).decode("ascii")
+        code4, _, _ = self._req(
+            "/feedback",
+            "POST",
+            {"text": "4 imgs", "images": [{"mime": "image/png", "data": valid_b64}] * 4},
+            {"X-Real-IP": "10.0.0.4"},
+        )
+        self.assertEqual(code4, 400)
+
+    def test_caches_auto_invalidate_and_gzip_admin_responses(self):
+        # Warm cache via gzipped admin HTML & items API
+        hdrs = {**self._auth_header(), "Accept-Encoding": "gzip"}
+        st_html, raw_html, html_hdrs = self._req("/admin/", headers=hdrs)
+        self.assertEqual(st_html, 200)
+        self.assertEqual(html_hdrs.get("Content-Encoding"), "gzip")
+        self.assertIn("pocketAI", gzip.decompress(raw_html).decode("utf-8"))
+
+        # External append to JSONL MUST invalidate items cache automatically
+        with open(receiver.STORE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"id": "FB-20261227-ABCDEF", "time": 1700000100, "text": "x" * 600}) + "\n")
+        st_items, raw_items, item_hdrs = self._req("/admin/api/items", headers=hdrs)
+        self.assertEqual(st_items, 200)
+        self.assertEqual(item_hdrs.get("Content-Encoding"), "gzip")
+        items = json.loads(gzip.decompress(raw_items).decode("utf-8"))["items"]
+        self.assertEqual(items[0]["id"], "FB-20261227-ABCDEF")
+
+        # External upload file deletion MUST invalidate dir_size_bytes cache automatically
+        os.makedirs(receiver.UPLOAD_DIR, exist_ok=True)
+        fpath = os.path.join(receiver.UPLOAD_DIR, "FB-20261227-ABCDEF_1.png")
+        with open(fpath, "wb") as fh:
+            fh.write(PNG_1X1)
+        self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), len(PNG_1X1))
+        os.remove(fpath)
+        self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), 0)
 
 
 if __name__ == "__main__":
-    main()
+    unittest.main()

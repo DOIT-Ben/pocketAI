@@ -1,0 +1,184 @@
+/* pocketAI design tokens + shared components. Single source for titlebar, actionbar, settings, and feedback. */
+:root {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --card-border: rgba(0, 0, 0, 0.085);
+  --line: rgba(0, 0, 0, 0.06);
+  --control-border: rgba(0, 0, 0, 0.10);
+  --fg: #18181b;
+  --fg-dim: #71717a;
+  --hover: rgba(0, 0, 0, 0.04);
+  --press: rgba(0, 0, 0, 0.075);
+  --pill: rgba(0, 0, 0, 0.045);
+  --selected-bg: rgba(0, 0, 0, 0.068);
+  --thumb: #ffffff;
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --accent: #18181b;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(0, 0, 0, 0.068);
+  --focus-ring: rgba(24, 24, 27, 0.16);
+  --switch-off: #e2e2e6;
+  --switch-on: #34c759;
+  --danger: #dc4c4e;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --fast: 120ms;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141415;
+    --surface: #141415;
+    --card-border: rgba(255, 255, 255, 0.09);
+    --line: rgba(255, 255, 255, 0.065);
+    --control-border: rgba(255, 255, 255, 0.12);
+    --fg: #f2f2f5;
+    --fg-dim: #92949d;
+    --hover: rgba(255, 255, 255, 0.06);
+    --press: rgba(255, 255, 255, 0.11);
+    --pill: rgba(255, 255, 255, 0.07);
+    --selected-bg: rgba(255, 255, 255, 0.12);
+    --thumb: #2c2c31;
+    --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --accent: #f2f2f5;
+    --accent-fg: #141415;
+    --accent-soft: rgba(255, 255, 255, 0.11);
+    --focus-ring: rgba(255, 255, 255, 0.24);
+    --switch-off: #2e2e34;
+    --switch-on: #32c358;
+    --danger: #ef6366;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141415;
+  --surface: #141415;
+  --card-border: rgba(255, 255, 255, 0.09);
+  --line: rgba(255, 255, 255, 0.065);
+  --control-border: rgba(255, 255, 255, 0.12);
+  --fg: #f2f2f5;
+  --fg-dim: #92949d;
+  --hover: rgba(255, 255, 255, 0.06);
+  --press: rgba(255, 255, 255, 0.11);
+  --pill: rgba(255, 255, 255, 0.07);
+  --selected-bg: rgba(255, 255, 255, 0.12);
+  --thumb: #2c2c31;
+  --thumb-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --accent: #f2f2f5;
+  --accent-fg: #141415;
+  --accent-soft: rgba(255, 255, 255, 0.11);
+  --focus-ring: rgba(255, 255, 255, 0.24);
+  --switch-off: #2e2e34;
+  --switch-on: #32c358;
+  --danger: #ef6366;
+}
+
+* { box-sizing: border-box; margin: 0; -webkit-user-select: none; user-select: none; }
+html, body { height: 100%; overflow: hidden; background: var(--bg); }
+body {
+  font: 12.5px/1.3 "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+:focus-visible { outline: 1.5px solid var(--fg); outline-offset: 1px; }
+
+/* Icon button: quiet at rest, soft neutral feedback on state */
+.icon {
+  width: 28px; height: 28px;
+  display: grid; place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--fg-dim);
+  flex-shrink: 0;
+  transition: background var(--fast), color var(--fast), transform var(--fast) var(--ease);
+}
+.icon:hover { background: var(--hover); color: var(--fg); }
+.icon:active { background: var(--press); transform: scale(0.92); }
+.icon svg {
+  width: 15.5px; height: 15.5px;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.icon.close:hover { background: var(--danger); color: #fff; }
+.icon.on { color: var(--fg); background: var(--selected-bg); }
+
+/* Segmented control: pure hairline pill capsule with calm neutral active thumb */
+.seg {
+  position: relative;
+  display: flex;
+  padding: 2.5px;
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--control-border);
+  flex-shrink: 0;
+}
+.seg button {
+  position: relative; z-index: 1;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--fg-dim);
+  font-weight: 400;
+  white-space: nowrap;
+  transition: color var(--fast);
+}
+.seg button:hover { color: var(--fg); }
+.seg button[aria-current="true"] { color: var(--fg); font-weight: 400; }
+.seg .thumb {
+  position: absolute; z-index: 0; top: 2.5px; bottom: 2.5px; left: 0; width: 0;
+  border-radius: 999px;
+  background: var(--selected-bg);
+  box-shadow: none;
+  transition: transform 260ms var(--ease), width 260ms var(--ease), opacity 120ms ease;
+}
+.seg:not([data-ready="true"]) .thumb { opacity: 0; }
+
+/* Action chips for selection bar & lightweight pills */
+.chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--fast), color var(--fast), transform var(--fast) var(--ease);
+}
+.chip:hover { background: var(--hover); color: var(--fg); }
+.chip:active { background: var(--press); transform: scale(0.96); }
+.chip[aria-pressed="true"] { background: var(--selected-bg); color: var(--fg); font-weight: 400; }
+
+/* Toggle switch: crisp neutral off track, clean Apple/Codex green on track */
+.switch {
+  position: relative;
+  width: 38px; height: 22px;
+  border-radius: 999px;
+  background: var(--switch-off);
+  flex-shrink: 0;
+  transition: background 180ms var(--ease);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px; left: 2px;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transition: transform 180ms var(--ease);
+}
+.switch[aria-checked="true"] {
+  background: var(--switch-on);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }

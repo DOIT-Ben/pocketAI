@@ -1,9 +1,10 @@
 [Unit]
-Description=DeepSeek-Reflex feedback receiver (127.0.0.1:8787)
+Description=pocketAI private feedback receiver (127.0.0.1:8787)
 After=network.target
 
 [Service]
 Type=simple
+EnvironmentFile=/etc/reflex-feedback/env
 ExecStart=/usr/bin/python3 /opt/reflex-feedback/receiver.py
 Restart=always
 RestartSec=3

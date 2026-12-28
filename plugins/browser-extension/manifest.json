@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "pocketAI Bridge",
+  "version": "2.0.0",
+  "description": "零 API 网页算力桥接插件：任意网页与 AI 智能体中划词随手问（不污染主上下文，可选注入上下文）与回合级下一条指令预测。",
+  "icons": {
+    "32": "icons/icon32.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "pocketAI Bridge",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["shared.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

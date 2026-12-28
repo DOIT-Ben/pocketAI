@@ -1,0 +1,50 @@
+{
+  "name": "dsh-plugin-pocketai",
+  "version": "2.0.0",
+  "description": "DeepSeek Harness (DSH) Cordis plugin bridging pocketAI local Web-LLM compute for zero-API sidecar Q&A and turn-end next-prompt prediction",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "pocketai",
+    "bridge"
+  ],
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./client.js",
+    "./discovery": {
+      "types": "./lib/discovery.d.ts",
+      "default": "./lib/discovery.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "engines": {
+      "dsh": ">=0.1.5-rc.2 <1.0.0"
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "client.js",
+    "lib/**",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --check client.js && node --test tests/plugin.test.mjs"
+  }
+}

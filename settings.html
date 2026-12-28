@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/ui.css" />
+    <link rel="stylesheet" href="/src/settings.css" />
+    <title>pocketAI 设置</title>
+    <script type="module" src="/src/settings.ts" defer></script>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="head" data-tauri-drag-region>
+        <h1 data-tauri-drag-region>设置</h1>
+        <div class="head-ops">
+          <button class="text-btn muted" id="open-feedback-top">意见反馈</button>
+          <button class="icon close" id="close" title="关闭">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="body" id="settings-body">
+        <section>
+          <h2>外观</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab"><b>主题</b></div>
+              <nav class="seg" id="theme">
+                <i class="thumb"></i>
+                <button data-id="system">跟随系统</button>
+                <button data-id="light">浅色</button>
+                <button data-id="dark">深色</button>
+              </nav>
+            </div>
+            <div class="row">
+              <div class="lab"><b>网页缩放</b></div>
+              <div class="stepper" role="group" aria-label="网页缩放">
+                <button class="step-btn" id="zoom-out" title="缩小">−</button>
+                <button class="step-val" id="zoom-reset" title="重置">100%</button>
+                <button class="step-btn" id="zoom-in" title="放大">+</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="lab"><b>窗口尺寸</b></div>
+              <nav class="seg" id="window-mode">
+                <i class="thumb"></i>
+                <button data-id="custom">自定义</button>
+                <button data-id="compact">小窗</button>
+                <button data-id="reading">阅读</button>
+              </nav>
+            </div>
+            <div class="row">
+              <div class="lab"><b>不透明度</b></div>
+              <nav class="seg" id="opacity">
+                <i class="thumb"></i>
+                <button data-id="100">100%</button>
+                <button data-id="85">85%</button>
+                <button data-id="70">70%</button>
+              </nav>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div class="sec-head">
+            <h2>快捷键</h2>
+            <button class="text-btn muted" id="reset-hotkeys">恢复默认</button>
+          </div>
+          <div class="card">
+            <div class="row">
+              <div class="lab"><b>唤起 / 收起</b></div>
+              <button class="keys" id="hotkey" aria-live="polite"></button>
+            </div>
+            <div class="row">
+              <div class="lab"><b>划词取词</b><span>带入当前对话并套用默认动作</span></div>
+              <button class="keys" id="capture-hotkey" aria-live="polite"></button>
+            </div>
+          </div>
+          <p class="hint" id="hotkey-hint"></p>
+          <p class="msg" id="msg" role="status"></p>
+        </section>
+
+        <section>
+          <h2>常规</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab"><b>收起方式</b></div>
+              <nav class="seg" id="hide-mode">
+                <i class="thumb"></i>
+                <button data-id="tray">托盘</button>
+                <button data-id="taskbar">任务栏</button>
+              </nav>
+            </div>
+            <div class="row">
+              <div class="lab"><b>开机自动启动</b><span>登录后驻留托盘</span></div>
+              <button class="switch" id="startup" role="switch" aria-checked="false" aria-label="开机自动启动"></button>
+            </div>
+            <div class="row">
+              <div class="lab"><b>唤起后聚焦输入框</b></div>
+              <button class="switch" id="focus-on-open" role="switch" aria-checked="true" aria-label="唤起后聚焦输入框"></button>
+            </div>
+            <div class="row">
+              <div class="lab"><b>后台休眠</b><span>隐藏或切换后自动挂起省内存</span></div>
+              <button class="switch" id="suspend-bg" role="switch" aria-checked="true" aria-label="后台休眠"></button>
+            </div>
+          </div>
+        </section>
+
+        <section id="sec-actions">
+          <div class="sec-head">
+            <h2>AI 动作</h2>
+            <button class="text-btn" id="add-action">+ 新增</button>
+          </div>
+          <div class="card" id="actions-card"></div>
+          <p class="msg" id="actions-msg" role="status"></p>
+        </section>
+
+        <section id="sec-bridge">
+          <h2>本地桥接</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab">
+                <b>启用本地桥接</b>
+                <span id="bridge-endpoint">127.0.0.1:37123</span>
+              </div>
+              <button class="switch" id="bridge-enabled" role="switch" aria-checked="true" aria-label="启用本地桥接"></button>
+            </div>
+            <div class="row">
+              <div class="lab">
+                <b>桥接配置</b>
+                <span id="bridge-token-mask">供浏览器扩展与 DSH 插件接入</span>
+              </div>
+              <div class="bridge-ops">
+                <button class="pill-btn primary" id="bridge-copy">复制配置</button>
+                <button class="text-btn muted" id="bridge-reset-token">重置密钥</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="lab">
+                <b>回合预测使用网页算力</b>
+                <span>仅在对话结束时预测下一条指令，遇验证会弹窗提示</span>
+              </div>
+              <button class="switch" id="bridge-silent" role="switch" aria-checked="false" aria-label="回合预测使用网页算力"></button>
+            </div>
+            <div class="row row-col">
+              <div class="row-top">
+                <div class="lab">
+                  <b>本地模型（Ollama）</b>
+                  <span id="ollama-status">可选 · 用于按键级灰字补全</span>
+                </div>
+                <div class="bridge-ops">
+                  <button class="text-btn muted" id="ollama-probe">检测</button>
+                  <button class="pill-btn" id="ollama-save">保存</button>
+                </div>
+              </div>
+              <div class="ollama-fields">
+                <input class="field" id="ollama-url" placeholder="http://127.0.0.1:11434" />
+                <input class="field" id="ollama-model" placeholder="模型名（如 qwen2.5:1.5b）" />
+              </div>
+            </div>
+          </div>
+          <p class="msg" id="bridge-msg" role="status"></p>
+        </section>
+
+        <section>
+          <h2>关于</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab"><b>pocketAI</b></div>
+              <span class="note" id="ver"></span>
+            </div>
+            <div class="row about-ops">
+              <button class="pill-btn primary" id="open-feedback">意见反馈</button>
+              <button class="pill-btn" id="open-github">GitHub</button>
+              <button class="pill-btn" id="open-config">配置目录</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

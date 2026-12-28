@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>pocketAI Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script src="shared.js" defer></script>
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <header class="head">
+      <div class="title">
+        <b>pocketAI Bridge</b>
+        <span class="status" id="status"><i class="dot" id="dot"></i><span id="status-text">检测中…</span></span>
+      </div>
+      <button class="text-btn" id="recheck">重检</button>
+    </header>
+
+    <main class="body">
+      <section class="card">
+        <div class="row col">
+          <div class="row-top">
+            <div class="lab"><b>快速粘贴配置</b><span>在 pocketAI 设置 → 本地桥接中点「复制配置」</span></div>
+            <button class="pill-btn primary" id="apply-paste">导入</button>
+          </div>
+          <input class="field" id="paste-box" placeholder='粘贴 {"url":"http://127.0.0.1:37123","token":"..."}' />
+        </div>
+        <div class="row col">
+          <div class="grid2">
+            <input class="field" id="bridge-url" placeholder="http://127.0.0.1:37123" />
+            <input class="field" id="bridge-token" type="password" placeholder="本地桥接密钥" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div class="lab"><b>默认模型</b></div>
+          <div class="seg" id="client-seg">
+            <button data-id="deepseek">DeepSeek</button>
+            <button data-id="doubao">豆包</button>
+            <button data-id="qianwen">千问</button>
+            <button data-id="kimi">Kimi</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="lab"><b>划词悬浮条</b><span>任意网页划选即问</span></div>
+          <button class="switch" id="sw-selection" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="row">
+          <div class="lab"><b>默认附带上下文</b><span>可在弹窗或侧窗随时切换</span></div>
+          <button class="switch" id="sw-context" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="row">
+          <div class="lab"><b>独立对话槽</b><span>不污染当前主对话</span></div>
+          <button class="switch" id="sw-sidecar" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="row">
+          <div class="lab"><b>回合结束预测下一步</b><span>适用于 DSH / ChatGPT / DeepSeek 等网页对话</span></div>
+          <button class="switch" id="sw-predict" role="switch" aria-checked="true"></button>
+        </div>
+      </section>
+      <p class="msg" id="msg"></p>
+    </main>
+  </body>
+</html>
