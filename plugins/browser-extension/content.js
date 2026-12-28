@@ -12,6 +12,8 @@
   let activeSelectionContext = "";
   let lastAssistantHash = "";
   let predictBusy = false;
+  let lastPredictSuggestions = [];
+  let activePredictIdx = 0;
   let ghostTimer = null;
   let currentGhost = "";
   let activeComposer = null;
@@ -148,12 +150,18 @@
       font-size: 12px;
       cursor: pointer;
       white-space: nowrap;
-      max-width: 240px;
+      max-width: 260px;
       overflow: hidden;
       text-overflow: ellipsis;
-      transition: background 120ms ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 120ms ease, border-color 120ms ease;
     }
-    .chip:hover { background: rgba(0,0,0,0.05); }
+    .chip:hover, .chip.active { background: rgba(0,0,0,0.06); border-color: rgba(0,0,0,0.18); }
+    .chip-text { overflow: hidden; text-overflow: ellipsis; }
+    .chip .kbd { display: none; flex-shrink: 0; }
+    .chip.active .kbd { display: inline-block; }
     .badge {
       font-size: 10.5px;
       color: #71717a;
@@ -204,7 +212,7 @@
       .btn.toggle[aria-pressed="true"] { background: rgba(255,255,255,0.14); color: #f2f2f5; }
       .sep { background: rgba(255,255,255,0.10); }
       .chip { background: #141415; color: #f2f2f5; border-color: rgba(255,255,255,0.12); }
-      .chip:hover { background: rgba(255,255,255,0.08); }
+      .chip:hover, .chip.active { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.24); }
       .badge, .kbd { color: #a1a1aa; border-color: rgba(255,255,255,0.12); }
     }
   `;
@@ -509,7 +517,50 @@
     return el.innerText || "";
   }
 
+  function syncActivePredictChip() {
+    const chips = predictBar.querySelectorAll(".chip");
+    chips.forEach((chip, idx) => chip.classList.toggle("active", idx === activePredictIdx));
+  }
+
+  function adoptPredictSuggestion(idx, shiftToSidecar) {
+    const s = lastPredictSuggestions[idx];
+    if (!s) return;
+    if (shiftToSidecar) {
+      activeSelectionText = s;
+      activeSelectionContext = S.buildNextPromptsSidecarText(extractConversationTurns());
+      void dispatchAsk("question");
+      return;
+    }
+    const comp = findChatComposer();
+    if (comp && fillComposer(comp, s, false)) {
+      predictBar.classList.remove("open");
+      showToast("已填入输入框，按回车发送");
+    } else {
+      navigator.clipboard?.writeText(s).catch(() => {});
+      showToast("已复制到剪贴板");
+    }
+  }
+
+  function hasOpenAutocompletePopup() {
+    const nodes = document.querySelectorAll('[role="listbox"], [role="menu"]');
+    for (const n of nodes) {
+      const r = n.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return true;
+    }
+    return false;
+  }
+
+  function isOtherEditableFocused() {
+    const ae = document.activeElement;
+    if (!ae || ae === document.body || ae === document.documentElement || ae === host) return false;
+    const comp = findChatComposer();
+    if (ae === comp) return false;
+    return ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable;
+  }
+
   function renderPredictBar(suggestions, meta) {
+    lastPredictSuggestions = Array.isArray(suggestions) ? suggestions.slice() : [];
+    activePredictIdx = 0;
     predictBar.replaceChildren();
     const triggerBtn = document.createElement("button");
     triggerBtn.className = "btn primary";
@@ -517,28 +568,26 @@
     triggerBtn.addEventListener("click", () => void runNextPrompts("auto", true));
     predictBar.appendChild(triggerBtn);
 
-    for (const s of suggestions || []) {
+    lastPredictSuggestions.forEach((s, idx) => {
       const chip = document.createElement("button");
-      chip.className = "chip";
-      chip.textContent = s;
-      chip.title = `${s}\n（点击填入输入框 · Shift+点击送入 pocketAI 独立槽）`;
+      chip.className = "chip" + (idx === 0 ? " active" : "");
+      chip.title = `${s}\n（Tab 或点击填入输入框 · Shift+点击送入 pocketAI 独立槽）`;
+      const txt = document.createElement("span");
+      txt.className = "chip-text";
+      txt.textContent = s;
+      const kbd = document.createElement("span");
+      kbd.className = "kbd";
+      kbd.textContent = "Tab";
+      chip.append(txt, kbd);
+      chip.addEventListener("mouseenter", () => {
+        activePredictIdx = idx;
+        syncActivePredictChip();
+      });
       chip.addEventListener("click", (ev) => {
-        if (ev.shiftKey) {
-          activeSelectionText = s;
-          activeSelectionContext = S.buildNextPromptsSidecarText(extractConversationTurns());
-          void dispatchAsk("question");
-          return;
-        }
-        const comp = findChatComposer();
-        if (comp && fillComposer(comp, s, false)) {
-          showToast("已填入输入框，请确认后发送");
-        } else {
-          navigator.clipboard?.writeText(s).catch(() => {});
-          showToast("已复制到剪贴板");
-        }
+        adoptPredictSuggestion(idx, !!ev.shiftKey);
       });
       predictBar.appendChild(chip);
-    }
+    });
 
     if (meta?.needs_user_action === "login_or_verify") {
       const authBtn = document.createElement("button");
@@ -609,6 +658,38 @@
       showToast(res?.message || "预测服务暂不可用");
     }
   }
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && predictBar.classList.contains("open")) {
+        predictBar.classList.remove("open");
+        return;
+      }
+      if (
+        !currentGhost &&
+        predictBar.classList.contains("open") &&
+        lastPredictSuggestions.length > 0 &&
+        !predictBusy &&
+        !selBar.classList.contains("open") &&
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !isOtherEditableFocused() &&
+        !hasOpenAutocompletePopup() &&
+        readComposerText(findChatComposer()).replace(/\u200b/g, "").trim().length === 0
+      ) {
+        if (e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          adoptPredictSuggestion(activePredictIdx, false);
+        }
+      }
+    },
+    true
+  );
 
   // -------------------------------------- Optional Ollama Inline Ghost Text
 

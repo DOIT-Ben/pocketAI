@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "pocketAI Bridge",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "零 API 网页算力桥接插件：任意网页与 AI 智能体中划词随手问（不污染主上下文，可选注入上下文）与回合级下一条指令预测。",
   "icons": {
     "32": "icons/icon32.png",

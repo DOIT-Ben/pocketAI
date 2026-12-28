@@ -231,12 +231,8 @@ try {
   });
   await sleep(600);
 
-  // Trigger prediction shelf via the real dock button inside Shadow DOM and wait for real populated suggestions
-  await page.evaluate(() => {
-    const host = document.querySelector('[data-pocketai-dsh="1"]');
-    const dock = host.shadowRoot.querySelector(".dock");
-    dock.click();
-  });
+  // Trigger prediction shelf via zero-footprint Alt+P shortcut and wait for populated suggestions
+  await page.keyboard.press("Alt+p");
   await page.waitForFunction(
     () => (document.querySelector('[data-pocketai-dsh="1"]')?.shadowRoot?.querySelectorAll(".sugg-row").length || 0) >= 3,
     { timeout: 15000 },
@@ -246,18 +242,32 @@ try {
   const uiState = await page.evaluate(() => {
     const host = document.querySelector('[data-pocketai-dsh="1"]');
     const sr = host.shadowRoot;
+    const rows = Array.from(sr.querySelectorAll(".sugg-row"));
     const turns = window.__pocketaiDshStatus?.collectTurns?.() || [];
     return {
+      dockAbsent: sr.querySelector(".dock") === null,
       barOpen: sr.querySelector(".bar")?.classList.contains("open") || false,
       shelfOpen: sr.querySelector(".shelf")?.classList.contains("open") || false,
-      suggCount: sr.querySelectorAll(".sugg-row").length,
-      dotOk: sr.querySelector("#dsh-dot")?.classList.contains("ok") || false,
+      suggCount: rows.length,
+      firstRowActive: rows[0]?.classList.contains("active") || false,
+      firstRowKbd: rows[0]?.querySelector(".sugg-kbd")?.textContent?.trim() || "",
+      secondSuggestion: rows[1]?.querySelector(".sugg-text")?.textContent?.trim() || "",
+      connected: Boolean(window.__pocketaiDshStatus?.connected?.()),
       turnsCount: turns.length,
     };
   });
   console.log("LIVE_UI_STATE:", JSON.stringify(uiState));
-  if (!uiState.barOpen || !uiState.shelfOpen || uiState.suggCount < 3 || !uiState.dotOk || uiState.turnsCount < 2) {
-    throw new Error(`Expected barOpen+shelfOpen+sugg>=3+dotOk+turns>=2, got ${JSON.stringify(uiState)}`);
+  if (
+    !uiState.dockAbsent ||
+    !uiState.barOpen ||
+    !uiState.shelfOpen ||
+    uiState.suggCount < 3 ||
+    !uiState.firstRowActive ||
+    uiState.firstRowKbd !== "Tab" ||
+    !uiState.connected ||
+    uiState.turnsCount < 2
+  ) {
+    throw new Error(`Expected dockAbsent+barOpen+shelfOpen+sugg>=3+TabBadge+connected+turns>=2, got ${JSON.stringify(uiState)}`);
   }
 
   const dshShot = process.env.DSH_SHOT_PATH || path.join(os.tmpdir(), "dsh-live-ui-check.png");
@@ -279,6 +289,55 @@ try {
   console.log("CHECK_DSH_ASK_SIDECAR:", askResp.status(), JSON.stringify(askJson));
   if (askResp.status() !== 200 || !askJson.ok || askJson.session_mode !== "sidecar" || !askJson.include_context) {
     throw new Error(`Live DSH -> pocketAI ask failed: ${JSON.stringify(askJson)}`);
+  }
+
+  // 6. Verify Shift+Tab is NOT intercepted, then ArrowDown -> Tab adopts suggestion #2 into the real DSH composer!
+  await page.evaluate(() => {
+    const sel = window.getSelection();
+    if (sel) sel.removeAllRanges();
+    const comp = document.querySelector('[data-composer-input][contenteditable="true"]');
+    if (comp) comp.focus();
+  });
+  await sleep(150);
+
+  await page.keyboard.press("Shift+Tab");
+  await sleep(120);
+  const afterShiftTab = await page.evaluate(() => {
+    const sr = document.querySelector('[data-pocketai-dsh="1"]')?.shadowRoot;
+    const comp = document.querySelector('[data-composer-input][contenteditable="true"]');
+    return {
+      shelfOpen: sr?.querySelector(".shelf")?.classList.contains("open") || false,
+      composerText: (comp?.innerText || comp?.textContent || "").replace(/\u200b/g, "").trim(),
+    };
+  });
+  console.log("CHECK_SHIFT_TAB_SAFE:", JSON.stringify(afterShiftTab));
+  if (!afterShiftTab.shelfOpen || afterShiftTab.composerText.length > 0) {
+    throw new Error(`Shift+Tab must not adopt suggestion, got ${JSON.stringify(afterShiftTab)}`);
+  }
+
+  await page.keyboard.press("ArrowDown");
+  await sleep(100);
+  const afterArrowDown = await page.evaluate(() => {
+    const rows = Array.from(document.querySelector('[data-pocketai-dsh="1"]')?.shadowRoot?.querySelectorAll(".sugg-row") || []);
+    return { activeIdx: rows.findIndex((r) => r.classList.contains("active")) };
+  });
+  if (afterArrowDown.activeIdx !== 1) {
+    throw new Error(`Expected ArrowDown to select row 1, got ${JSON.stringify(afterArrowDown)}`);
+  }
+
+  await page.keyboard.press("Tab");
+  await sleep(250);
+  const afterTab = await page.evaluate(() => {
+    const sr = document.querySelector('[data-pocketai-dsh="1"]')?.shadowRoot;
+    const comp = document.querySelector('[data-composer-input][contenteditable="true"]');
+    return {
+      shelfOpen: sr?.querySelector(".shelf")?.classList.contains("open") || false,
+      composerText: (comp?.innerText || comp?.textContent || "").replace(/\u200b/g, "").trim(),
+    };
+  });
+  console.log("CHECK_TAB_ADOPT:", JSON.stringify(afterTab));
+  if (afterTab.shelfOpen || !afterTab.composerText.includes(uiState.secondSuggestion.slice(0, Math.min(10, uiState.secondSuggestion.length)))) {
+    throw new Error(`Expected Tab to close shelf and fill composer with "${uiState.secondSuggestion}", got ${JSON.stringify(afterTab)}`);
   }
 
   // Filter console errors specifically from our plugin

@@ -459,6 +459,9 @@ window.__ModuleLoader__.load({
       var predictAbort = null;
       var lastSuggestions = [];
       var lastPredictMeta = null;
+      var activeSuggIdx = 0;
+      var bridgeConnected = false;
+      var bridgePort = 0;
       var answerReqId = 0;
       var answerAbort = null;
       var lastAnswerCtx = null;
@@ -523,23 +526,17 @@ window.__ModuleLoader__.load({
         '.shelf-label { font-size:11.5px; color:var(--fg-muted); letter-spacing:0.01em; }',
         '.shelf-list { display:flex; flex-direction:column; gap:4px; }',
         '.sugg-row { display:flex; align-items:center; gap:8px; width:100%; padding:6px 9px; border-radius:10px; border:1px solid var(--line); background:transparent; color:var(--fg); font-size:12.5px; line-height:1.42; text-align:left; cursor:pointer; transition:background 110ms ease,border-color 110ms ease; }',
-        '.sugg-row:hover { background:var(--hover); border-color:var(--line-strong); }',
+        '.sugg-row:hover, .sugg-row.active { background:var(--hover); border-color:var(--line-strong); }',
         '.sugg-num { flex:none; width:17px; height:17px; border-radius:999px; background:var(--hover); color:var(--fg-dim); font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; }',
         '.sugg-text { flex:1; min-width:0; word-break:break-word; }',
-        '.sugg-hint { flex:none; font-size:11px; color:var(--fg-dim); opacity:0; transition:opacity 110ms ease; }',
-        '.sugg-row:hover .sugg-hint { opacity:1; }',
+        '.sugg-kbd { flex:none; font-size:10.5px; line-height:1; padding:3px 6px; border-radius:5px; border:1px solid var(--line-strong); background:var(--bg-soft); color:var(--fg-muted); opacity:0; transition:opacity 110ms ease; }',
+        '.sugg-row.active .sugg-kbd { opacity:1; }',
         '.sugg-sidecar { flex:none; height:22px; padding:0 6px; border:0; border-radius:6px; background:transparent; color:var(--fg-dim); font-size:11px; cursor:pointer; opacity:0; transition:opacity 110ms ease,background 110ms ease; }',
-        '.sugg-row:hover .sugg-sidecar { opacity:1; }',
+        '.sugg-row:hover .sugg-sidecar, .sugg-row.active .sugg-sidecar { opacity:1; }',
         '.sugg-sidecar:hover { background:var(--active); color:var(--fg); }',
         '.shelf-notice { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 2px; font-size:12px; color:var(--fg-muted); }',
         '.shimmer { height:28px; border-radius:9px; background:linear-gradient(90deg,var(--hover) 25%,var(--active) 50%,var(--hover) 75%); background-size:200% 100%; animation:pk-shimmer 1.3s infinite linear; }',
         '@keyframes pk-shimmer { 0% { background-position:200% 0; } 100% { background-position:-200% 0; } }',
-
-        /* Quiet single bottom-right dock */
-        '.dock { position:fixed; right:16px; bottom:14px; display:flex; align-items:center; gap:5px; padding:3px 9px 3px 8px; border-radius:999px; background:var(--bg); color:var(--fg-muted); border:1px solid var(--line); box-shadow:0 4px 14px rgba(0,0,0,0.07); pointer-events:auto; user-select:none; cursor:pointer; font-size:11.5px; transition:background 120ms ease,color 120ms ease; }',
-        '.dock:hover { background:var(--bg-soft); color:var(--fg); border-color:var(--line-strong); }',
-        '.dot { width:6px; height:6px; border-radius:50%; background:#a1a1aa; display:inline-block; flex:none; }',
-        '.dot.ok { background:var(--ok); }',
 
         /* Shared buttons & tags */
         '.btn { height:26px; padding:0 9px; border:0; border-radius:999px; background:transparent; color:var(--fg-muted); font-size:12px; font-weight:400; cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:4px; transition:background 110ms ease,color 110ms ease; }',
@@ -552,7 +549,7 @@ window.__ModuleLoader__.load({
         '.tag { font-size:10.5px; color:var(--fg-dim); padding:1px 6px; border-radius:999px; border:1px solid var(--line); white-space:nowrap; }',
         '.sep { width:1px; height:14px; background:var(--line); margin:0 2px; flex:none; }',
 
-        '.toast { position:fixed; right:16px; bottom:48px; padding:7px 12px; border-radius:999px; background:#18181b; color:#ffffff; font-size:12px; display:none; pointer-events:auto; box-shadow:0 6px 20px rgba(0,0,0,0.18); }',
+        '.toast { position:fixed; right:16px; bottom:16px; padding:7px 12px; border-radius:999px; background:#18181b; color:#ffffff; font-size:12px; display:none; pointer-events:auto; box-shadow:0 6px 20px rgba(0,0,0,0.18); }',
         '.root.dark .toast { background:#f4f4f5; color:#18181b; }',
         '.toast.open { display:block; }',
         '.model-menu { position:fixed; display:none; flex-direction:column; gap:2px; min-width:112px; padding:4px; border-radius:11px; background:var(--bg); color:var(--fg); border:1px solid var(--line); box-shadow:var(--shadow); backdrop-filter:blur(12px); pointer-events:auto; user-select:none; z-index:20; }',
@@ -594,18 +591,13 @@ window.__ModuleLoader__.load({
       var shelf = document.createElement('div');
       shelf.className = 'shelf';
 
-      var dock = document.createElement('button');
-      dock.type = 'button';
-      dock.className = 'dock';
-      dock.innerHTML = '<i class="dot" id="dsh-dot"></i><span id="dsh-dock-label">✦ 预测下一步</span>';
-
       var toast = document.createElement('div');
       toast.className = 'toast';
 
       var modelMenu = document.createElement('div');
       modelMenu.className = 'model-menu';
 
-      rootEl.append(bar, card, shelf, dock, modelMenu, toast);
+      rootEl.append(bar, card, shelf, modelMenu, toast);
       shadow.append(style, rootEl);
       document.documentElement.appendChild(host);
 
@@ -615,8 +607,6 @@ window.__ModuleLoader__.load({
       var askInput = bar.querySelector('#dsh-ask-input');
       var askSidecarBtn = bar.querySelector('#dsh-ask-sidecar');
       var askCancelBtn = bar.querySelector('#dsh-ask-cancel');
-      var dotEl = dock.querySelector('#dsh-dot');
-      var dockLabel = dock.querySelector('#dsh-dock-label');
 
       function syncTheme() {
         rootEl.classList.toggle('dark', detectDarkTheme());
@@ -682,9 +672,67 @@ window.__ModuleLoader__.load({
         }, 2500);
       }
 
-      function syncDockLabel() {
-        var isOpen = shelf.classList.contains('open');
-        dockLabel.textContent = isOpen ? '收起建议' : '✦ 预测下一步';
+      function readDshComposerText() {
+        var el = findDshComposer();
+        if (!el) return '';
+        var raw = (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')
+          ? (el.value || '')
+          : (el.innerText || el.textContent || '');
+        return raw.replace(/\u200b/g, '').trim();
+      }
+
+      function isOtherEditableFocused() {
+        var sa = shadow.activeElement;
+        if (sa && (sa.tagName === 'INPUT' || sa.tagName === 'TEXTAREA')) return true;
+        var ae = document.activeElement;
+        if (!ae || ae === document.body || ae === document.documentElement || ae === host) return false;
+        var comp = findDshComposer();
+        if (ae === comp || (ae.closest && ae.closest('[data-composer-input]'))) return false;
+        if (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable) return true;
+        return false;
+      }
+
+      function hasOpenAutocompletePopup() {
+        var nodes = document.querySelectorAll('[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]');
+        for (var i = 0; i < nodes.length; i++) {
+          var r = nodes[i].getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) return true;
+        }
+        return false;
+      }
+
+      function syncActiveSuggRow() {
+        var rows = shelf.querySelectorAll('.sugg-row');
+        for (var i = 0; i < rows.length; i++) {
+          rows[i].classList.toggle('active', i === activeSuggIdx);
+        }
+      }
+
+      function adoptSuggestion(idx, shiftToSidecar) {
+        var text = lastSuggestions[idx];
+        if (!text) return;
+        if (shiftToSidecar) {
+          openInPocketAISidecar('question', text);
+          return;
+        }
+        if (fillDshComposer(ctx, text)) {
+          closeShelf();
+          showToast('已填入输入框，按回车发送');
+        } else {
+          showToast('未定位到输入框');
+        }
+      }
+
+      function toggleShelfManual() {
+        if (shelf.classList.contains('open')) {
+          closeShelf();
+          return;
+        }
+        if (lastSuggestions.length && !predictBusy) {
+          renderShelf(lastSuggestions, lastPredictMeta);
+          return;
+        }
+        refreshPredictions(true);
       }
 
       function positionShelf() {
@@ -744,7 +792,6 @@ window.__ModuleLoader__.load({
         }
         shelf.classList.remove('open');
         closeModelMenu();
-        syncDockLabel();
       }
 
       function openInPocketAISidecar(action, customText, customInstruction, openUrl) {
@@ -1235,12 +1282,13 @@ window.__ModuleLoader__.load({
           disRow.append(disSpan, goBtn);
           shelf.appendChild(disRow);
         } else if (suggestions && suggestions.length) {
+          activeSuggIdx = 0;
           var list = document.createElement('div');
           list.className = 'shelf-list';
           for (var i = 0; i < suggestions.length; i++) {
             (function (idx, text) {
               var row = document.createElement('div');
-              row.className = 'sugg-row';
+              row.className = 'sugg-row' + (idx === 0 ? ' active' : '');
               row.setAttribute('role', 'button');
               row.setAttribute('tabindex', '0');
 
@@ -1252,9 +1300,9 @@ window.__ModuleLoader__.load({
               txt.className = 'sugg-text';
               txt.textContent = text;
 
-              var hint = document.createElement('span');
-              hint.className = 'sugg-hint';
-              hint.textContent = '填入 ↵';
+              var kbd = document.createElement('span');
+              kbd.className = 'sugg-kbd';
+              kbd.textContent = 'Tab';
 
               var side = document.createElement('button');
               side.type = 'button';
@@ -1266,27 +1314,21 @@ window.__ModuleLoader__.load({
                 openInPocketAISidecar('question', text);
               });
 
-              var applySuggestion = function (ev) {
-                if (ev && ev.shiftKey) {
-                  openInPocketAISidecar('question', text);
-                  return;
-                }
-                if (fillDshComposer(ctx, text)) {
-                  closeShelf();
-                  showToast('已填入输入框，按回车发送');
-                } else {
-                  showToast('未定位到输入框');
-                }
-              };
-              row.addEventListener('click', applySuggestion);
+              row.addEventListener('mouseenter', function () {
+                activeSuggIdx = idx;
+                syncActiveSuggRow();
+              });
+              row.addEventListener('click', function (ev) {
+                adoptSuggestion(idx, !!(ev && ev.shiftKey));
+              });
               row.addEventListener('keydown', function (ev) {
                 if (ev.key === 'Enter' || ev.key === ' ') {
                   ev.preventDefault();
-                  applySuggestion(ev);
+                  adoptSuggestion(idx, !!(ev && ev.shiftKey));
                 }
               });
 
-              row.append(num, txt, hint, side);
+              row.append(num, txt, kbd, side);
               list.appendChild(row);
             })(i, suggestions[i]);
           }
@@ -1294,7 +1336,6 @@ window.__ModuleLoader__.load({
         }
 
         shelf.classList.add('open');
-        syncDockLabel();
         positionShelf();
       }
 
@@ -1405,19 +1446,6 @@ window.__ModuleLoader__.load({
         bar.classList.remove('input-mode');
       });
 
-      // Quiet bottom-right dock toggles shelf open/closed
-      dock.addEventListener('click', function () {
-        if (shelf.classList.contains('open')) {
-          closeShelf();
-          return;
-        }
-        if (lastSuggestions.length && !predictBusy) {
-          renderShelf(lastSuggestions, lastPredictMeta);
-          return;
-        }
-        refreshPredictions(true);
-      });
-
       function onMouseUp(e) {
         if (host.contains(e.target)) return;
         setTimeout(function () {
@@ -1463,17 +1491,61 @@ window.__ModuleLoader__.load({
       }
 
       function onKeyDown(e) {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'p' || e.key === 'P' || e.code === 'KeyP')) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleShelfManual();
+          return;
+        }
         if (e.key === 'Escape') {
           if (modelMenu.classList.contains('open')) closeModelMenu();
           else if (bar.classList.contains('open')) closeBar();
           else if (card.classList.contains('open')) closeCard();
           else if (shelf.classList.contains('open')) closeShelf();
+          return;
+        }
+        if (
+          shelf.classList.contains('open') &&
+          lastSuggestions.length > 0 &&
+          !predictBusy &&
+          !bar.classList.contains('open') &&
+          !card.classList.contains('open') &&
+          !modelMenu.classList.contains('open') &&
+          !e.shiftKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.metaKey &&
+          !isOtherEditableFocused() &&
+          !hasOpenAutocompletePopup() &&
+          readDshComposerText().length === 0
+        ) {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            e.stopPropagation();
+            adoptSuggestion(activeSuggIdx, false);
+            return;
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            activeSuggIdx = (activeSuggIdx + 1) % lastSuggestions.length;
+            syncActiveSuggRow();
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            e.stopPropagation();
+            activeSuggIdx = (activeSuggIdx - 1 + lastSuggestions.length) % lastSuggestions.length;
+            syncActiveSuggRow();
+            return;
+          }
         }
       }
 
       document.addEventListener('mouseup', onMouseUp);
       document.addEventListener('mousedown', onMouseDown);
-      document.addEventListener('keydown', onKeyDown);
+      document.addEventListener('keydown', onKeyDown, true);
       window.addEventListener('resize', positionShelf);
 
       var composerRO = null;
@@ -1547,17 +1619,18 @@ window.__ModuleLoader__.load({
 
       apiFetch('/health', 'GET').then(function (h) {
         if (h && h.ok) {
-          dotEl.classList.add('ok');
-          dock.title = 'pocketAI Bridge 已连接 (:' + h.port + ')';
-        } else {
-          dock.title = 'pocketAI Bridge 未连接，请先启动 pocketAI';
+          bridgeConnected = true;
+          bridgePort = h.port || 0;
         }
       });
 
       window.__pocketaiDshStatus = {
         mounted: true,
-        version: '0.2.0',
+        version: '2.0.1',
         apiBase: API_BASE,
+        connected: function () { return bridgeConnected; },
+        port: function () { return bridgePort; },
+        triggerPredict: toggleShelfManual,
         collectTurns: collectDshTurns,
         isStreaming: function () { return isDshStreaming(ctx); },
       };
@@ -1570,10 +1643,10 @@ window.__ModuleLoader__.load({
         observer.disconnect();
         document.removeEventListener('mouseup', onMouseUp);
         document.removeEventListener('mousedown', onMouseDown);
-        document.removeEventListener('keydown', onKeyDown);
+        document.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('resize', positionShelf);
         host.remove();
-        window.__pocketaiDshStatus = { mounted: false, version: '0.2.0', apiBase: API_BASE };
+        window.__pocketaiDshStatus = { mounted: false, version: '2.0.1', apiBase: API_BASE };
       };
     }
 

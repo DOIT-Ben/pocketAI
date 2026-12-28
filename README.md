@@ -47,7 +47,7 @@
 
 <p align="center">
   <img src="docs/images/dsh-plugin-live.png" alt="pocketAI 原生 DSH 插件实拍：划词随手问悬浮条与底部下一条指令预测条" width="760" /><br />
-  <sub>在真实 DSH 0.2.x–0.4.x / DSH Desktop 中划词呼出「复制 | ✦ 随手问  翻译  解释  总结  润色 | 上下文  模型下拉  ↗ 小窗」悬浮条，支持原地浮卡快答、卡内「继续追问…」及「↗ 在 pocketAI 继续聊」原会话续聊；底部自动提供 3 条下一条指令候选</sub>
+  <sub>在真实 DSH 0.2.x–0.4.x / DSH Desktop 中划词呼出「复制 | ✦ 随手问  翻译  解释  总结  润色 | 上下文  模型下拉  ↗ 小窗」悬浮条，支持原地浮卡快答、卡内「继续追问…」及「↗ 在 pocketAI 继续聊」原会话续聊；回合结束自动弹出下一步建议，按 <code>Tab</code> 一键采用（<code>↑</code>/<code>↓</code> 切选，<code>Alt+P</code> 随时召回，界面平时零占位）</sub>
 </p>
 
 ### 设置、本地桥接管理与意见反馈
