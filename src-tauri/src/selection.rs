@@ -1,12 +1,16 @@
 //! Safe foreground text selection capture (UI Automation first, guarded Ctrl+C fallback)
 //! and clipboard helpers. Never sends Ctrl+C to password fields or terminal windows.
 
+#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(windows, target_os = "macos"))]
 use std::time::Duration;
 
 pub const MAX_SELECTION_CHARS: usize = 20_000;
 
+#[cfg(windows)]
 static AUTOMATION_BUSY: AtomicBool = AtomicBool::new(false);
+#[cfg(any(windows, target_os = "macos"))]
 static CLIPBOARD_BUSY: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
@@ -447,20 +451,182 @@ mod win {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::ffi::c_void;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSWorkspace};
+    use objc2_foundation::NSString;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateKeyboardEvent(
+            source: *const c_void,
+            virtual_key: u16,
+            key_down: bool,
+        ) -> *mut c_void;
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+        fn CFRelease(cf: *const c_void);
+    }
+
+    const K_CG_HID_EVENT_TAP: u32 = 0;
+    const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
+    const K_VK_ANSI_C: u16 = 0x08;
+
+    fn read_clipboard_raw() -> Option<String> {
+        let pb = NSPasteboard::generalPasteboard();
+        let pb_type = unsafe { NSPasteboardTypeString };
+        pb.stringForType(pb_type).map(|s| s.to_string())
+    }
+
+    pub fn write_clipboard_text(text: &str) -> Result<(), String> {
+        let pb = NSPasteboard::generalPasteboard();
+        let pb_type = unsafe { NSPasteboardTypeString };
+        pb.clearContents();
+        let ns = NSString::from_str(text);
+        if pb.setString_forType(&ns, pb_type) {
+            Ok(())
+        } else {
+            Err("剪贴板写入失败，请手动复制。".into())
+        }
+    }
+
+    pub fn read_clipboard_text() -> SelectionOutcome {
+        match read_clipboard_raw() {
+            Some(s) => validate_text(s, "剪贴板"),
+            None => SelectionOutcome::err("剪贴板里没有可用文字，请先复制后再点「粘贴导入」。"),
+        }
+    }
+
+    fn frontmost_bundle_id() -> Option<String> {
+        let ws = NSWorkspace::sharedWorkspace();
+        let app = ws.frontmostApplication()?;
+        app.bundleIdentifier().map(|s| s.to_string())
+    }
+
+    fn is_terminal_bundle(bundle_id: &str) -> bool {
+        matches!(
+            bundle_id,
+            "com.apple.Terminal"
+                | "com.googlecode.iterm2"
+                | "org.alacritty"
+                | "com.github.wez.wezterm"
+                | "net.kovidgoyal.kitty"
+                | "com.mitchellh.ghostty"
+                | "dev.warp.Warp-Stable"
+        )
+    }
+
+    fn post_cmd_c() -> bool {
+        unsafe {
+            let down = CGEventCreateKeyboardEvent(std::ptr::null(), K_VK_ANSI_C, true);
+            let up = CGEventCreateKeyboardEvent(std::ptr::null(), K_VK_ANSI_C, false);
+            if down.is_null() || up.is_null() {
+                if !down.is_null() {
+                    CFRelease(down);
+                }
+                if !up.is_null() {
+                    CFRelease(up);
+                }
+                return false;
+            }
+            CGEventSetFlags(down, K_CG_EVENT_FLAG_MASK_COMMAND);
+            CGEventSetFlags(up, K_CG_EVENT_FLAG_MASK_COMMAND);
+            CGEventPost(K_CG_HID_EVENT_TAP, down);
+            CGEventPost(K_CG_HID_EVENT_TAP, up);
+            CFRelease(down);
+            CFRelease(up);
+            true
+        }
+    }
+
+    pub async fn capture_from_foreground() -> SelectionOutcome {
+        if !unsafe { AXIsProcessTrusted() } {
+            return SelectionOutcome::err(
+                "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 pocketAI，或在复制后点击「粘贴导入」。",
+            );
+        }
+        if let Some(bid) = frontmost_bundle_id() {
+            if bid == "cloud.doitbenai.pocketai" {
+                return SelectionOutcome::err("请先在其他应用中选中文字，再按取词快捷键。");
+            }
+            if is_terminal_bundle(&bid) {
+                return SelectionOutcome::err(
+                    "终端窗口不自动发送复制快捷键，请手动复制后点击「粘贴导入」。",
+                );
+            }
+        }
+        if CLIPBOARD_BUSY
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return SelectionOutcome::err("上一次剪贴板取词尚未结束，请稍后重试。");
+        }
+        let outcome = copy_selection_guarded().await;
+        CLIPBOARD_BUSY.store(false, Ordering::SeqCst);
+        outcome
+    }
+
+    async fn copy_selection_guarded() -> SelectionOutcome {
+        let pb = NSPasteboard::generalPasteboard();
+        let before = pb.changeCount();
+        let backup = read_clipboard_raw();
+
+        if !post_cmd_c() {
+            return SelectionOutcome::err("此窗口不支持快捷取词，请手动复制后点「粘贴导入」。");
+        }
+
+        let mut copied_seq = before;
+        for _ in 0..25 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let seq = pb.changeCount();
+            if seq != before {
+                copied_seq = seq;
+                break;
+            }
+        }
+
+        if copied_seq == before {
+            return SelectionOutcome::err("没有检测到选中文字，请先选中或手动复制后点「粘贴导入」。");
+        }
+
+        let outcome = match read_clipboard_raw() {
+            Some(text) => validate_text(text, "Cmd+C"),
+            None => SelectionOutcome::err("没有取到文字，请手动复制后点「粘贴导入」。"),
+        };
+
+        if pb.changeCount() == copied_seq
+            && let Some(prev) = backup
+        {
+            let _ = write_clipboard_text(&prev);
+        }
+        outcome
+    }
+}
+
 #[cfg(windows)]
 pub use win::{capture_from_foreground, read_clipboard_text, write_clipboard_text};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use mac::{capture_from_foreground, read_clipboard_text, write_clipboard_text};
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn capture_from_foreground() -> SelectionOutcome {
     SelectionOutcome::err("当前平台暂不支持全局取词。")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_clipboard_text() -> SelectionOutcome {
     SelectionOutcome::err("当前平台暂不支持剪贴板导入。")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
     Err("当前平台暂不支持剪贴板写入。".into())
 }

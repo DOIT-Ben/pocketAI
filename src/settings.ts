@@ -45,6 +45,30 @@ type HotkeySlot = "toggle" | "capture";
 const DEFAULT_HINT = "";
 const RECORDING_HINT = "";
 const GITHUB_REPO_URL = "https://github.com/DOIT-Ben/pocketAI";
+const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const NEED_MOD_MSG = IS_MAC
+  ? "请至少带一个 ⌘ / ⌥ / ⌃ / ⇧ 修饰键"
+  : "请至少带一个 Ctrl / Alt / Shift 修饰键";
+
+function formatKeyLabel(key: string): string {
+  if (!IS_MAC) return key;
+  switch (key) {
+    case "Super":
+    case "Cmd":
+    case "Command":
+      return "⌘";
+    case "Alt":
+    case "Option":
+      return "⌥";
+    case "Ctrl":
+    case "Control":
+      return "⌃";
+    case "Shift":
+      return "⇧";
+    default:
+      return key;
+  }
+}
 
 function applyThemeAttr(mode: string) {
   if (mode === "light" || mode === "dark") {
@@ -154,7 +178,7 @@ function showKeys(btn: HTMLButtonElement, combo: string) {
   btn.replaceChildren(
     ...combo.split("+").map((k) => {
       const el = document.createElement("kbd");
-      el.textContent = k;
+      el.textContent = formatKeyLabel(k);
       return el;
     }),
   );
@@ -246,7 +270,7 @@ void listen<{ kind: string; combo?: string; msg?: string }>("hotkey-capture", as
   const seq = recordingSeq;
   const p = ev.payload;
   if (p.kind === "need_mod") {
-    msg.textContent = "请至少带一个 Ctrl / Alt / Shift 修饰键";
+    msg.textContent = NEED_MOD_MSG;
   } else if (p.kind === "error") {
     msg.textContent = p.msg ?? "";
   } else if (p.kind === "cancel") {
@@ -309,7 +333,7 @@ window.addEventListener(
     if (e.metaKey) mods.push("Super");
     const isFn = /^F\d+$/.test(key);
     if (!mods.length && !isFn) {
-      msg.textContent = "请至少带一个 Ctrl / Alt / Shift 修饰键";
+      msg.textContent = NEED_MOD_MSG;
       return;
     }
     const seq = recordingSeq;
@@ -737,6 +761,15 @@ ollamaSaveBtn.addEventListener("click", async () => {
 });
 
 (async () => {
+  if (IS_MAC) {
+    const trayBtn = document.querySelector('#hide-mode button[data-id="tray"]');
+    const taskbarBtn = document.querySelector('#hide-mode button[data-id="taskbar"]');
+    const startupSub = startupSwitch.closest(".row")?.querySelector(".lab span");
+    if (trayBtn) trayBtn.textContent = "菜单栏";
+    if (taskbarBtn) taskbarBtn.textContent = "程序坞";
+    if (startupSub) startupSub.textContent = "登录后驻留菜单栏";
+  }
+
   const [s, b] = await Promise.all([
     invoke<SettingsPayload>("get_settings"),
     invoke<BridgeStatusPayload>("get_bridge_status"),

@@ -22,14 +22,25 @@ fn startup_dir() -> Option<PathBuf> {
                 .join("Startup")
         })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("LaunchAgents"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }
 }
 
 fn shortcut_path() -> Option<PathBuf> {
-    startup_dir().map(|d| d.join("pocketAI.lnk"))
+    #[cfg(target_os = "macos")]
+    {
+        startup_dir().map(|d| d.join("cloud.doitbenai.pocketai.plist"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        startup_dir().map(|d| d.join("pocketAI.lnk"))
+    }
 }
 
 pub fn is_enabled() -> bool {
@@ -52,11 +63,54 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
     {
         create_shortcut_win(&path, &exe)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        create_launch_agent_plist(&path, &exe)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = exe;
         Err("当前平台暂不支持开机自启动。".into())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn create_launch_agent_plist(plist_path: &Path, exe_path: &Path) -> Result<(), String> {
+    let exe_escaped = xml_escape(&exe_path.to_string_lossy());
+    let content = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>Label</key>\n\
+  <string>cloud.doitbenai.pocketai</string>\n\
+  <key>ProgramArguments</key>\n\
+  <array>\n\
+    <string>{exe_escaped}</string>\n\
+    <string>--background</string>\n\
+  </array>\n\
+  <key>RunAtLoad</key>\n\
+  <true/>\n\
+</dict>\n\
+</plist>\n"
+    );
+    fs::write(plist_path, content).map_err(|_| "写入开机自启动配置失败，请检查权限后重试。".to_string())
 }
 
 #[cfg(windows)]

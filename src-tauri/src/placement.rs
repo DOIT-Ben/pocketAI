@@ -1,7 +1,7 @@
 //! Multi-monitor cursor-aware wake placement and persisted window geometry.
 
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize, Position, Size, Window};
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Position, Size, Window};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SavedBounds {
@@ -91,7 +91,7 @@ fn monitor_info(hmon: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<Monitor
 }
 
 #[cfg(windows)]
-pub fn cursor_monitor() -> Option<MonitorInfo> {
+pub fn cursor_monitor(_app: &AppHandle) -> Option<MonitorInfo> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -113,7 +113,7 @@ pub fn window_monitor(window: &Window) -> Option<MonitorInfo> {
 }
 
 #[cfg(windows)]
-pub fn rect_monitor(bounds: SavedBounds) -> Option<MonitorInfo> {
+pub fn rect_monitor(_window: &Window, bounds: SavedBounds) -> Option<MonitorInfo> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
     let rect = RECT {
@@ -127,18 +127,55 @@ pub fn rect_monitor(bounds: SavedBounds) -> Option<MonitorInfo> {
 }
 
 #[cfg(not(windows))]
-pub fn cursor_monitor() -> Option<MonitorInfo> {
-    None
+fn monitor_from_tauri(monitor: tauri::Monitor) -> MonitorInfo {
+    let area = monitor.work_area();
+    let left = area.position.x;
+    let top = area.position.y;
+    let right = left.saturating_add(area.size.width as i32);
+    let bottom = top.saturating_add(area.size.height as i32);
+    // Stable deterministic display identifier derived from monitor work-area geometry.
+    let id = ((left as i64).wrapping_mul(73856093)
+        ^ (top as i64).wrapping_mul(19349663)
+        ^ (area.size.width as i64).wrapping_mul(83492791)
+        ^ (area.size.height as i64).wrapping_mul(2971215073)) as isize;
+    MonitorInfo {
+        id,
+        work: WorkArea {
+            left,
+            top,
+            right,
+            bottom,
+        },
+    }
 }
 
 #[cfg(not(windows))]
-pub fn window_monitor(_window: &Window) -> Option<MonitorInfo> {
-    None
+pub fn cursor_monitor(app: &AppHandle) -> Option<MonitorInfo> {
+    let pos = app.cursor_position().ok()?;
+    app.monitor_from_point(pos.x, pos.y)
+        .ok()
+        .flatten()
+        .map(monitor_from_tauri)
 }
 
 #[cfg(not(windows))]
-pub fn rect_monitor(_bounds: SavedBounds) -> Option<MonitorInfo> {
-    None
+pub fn window_monitor(window: &Window) -> Option<MonitorInfo> {
+    window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(monitor_from_tauri)
+}
+
+#[cfg(not(windows))]
+pub fn rect_monitor(window: &Window, bounds: SavedBounds) -> Option<MonitorInfo> {
+    let cx = bounds.x as f64 + bounds.width as f64 / 2.0;
+    let cy = bounds.y as f64 + bounds.height as f64 / 2.0;
+    window
+        .monitor_from_point(cx, cy)
+        .ok()
+        .flatten()
+        .map(monitor_from_tauri)
 }
 
 /// True if `raw_hwnd` OR any of its child WebView2 HWNDs owns the OS foreground focus.
@@ -161,11 +198,6 @@ pub fn is_hwnd_foreground(raw_hwnd: isize) -> bool {
     }
 }
 
-#[cfg(not(windows))]
-pub fn is_hwnd_foreground(_raw_hwnd: isize) -> bool {
-    false
-}
-
 /// True if `window` OR any of its child WebView2 HWNDs owns the OS foreground focus.
 /// Needed because `Window::is_focused()` on Windows multi-webview can report false
 /// when keyboard focus sits inside a child WebView2 HWND.
@@ -177,7 +209,16 @@ pub fn is_window_foreground(window: &Window) -> bool {
     is_hwnd_foreground(raw.0 as isize)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn is_window_foreground(window: &Window) -> bool {
+    if let Ok(raw) = window.ns_window() {
+        let ns_win: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+        return ns_win.isKeyWindow();
+    }
+    window.is_focused().unwrap_or(false)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn is_window_foreground(window: &Window) -> bool {
     window.is_focused().unwrap_or(false)
 }
@@ -256,7 +297,18 @@ pub fn force_foreground(window: &Window) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn force_foreground(window: &Window) {
+    if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn force_foreground(window: &Window) {
     let _ = window.set_focus();
 }
@@ -302,7 +354,17 @@ pub fn apply_opacity(window: &Window, percent: u8) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn apply_opacity(window: &Window, percent: u8) {
+    let norm = normalize_opacity(percent);
+    let alpha = (norm as f64 / 100.0).clamp(0.5, 1.0);
+    if let Ok(raw) = window.ns_window() {
+        let ns_win: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+        ns_win.setAlphaValue(alpha);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply_opacity(_window: &Window, _percent: u8) {}
 
 pub fn capture_bounds(window: &Window) -> Option<SavedBounds> {
@@ -328,8 +390,8 @@ pub fn apply_bounds(window: &Window, bounds: SavedBounds) {
 }
 
 /// Returns true if the cursor currently sits on a different display from `window`.
-pub fn cursor_differs_from_window(window: &Window) -> Option<MonitorInfo> {
-    let cur = cursor_monitor()?;
+pub fn cursor_differs_from_window(app: &AppHandle, window: &Window) -> Option<MonitorInfo> {
+    let cur = cursor_monitor(app)?;
     let win = window_monitor(window)?;
     if cur.id != win.id {
         Some(cur)
@@ -341,8 +403,8 @@ pub fn cursor_differs_from_window(window: &Window) -> Option<MonitorInfo> {
 /// Position `window` before showing:
 /// - If cursor is on another display, center on the cursor's work area.
 /// - Otherwise ensure the window stays fitted inside its display's work area.
-pub fn position_for_wake(window: &Window, target_override: Option<MonitorInfo>) {
-    let target = target_override.or_else(cursor_monitor);
+pub fn position_for_wake(app: &AppHandle, window: &Window, target_override: Option<MonitorInfo>) {
+    let target = target_override.or_else(|| cursor_monitor(app));
     let current = window_monitor(window);
     let size = window
         .inner_size()

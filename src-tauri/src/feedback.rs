@@ -315,7 +315,65 @@ pub fn submit_http_post(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn submit_http_post(
+    json_body: &str,
+    expected_images: usize,
+) -> Result<SubmitFeedbackResult, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let url = format!("https://{ENDPOINT_HOST}{ENDPOINT_PATH}");
+    let mut child = Command::new("/usr/bin/curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "15",
+            "--connect-timeout",
+            "15",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json; charset=utf-8",
+            "--data-binary",
+            "@-",
+            "-w",
+            "\n%{http_code}",
+            &url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| "无法初始化网络请求，请检查网络或代理设置后重试".to_string())?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(json_body.as_bytes())
+            .map_err(|_| "发送反馈数据失败，请稍后重试".to_string())?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|_| "等待服务器响应失败，请检查网络或代理设置后重试".to_string())?;
+    if !output.status.success() {
+        return Err("网络连接失败，请检查网络或代理设置后重试".into());
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let (body_part, code_part) = match raw.rsplit_once('\n') {
+        Some((b, c)) => (b, c.trim()),
+        None => ("", raw.trim()),
+    };
+    let status_code = code_part
+        .parse::<u32>()
+        .map_err(|_| "读取服务器响应失败，请稍后重试".to_string())?;
+    map_http_status(status_code)?;
+    Ok(parse_receipt(body_part.as_bytes(), expected_images))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn submit_http_post(
     _json_body: &str,
     _expected_images: usize,
@@ -347,7 +405,20 @@ pub fn open_with_shell(target: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn open_with_shell(target: &str) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(target)
+        .status()
+        .map_err(|_| "无法打开目标位置".to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("无法打开目标位置".into())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_with_shell(_target: &str) -> Result<(), String> {
     Err("unsupported platform".into())
 }

@@ -2,11 +2,11 @@
 
 # pocketAI
 
-**极轻、克制的 Windows 桌面常驻 AI 侧窗 · 本地零 API 网页算力桥接器**
+**极轻、克制的跨平台（Windows / macOS）桌面常驻 AI 侧窗 · 本地零 API 网页算力桥接器**
 
 直连 DeepSeek / 豆包 / 千问 / Kimi 官方网页 · 不引入 API Key · 不覆盖草稿 · 永不自动发送
 
-`Windows 10 / 11` · `3.91 MB 便携单文件` · `1.40 MiB 安装包` · `~5 MB 宿主内存` · `Tauri 2 + Rust + 原生 TS/CSS`
+`Windows 10 / 11` · `macOS 11+ (Apple Silicon / Intel)` · `~3.95 MB 便携单文件` · `~5 MB 宿主内存` · `Tauri 2 + Rust + 原生 TS/CSS`
 
 [界面一览](#界面一览) · [1 分钟安装](#1-分钟快速开始) · [本地桥接与插件生态](#本地零-api-桥接器与插件生态) · [快捷键](#快捷键与交互速查) · [常见问题](#常见问题) · [源码构建](#从源码构建与测试)
 
@@ -67,10 +67,18 @@
 
 ## 1 分钟快速开始
 
-### 1. 安装桌面端（Windows 10 / 11）
+### 1. 安装桌面端（Windows 10 / 11 & macOS 11+）
 
-- **安装包（推荐）**：下载并运行 Release 中的 `pocketAI_*_x64-setup.exe`（约 `1.40 MiB`）。
-- **单文件便携版**：下载 `pocketAI.exe`（约 `3.91 MB`），直接双击运行，首次在窗口内登录你想用的官方网页即可长期保持登录态。
+- **Windows 安装包（推荐）**：下载并运行 [Release](https://github.com/DOIT-Ben/pocketAI/releases/latest) 中的 `pocketAI_*_x64-setup.exe`（约 `1.41 MiB`）。
+- **Windows 单文件便携版**：下载 `pocketAI.exe`（约 `3.95 MB`），直接双击运行。
+- **macOS（Apple Silicon M 系列 / Intel）**：下载对应的 `pocketAI_*_aarch64.dmg`（M 芯片）或 `pocketAI_*_x64.dmg`（Intel），拖入「应用程序」文件夹即可。
+  > 首次打开若 macOS 提示“无法验证开发者”或“已损坏”（开源版暂未购买 Apple 开发者公证证书），在终端执行一次：
+  > ```bash
+  > xattr -cr /Applications/pocketAI.app
+  > ```
+  > 若需在 macOS 使用全局划词取词（默认 `⌥ + ⇧ + D`），在「系统设置 → 隐私与安全性 → 辅助功能」勾选 `pocketAI` 即可。
+
+首次打开在窗口内登录你想用的官方网页即可长期保持登录态。
 
 ### 2. 安装通用浏览器扩展（Chrome / Edge，零构建）
 
@@ -141,8 +149,8 @@ await bridge.ask({
 
 | 操作 | 默认方式 | 说明 |
 | --- | --- | --- |
-| 唤起 / 收起主窗 | `Ctrl + Space` | 中文输入法下稳定可用；收起时联动关闭设置/反馈伴生窗 |
-| 全局划词取词 | `Ctrl + Shift + D` | 捕获前台选中文本并套用默认动作填入输入框（不自动发送） |
+| 唤起 / 收起主窗 | `Ctrl + Space`（macOS: `⌥ + Space`） | 输入法兼容；收起时联动关闭设置/反馈伴生窗 |
+| 全局划词取词 | `Ctrl + Shift + D`（macOS: `⌥ + ⇧ + D`） | 捕获前台选中文本并套用默认动作填入输入框（不自动发送） |
 | 展开 / 收起动作栏 | 点击顶栏 `⚡` | 直接套用指令前缀或从剪贴板「粘贴导入」 |
 | 窗口置顶 | 点击顶栏 `📌` | 切换主窗 Always-on-Top |
 | 网页缩放 | `Ctrl + 滚轮` / `Ctrl + ±` | 或在设置中精确调节 `70%–150%` |
@@ -185,7 +193,7 @@ await bridge.ask({
 
 ### 环境要求
 
-- Windows 10 / 11（内置 WebView2 Runtime）
+- Windows 10 / 11（内置 WebView2 Runtime）或 macOS 11+（Xcode Command Line Tools，内置 WKWebView）
 - Node.js 22+ 与 `pnpm`
 - Rust Toolchain（Edition 2024）
 

@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from http.server import ThreadingHTTPServer
 from urllib import error, request
@@ -174,6 +175,7 @@ class ReceiverTests(unittest.TestCase):
         with open(fpath, "wb") as fh:
             fh.write(PNG_1X1)
         self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), len(PNG_1X1))
+        time.sleep(0.03)
         os.remove(fpath)
         self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), 0)
 

@@ -432,7 +432,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     void invoke("win_close");
-  } else if (e.key === "Enter" && e.ctrlKey && thanksView.hidden) {
+  } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && thanksView.hidden) {
     e.preventDefault();
     void submit();
   }

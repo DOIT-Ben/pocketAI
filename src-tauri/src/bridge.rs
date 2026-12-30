@@ -336,6 +336,16 @@ pub fn generate_token() -> String {
             return bytes.iter().map(|x| format!("{x:02x}")).collect();
         }
     }
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            let mut bytes = [0u8; 16];
+            if f.read_exact(&mut bytes).is_ok() {
+                return bytes.iter().map(|x| format!("{x:02x}")).collect();
+            }
+        }
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())

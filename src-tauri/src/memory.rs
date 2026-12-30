@@ -168,7 +168,66 @@ pub async fn eval_script_result(webview: &Webview, script: String) -> Result<Str
             Err(_) => Err("script timeout".into()),
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use block2::RcBlock;
+        use objc2::runtime::AnyObject;
+        use objc2::AllocAnyThread;
+        use objc2_foundation::{
+            NSError, NSJSONSerialization, NSJSONWritingOptions, NSString, NSUTF8StringEncoding,
+        };
+        use objc2_web_kit::WKWebView;
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+        let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+        let tx_dispatch = tx.clone();
+
+        let dispatch = webview.with_webview(move |wv| unsafe {
+            let view: &WKWebView = &*wv.inner().cast();
+            let js = NSString::from_str(&script);
+            let tx_cb = tx_dispatch.clone();
+            let handler = RcBlock::new(move |val: *mut AnyObject, err: *mut NSError| {
+                let outcome = if !err.is_null() {
+                    Err((*err).localizedDescription().to_string())
+                } else if val.is_null() {
+                    Ok(String::new())
+                } else if let Ok(data) = NSJSONSerialization::dataWithJSONObject_options_error(
+                    &*val,
+                    NSJSONWritingOptions::FragmentsAllowed,
+                ) {
+                    let s = NSString::initWithData_encoding(
+                        NSString::alloc(),
+                        &data,
+                        NSUTF8StringEncoding,
+                    )
+                    .map(|ns| ns.to_string())
+                    .unwrap_or_default();
+                    Ok(s)
+                } else {
+                    Ok(String::new())
+                };
+                if let Some(sender) = tx_cb.lock().unwrap_or_else(|p| p.into_inner()).take() {
+                    let _ = sender.send(outcome);
+                }
+            });
+            view.evaluateJavaScript_completionHandler(&js, Some(&handler));
+        });
+
+        if let Err(e) = dispatch {
+            return Err(e.to_string());
+        }
+
+        match tokio::time::timeout(Duration::from_secs(3), rx).await {
+            Ok(Ok(Ok(raw))) => {
+                let parsed = serde_json::from_str::<String>(&raw).unwrap_or(raw);
+                Ok(parsed)
+            }
+            Ok(Ok(Err(e))) => Err(e),
+            Ok(Err(_)) => Err("script callback dropped".into()),
+            Err(_) => Err("script timeout".into()),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (webview, script);
         Err("unsupported platform".into())

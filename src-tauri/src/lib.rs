@@ -26,9 +26,15 @@ mod placement;
 mod selection;
 mod startup;
 
+#[cfg(windows)]
 const TITLEBAR_H: f64 = 44.0;
+#[cfg(not(windows))]
+const TITLEBAR_H: f64 = 40.0;
 const ACTIONBAR_H: f64 = 40.0;
+#[cfg(windows)]
 const RESIZE_INSET: f64 = 4.0;
+#[cfg(not(windows))]
+const RESIZE_INSET: f64 = 0.0;
 const WIN_W: f64 = 440.0;
 const WIN_H: f64 = 720.0;
 const READING_W: f64 = 760.0;
@@ -103,10 +109,15 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        #[cfg(target_os = "macos")]
+        let (hotkey, capture_hotkey) = ("Alt+Space".into(), "Alt+Shift+D".into());
+        #[cfg(not(target_os = "macos"))]
+        let (hotkey, capture_hotkey) = ("Ctrl+Space".into(), "Ctrl+Shift+D".into());
+
         Settings {
             theme: "system".into(),
-            hotkey: "Ctrl+Space".into(),
-            capture_hotkey: "Ctrl+Shift+D".into(),
+            hotkey,
+            capture_hotkey,
             client: "deepseek".into(),
             default_action: "translate".into(),
             pinned: false,
@@ -869,7 +880,7 @@ fn close_actionbar_internal(app: &AppHandle) {
 
 fn trigger_capture_selection(app: &AppHandle) {
     let app = app.clone();
-    let cursor_mon = placement::cursor_monitor();
+    let cursor_mon = placement::cursor_monitor(&app);
     tauri::async_runtime::spawn(async move {
         let outcome = selection::capture_from_foreground().await;
         present_selection(app, outcome, cursor_mon).await;
@@ -1156,7 +1167,7 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
             }
             let _ = v.show();
         }
-        placement::position_for_wake(&w, target_monitor);
+        placement::position_for_wake(app, &w, target_monitor);
         let _ = w.show();
         let _ = w.unminimize();
         placement::force_foreground(&w);
@@ -1222,7 +1233,7 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
     };
 
     ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
-    let cursor_mon = placement::cursor_monitor();
+    let cursor_mon = placement::cursor_monitor(&app);
     let app_ui = app.clone();
     let cid_ui = target_client_id.clone();
     let open_url_ui = open_url.clone();
@@ -1665,7 +1676,7 @@ fn toggle_main(app: &AppHandle, strict: bool) {
         let any_visible = main_visible || companion_visible;
         if main_visible
             && !companion_visible
-            && let Some(other_mon) = placement::cursor_differs_from_window(&w)
+            && let Some(other_mon) = placement::cursor_differs_from_window(app, &w)
         {
             show_main(app, Some(other_mon));
             return;
@@ -1874,7 +1885,7 @@ fn set_window_mode(app: AppHandle, state: State<AppState>, mode: String) -> Stri
         };
         let pw = (lw * scale).round() as u32;
         let ph = (lh * scale).round() as u32;
-        if let Some(mon) = placement::window_monitor(&w).or_else(placement::cursor_monitor) {
+        if let Some(mon) = placement::window_monitor(&w).or_else(|| placement::cursor_monitor(&app)) {
             let target = placement::center_rect(pw, ph, mon.work);
             let resize_gen = PROGRAMMATIC_RESIZE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
             let _ = w.unmaximize();
@@ -1974,8 +1985,10 @@ fn hotkey_record(app: AppHandle, state: State<AppState>) -> Result<u32, String> 
     }
     #[cfg(not(windows))]
     {
+        // Non-Windows platforms record shortcuts via the settings window's DOM keydown listener
+        // after global shortcuts have been paused above (requires zero Input Monitoring prompts).
         let _ = app;
-        Err("unsupported platform".into())
+        Ok(0)
     }
 }
 
@@ -2303,7 +2316,7 @@ fn copy_selection_prompt(state: State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 async fn import_clipboard_selection(app: AppHandle) {
-    let cursor_mon = placement::cursor_monitor();
+    let cursor_mon = placement::cursor_monitor(&app);
     let outcome = selection::read_clipboard_text();
     present_selection(app, outcome, cursor_mon).await;
 }
@@ -2655,14 +2668,14 @@ pub fn run() {
             placement::apply_opacity(&window, settings.opacity_percent);
 
             if let Some(saved) = settings.bounds {
-                let area = placement::rect_monitor(saved)
-                    .or_else(placement::cursor_monitor)
+                let area = placement::rect_monitor(&window, saved)
+                    .or_else(|| placement::cursor_monitor(&handle))
                     .map(|m| m.work);
                 let fitted = area
                     .map(|a| placement::fit_rect(saved, a))
                     .unwrap_or(saved);
                 placement::apply_bounds(&window, fitted);
-            } else if let Some(cur) = placement::cursor_monitor() {
+            } else if let Some(cur) = placement::cursor_monitor(&handle) {
                 let size = window
                     .inner_size()
                     .unwrap_or(PhysicalSize::new(WIN_W as u32, WIN_H as u32));
@@ -2749,7 +2762,7 @@ pub fn run() {
                     "toggle" => toggle_main(app, false),
                     "paste" => {
                         let app_clone = app.clone();
-                        let cursor_mon = placement::cursor_monitor();
+                        let cursor_mon = placement::cursor_monitor(app);
                         tauri::async_runtime::spawn(async move {
                             let outcome = selection::read_clipboard_text();
                             present_selection(app_clone, outcome, cursor_mon).await;
@@ -2793,8 +2806,31 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running pocketAI");
+        .build(tauri::generate_context!())
+        .expect("error while building pocketAI")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                for u in urls {
+                    let s = u.to_string();
+                    if s.starts_with("pocketai://") {
+                        dispatch_bridge_uri(app.clone(), s);
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    show_main(app, None);
+                }
+            }
+            _ => {
+                let _ = app;
+            }
+        });
 }
 
 #[cfg(test)]
@@ -2804,8 +2840,16 @@ mod tests {
     #[test]
     fn default_hotkeys_use_ctrl_space_and_ctrl_shift_d() {
         let s = Settings::default();
-        assert_eq!(s.hotkey, "Ctrl+Space");
-        assert_eq!(s.capture_hotkey, "Ctrl+Shift+D");
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(s.hotkey, "Alt+Space");
+            assert_eq!(s.capture_hotkey, "Alt+Shift+D");
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(s.hotkey, "Ctrl+Space");
+            assert_eq!(s.capture_hotkey, "Ctrl+Shift+D");
+        }
     }
 
     #[test]
