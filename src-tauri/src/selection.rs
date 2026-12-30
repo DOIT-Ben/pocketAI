@@ -573,9 +573,12 @@ mod mac {
         outcome
     }
 
+    fn pasteboard_change_count() -> isize {
+        NSPasteboard::generalPasteboard().changeCount()
+    }
+
     async fn copy_selection_guarded() -> SelectionOutcome {
-        let pb = NSPasteboard::generalPasteboard();
-        let before = pb.changeCount();
+        let before = pasteboard_change_count();
         let backup = read_clipboard_raw();
 
         if !post_cmd_c() {
@@ -585,7 +588,7 @@ mod mac {
         let mut copied_seq = before;
         for _ in 0..25 {
             tokio::time::sleep(Duration::from_millis(20)).await;
-            let seq = pb.changeCount();
+            let seq = pasteboard_change_count();
             if seq != before {
                 copied_seq = seq;
                 break;
@@ -601,7 +604,7 @@ mod mac {
             None => SelectionOutcome::err("没有取到文字，请手动复制后点「粘贴导入」。"),
         };
 
-        if pb.changeCount() == copied_seq
+        if pasteboard_change_count() == copied_seq
             && let Some(prev) = backup
         {
             let _ = write_clipboard_text(&prev);
