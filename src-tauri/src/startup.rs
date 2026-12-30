@@ -177,7 +177,11 @@ mod tests {
         assert!(!is_enabled());
         set_enabled(true).unwrap();
         assert!(is_enabled());
-        assert!(dir.join("startup-isolated").join("pocketAI.lnk").is_file());
+        #[cfg(target_os = "macos")]
+        let expected_name = "cloud.doitbenai.pocketai.plist";
+        #[cfg(not(target_os = "macos"))]
+        let expected_name = "pocketAI.lnk";
+        assert!(dir.join("startup-isolated").join(expected_name).is_file());
         set_enabled(false).unwrap();
         assert!(!is_enabled());
         unsafe {

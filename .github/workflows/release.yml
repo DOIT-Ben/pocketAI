@@ -75,16 +75,6 @@ jobs:
 
   build-macos:
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: aarch64
-            run_tests: true
-          - target: x86_64-apple-darwin
-            arch: x64
-            run_tests: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -100,45 +90,49 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Setup Rust
+      - name: Setup Rust (Apple Silicon + Intel)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
           components: clippy
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: ${{ matrix.target }}
+          key: macos-universal
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run macOS Rust tests & strict Clippy
+      - name: Run macOS Rust tests & strict Clippy (aarch64 + x86_64)
         run: |
-          if [ "${{ matrix.run_tests }}" = "true" ]; then
-            cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
-          fi
-          cargo clippy --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin
+          cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-darwin --all-targets -- -D warnings
+          cargo clippy --manifest-path src-tauri/Cargo.toml --target x86_64-apple-darwin --all-targets -- -D warnings
 
-      - name: Build macOS release (.dmg)
+      - name: Build macOS releases (.dmg for Apple Silicon & Intel)
         env:
           CI: true
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles dmg
+        run: |
+          pnpm tauri build --target aarch64-apple-darwin --bundles dmg
+          pnpm tauri build --target x86_64-apple-darwin --bundles dmg
 
       - name: Stage macOS artifacts
         run: |
+          set -euo pipefail
           mkdir -p release-macos
           VERSION=$(node -p "require('./package.json').version")
-          DMG_SRC=$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)
-          cp "$DMG_SRC" "release-macos/pocketAI_${VERSION}_${{ matrix.arch }}.dmg"
+          ARM_DMG=$(ls src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+          X64_DMG=$(ls src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+          cp "$ARM_DMG" "release-macos/pocketAI_${VERSION}_aarch64.dmg"
+          cp "$X64_DMG" "release-macos/pocketAI_${VERSION}_x64.dmg"
           ls -lh release-macos
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: macos-dist-${{ matrix.target }}
+          name: macos-dist
           path: release-macos/*
           if-no-files-found: error
 
@@ -166,8 +160,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           mkdir -p release-assets
           cp downloaded-artifacts/win-dist/* release-assets/
-          cp downloaded-artifacts/macos-dist-aarch64-apple-darwin/* release-assets/
-          cp downloaded-artifacts/macos-dist-x86_64-apple-darwin/* release-assets/
+          cp downloaded-artifacts/macos-dist/* release-assets/
 
           # Package Chrome / Edge MV3 extension (excluding test file)
           mkdir -p _ext/pocketAI-browser-extension
