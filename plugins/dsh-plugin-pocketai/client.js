@@ -1626,7 +1626,7 @@ window.__ModuleLoader__.load({
 
       window.__pocketaiDshStatus = {
         mounted: true,
-        version: '2.0.1',
+        version: '2.1.0',
         apiBase: API_BASE,
         connected: function () { return bridgeConnected; },
         port: function () { return bridgePort; },
@@ -1646,7 +1646,7 @@ window.__ModuleLoader__.load({
         document.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('resize', positionShelf);
         host.remove();
-        window.__pocketaiDshStatus = { mounted: false, version: '2.0.1', apiBase: API_BASE };
+        window.__pocketaiDshStatus = { mounted: false, version: '2.1.0', apiBase: API_BASE };
       };
     }
 
