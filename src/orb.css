@@ -1,0 +1,239 @@
+/* pocketAI desktop floating orb: Lenovo-inspired dimmed edge pill -> Doubao-style circular orb. */
+html,
+body {
+  background: transparent !important;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+}
+
+:root {
+  --orb-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1.5px 4px rgba(0, 0, 0, 0.08);
+  --orb-menu-shadow: 0 10px 26px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --orb-edge-bg: rgba(28, 28, 32, 0.34);
+  --orb-edge-border: rgba(255, 255, 255, 0.24);
+  --orb-edge-accent: rgba(59, 130, 246, 0.72);
+  --orb-edge-accent-on: rgba(59, 130, 246, 0.96);
+  --orb-active-ring: rgba(59, 130, 246, 0.34);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
+    --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
+    --orb-edge-bg: rgba(235, 235, 245, 0.22);
+    --orb-edge-border: rgba(255, 255, 255, 0.18);
+    --orb-edge-accent: rgba(96, 165, 250, 0.78);
+    --orb-edge-accent-on: rgba(96, 165, 250, 0.98);
+    --orb-active-ring: rgba(96, 165, 250, 0.42);
+  }
+}
+
+:root[data-theme="dark"] {
+  --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
+  --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --orb-edge-bg: rgba(235, 235, 245, 0.22);
+  --orb-edge-border: rgba(255, 255, 255, 0.18);
+  --orb-edge-accent: rgba(96, 165, 250, 0.78);
+  --orb-edge-accent-on: rgba(96, 165, 250, 0.98);
+  --orb-active-ring: rgba(96, 165, 250, 0.42);
+}
+
+.orb-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.orb-stage[data-side="left"] {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+
+/* ----------------------------------------------------------- Handle & Visuals */
+
+.orb-handle {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.orb-stage[data-state="docked"] .orb-handle {
+  width: 16px;
+  height: 64px;
+}
+
+/* State 1: Slim translucent edge capsule (dimmed / unobtrusive) */
+.edge-pill {
+  position: absolute;
+  width: 6px;
+  height: 46px;
+  border-radius: 999px;
+  background: var(--orb-edge-bg);
+  border: 0.75px solid var(--orb-edge-border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 3px 0;
+  opacity: 0;
+  transform: scaleY(0.55);
+  transition: opacity 150ms var(--ease), transform 180ms var(--ease);
+  pointer-events: none;
+}
+
+.orb-stage[data-side="right"] .edge-pill {
+  right: 2px;
+}
+
+.orb-stage[data-side="left"] .edge-pill {
+  left: 2px;
+}
+
+.edge-accent {
+  display: block;
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--orb-edge-accent);
+  transition: height 180ms var(--ease), background 180ms var(--ease);
+}
+
+.orb-stage[data-main-open="true"] .edge-accent {
+  height: 20px;
+  background: var(--orb-edge-accent-on);
+}
+
+.orb-stage[data-state="docked"] .edge-pill {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+/* State 2: Crisp circular floating orb */
+.orb-circle {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--orb-shadow);
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 150ms var(--ease),
+    transform 180ms var(--ease),
+    box-shadow 180ms var(--ease),
+    border-color 180ms var(--ease);
+  pointer-events: none;
+}
+
+.orb-stage[data-state="docked"] .orb-circle {
+  opacity: 0;
+  transform: scale(0.45);
+}
+
+.orb-stage[data-state="expanded"] .orb-handle:hover .orb-circle {
+  transform: scale(1.04);
+}
+
+.orb-stage[data-state="expanded"] .orb-handle:active .orb-circle,
+.orb-stage[data-dragging="true"] .orb-circle {
+  transform: scale(0.95);
+}
+
+.orb-stage[data-main-open="true"] .orb-circle {
+  border-color: var(--orb-active-ring);
+  box-shadow:
+    0 0 0 2.5px var(--orb-active-ring),
+    var(--orb-shadow);
+}
+
+.orb-spark {
+  width: 19px;
+  height: 19px;
+  fill: currentColor;
+  transition: transform 220ms var(--ease);
+}
+
+.orb-stage[data-main-open="true"] .orb-spark {
+  transform: rotate(45deg) scale(0.96);
+}
+
+/* ---------------------------------------------------------- Context Menu */
+
+.orb-menu {
+  width: 150px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--orb-menu-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-right: 4px;
+  animation: orb-menu-in 130ms var(--ease) both;
+}
+
+.orb-stage[data-side="left"] .orb-menu {
+  margin-right: 0;
+  margin-left: 4px;
+}
+
+@keyframes orb-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.orb-menu-item {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--fast), color var(--fast);
+}
+
+.orb-menu-item:hover {
+  background: var(--hover);
+}
+
+.orb-menu-item.subtle {
+  color: var(--fg-dim);
+}
+
+.orb-menu-item.subtle:hover {
+  color: var(--fg);
+}
+
+.orb-menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 6px;
+}
+
+[hidden] {
+  display: none !important;
+}

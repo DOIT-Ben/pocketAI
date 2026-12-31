@@ -61,14 +61,18 @@ struct ActionsFile {
     version: u32,
     overrides: HashMap<String, String>,
     custom: Vec<CustomAction>,
+    order: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ActionCatalog {
     pub overrides: HashMap<String, String>,
     pub custom: Vec<CustomAction>,
+    pub order: Vec<String>,
     pub load_error: Option<String>,
 }
+
+const DEFAULT_ORDER: [&str; 5] = ["translate", "explain", "summarize", "polish", "question"];
 
 pub const BUILTINS: [(&str, &str, &str); 5] = [
     (
@@ -199,6 +203,9 @@ impl ActionCatalog {
                 });
             }
         }
+        if !parsed.order.is_empty() {
+            catalog.reorder(&parsed.order);
+        }
         catalog
     }
 
@@ -207,37 +214,92 @@ impl ActionCatalog {
             version: 1,
             overrides: self.overrides.clone(),
             custom: self.custom.clone(),
+            order: self.order.clone(),
         };
         let json =
             serde_json::to_string_pretty(&file).map_err(|_| "序列化动作配置失败。".to_string())?;
         atomic_write_bytes(path, json.as_bytes())
     }
 
-    pub fn list(&self) -> Vec<ActionDef> {
-        let mut out = Vec::with_capacity(BUILTINS.len() + self.custom.len());
-        for (id, name, default_ins) in BUILTINS {
-            let (instruction, overridden) = match self.overrides.get(id) {
+    fn resolve_exact(&self, id: &str) -> Option<ActionDef> {
+        if let Some(&(bid, name, default_ins)) = BUILTINS.iter().find(|(bid, _, _)| *bid == id) {
+            let (instruction, overridden) = match self.overrides.get(bid) {
                 Some(ov) => (ov.clone(), true),
                 None => (default_ins.to_string(), false),
             };
-            out.push(ActionDef {
-                id: id.to_string(),
+            return Some(ActionDef {
+                id: bid.to_string(),
                 name: name.to_string(),
                 instruction,
                 builtin: true,
                 overridden,
             });
         }
+        self.custom.iter().find(|c| c.id == id).map(|c| ActionDef {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            instruction: c.instruction.clone(),
+            builtin: false,
+            overridden: false,
+        })
+    }
+
+    pub fn list(&self) -> Vec<ActionDef> {
+        let mut out = Vec::with_capacity(BUILTINS.len() + self.custom.len());
+        let mut seen = std::collections::HashSet::new();
+        for id in &self.order {
+            if seen.insert(id.clone())
+                && let Some(def) = self.resolve_exact(id)
+            {
+                out.push(def);
+            }
+        }
+        for bid in DEFAULT_ORDER {
+            if seen.insert(bid.to_string())
+                && let Some(def) = self.resolve_exact(bid)
+            {
+                out.push(def);
+            }
+        }
+        for (bid, _, _) in BUILTINS {
+            if seen.insert(bid.to_string())
+                && let Some(def) = self.resolve_exact(bid)
+            {
+                out.push(def);
+            }
+        }
         for c in &self.custom {
-            out.push(ActionDef {
-                id: c.id.clone(),
-                name: c.name.clone(),
-                instruction: c.instruction.clone(),
-                builtin: false,
-                overridden: false,
-            });
+            if seen.insert(c.id.clone())
+                && let Some(def) = self.resolve_exact(&c.id)
+            {
+                out.push(def);
+            }
         }
         out
+    }
+
+    pub fn reorder(&mut self, ids: &[String]) {
+        let mut next = Vec::with_capacity(BUILTINS.len() + self.custom.len());
+        let mut seen = std::collections::HashSet::new();
+        for raw in ids {
+            let id = raw.trim();
+            if self.resolve_exact(id).is_some() && seen.insert(id.to_string()) {
+                next.push(id.to_string());
+            }
+        }
+        for item in self.list() {
+            if seen.insert(item.id.clone()) {
+                next.push(item.id);
+            }
+        }
+        self.order = next;
+    }
+
+    pub fn reset_all(&mut self) {
+        self.overrides.clear();
+        self.custom.clear();
+        self.order.clear();
+        self.load_error = None;
     }
 
     /// Direct O(1) lookup without allocating/cloning the full catalog list.
@@ -328,6 +390,9 @@ impl ActionCatalog {
             name: clean_name,
             instruction: clean_ins,
         });
+        if !self.order.is_empty() {
+            self.order.push(new_id.clone());
+        }
         Ok(new_id)
     }
 
@@ -337,6 +402,7 @@ impl ActionCatalog {
         if self.custom.len() == before {
             return Err("找不到要删除的动作。".into());
         }
+        self.order.retain(|o| o != id);
         Ok(())
     }
 }
@@ -496,6 +562,31 @@ mod tests {
         let prompt = compose_prompt(&loaded.find("translate"), "你好世界");
         assert!(prompt.starts_with("只翻成英文。"));
         assert!(prompt.contains("<选中文字>\n你好世界\n</选中文字>"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn action_reorder_persists_and_preserves_missing_ids() {
+        let dir = std::env::temp_dir().join("pocketai-actions-reorder-test");
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("actions.json");
+        let _ = fs::remove_file(&path);
+
+        let mut catalog = ActionCatalog::default();
+        let cid = catalog
+            .upsert_custom(None, "逐行代码解释", "逐行解释代码")
+            .unwrap();
+        catalog.reorder(&[cid.clone(), "polish".into(), "bogus".into(), cid.clone()]);
+        catalog.save(&path).unwrap();
+
+        let loaded = ActionCatalog::load(&path);
+        let ids: Vec<String> = loaded.list().into_iter().map(|a| a.id).collect();
+        assert_eq!(ids[0], cid);
+        assert_eq!(ids[1], "polish");
+        assert_eq!(ids.len(), BUILTINS.len() + 1);
+        assert!(ids.contains(&"translate".to_string()));
+        assert!(ids.contains(&"explain".to_string()));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/ui.css" />
+    <link rel="stylesheet" href="/src/quickbar.css" />
+    <title>pocketAI 划词</title>
+    <script type="module" src="/src/quickbar.ts" defer></script>
+  </head>
+  <body>
+    <div class="stage" id="stage" data-view="pill">
+      <!-- Model picker & more popovers for pill bar (open cleanly above pill when expanded) -->
+      <div class="model-menu" id="pill-model-menu" role="menu" hidden></div>
+      <div class="model-menu" id="pill-more-menu" role="menu" hidden></div>
+
+      <!-- State 1: Compact Doubao-style floating pill bar -->
+      <div class="pill" id="pill-bar" role="toolbar" aria-label="pocketAI 划词工具栏" data-tauri-drag-region="deep">
+        <div class="pill-main" id="pill-main">
+          <span class="drag-grip" data-tauri-drag-region="deep" title="拖动浮窗" aria-hidden="true">
+            <svg viewBox="0 0 12 18"><circle cx="4" cy="4" r="1.15"/><circle cx="8" cy="4" r="1.15"/><circle cx="4" cy="9" r="1.15"/><circle cx="8" cy="9" r="1.15"/><circle cx="4" cy="14" r="1.15"/><circle cx="8" cy="14" r="1.15"/></svg>
+          </span>
+          <button class="pill-btn" id="btn-copy" title="复制选中文字">复制</button>
+          <span class="sep" aria-hidden="true"></span>
+          <button class="pill-btn ask-trigger" id="btn-ask" title="针对选中内容随手问">
+            <span class="spark" aria-hidden="true">✦</span>
+            <span>随手问</span>
+          </button>
+          <div class="pill-actions" id="pill-actions"></div>
+          <span class="sep" aria-hidden="true"></span>
+          <button class="pill-model" id="btn-pill-model" aria-haspopup="menu" aria-expanded="false">
+            <span id="pill-model-name">DeepSeek</span>
+            <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <button class="pill-btn sidecar-btn" id="btn-pill-sidecar" title="在 pocketAI 小窗打开">↗ 小窗</button>
+          <button class="icon-xs" id="btn-pill-more" aria-haspopup="menu" aria-expanded="false" title="更多">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button class="icon-xs close" id="btn-pill-close" title="关闭 (Esc)">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+          </button>
+        </div>
+
+        <!-- Inline ask input inside the same pill -->
+        <form class="pill-ask" id="pill-ask-form" hidden>
+          <span class="spark ask-spark" aria-hidden="true">✦</span>
+          <input
+            class="ask-input"
+            id="ask-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="针对选中内容问一句…"
+          />
+          <button class="send-chip" id="btn-ask-send" type="submit">发送</button>
+          <button class="pill-btn sidecar-btn" id="btn-ask-sidecar" type="button" title="在 pocketAI 小窗打开">↗ 小窗</button>
+          <button class="icon-xs" id="btn-ask-close" type="button" title="返回">
+            <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+          </button>
+        </form>
+      </div>
+
+      <!-- State 2: Above-selection Quick Answer Card -->
+      <section class="card" id="answer-card" aria-label="pocketAI 快捷回复" hidden>
+        <header class="card-head" data-tauri-drag-region="deep">
+          <div class="card-title" data-tauri-drag-region>
+            <span class="spark" aria-hidden="true">✦</span>
+            <span id="card-title-text">解释 · DeepSeek</span>
+            <span class="badge" id="card-latency" hidden></span>
+          </div>
+          <div class="card-ops">
+            <button class="icon-xs" id="btn-pin" title="固定卡片（点击外部不自动收起）" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z"/></svg>
+            </button>
+            <button class="head-link" id="btn-card-sidecar" title="在 pocketAI 小窗打开">↗ 小窗</button>
+            <button class="icon-xs close" id="btn-card-close" title="关闭">
+              <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="card-quote" id="card-quote"></div>
+
+        <div class="card-body" id="card-body"></div>
+
+        <form class="followup" id="followup-form">
+          <input
+            class="followup-input"
+            id="followup-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="继续追问…"
+          />
+          <button class="followup-send" id="btn-followup-send" type="submit" title="发送追问">
+            <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        </form>
+
+        <footer class="card-foot">
+          <div class="foot-left">
+            <button class="foot-btn" id="btn-card-copy">复制</button>
+            <button class="foot-btn" id="btn-card-speak" hidden>朗读</button>
+            <button class="foot-btn" id="btn-card-retry" hidden>重试</button>
+          </div>
+          <div class="foot-right">
+            <div class="retry-model-wrap">
+              <div class="model-menu card-model-menu" id="card-model-menu" role="menu" hidden></div>
+              <button class="foot-btn" id="btn-card-model" aria-haspopup="menu" aria-expanded="false">
+                换模型重答 <span class="caret" aria-hidden="true">▾</span>
+              </button>
+            </div>
+            <button class="continue-pill" id="btn-card-continue">↗ 在 pocketAI 继续聊</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+  </body>
+</html>

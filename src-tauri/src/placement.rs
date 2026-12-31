@@ -299,7 +299,7 @@ pub fn force_foreground(window: &Window) {
 
 #[cfg(target_os = "macos")]
 pub fn force_foreground(window: &Window) {
-    if let Some(mtm) = objc2_foundation::MainThreadMarker::new() {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
         let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
         #[allow(deprecated)]
         app.activateIgnoringOtherApps(true);
@@ -356,16 +356,175 @@ pub fn apply_opacity(window: &Window, percent: u8) {
 
 #[cfg(target_os = "macos")]
 pub fn apply_opacity(window: &Window, percent: u8) {
+    use tauri::Manager;
     let norm = normalize_opacity(percent);
     let alpha = (norm as f64 / 100.0).clamp(0.5, 1.0);
-    if let Ok(raw) = window.ns_window() {
-        let ns_win: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
-        ns_win.setAlphaValue(alpha);
+    if objc2::MainThreadMarker::new().is_some() {
+        if let Ok(raw) = window.ns_window() {
+            let ns_win: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+            ns_win.setAlphaValue(alpha);
+        }
+    } else {
+        let w = window.clone();
+        let _ = window.app_handle().run_on_main_thread(move || {
+            if let Ok(raw) = w.ns_window() {
+                let ns_win: &objc2_app_kit::NSWindow = unsafe { &*raw.cast() };
+                ns_win.setAlphaValue(alpha);
+            }
+        });
     }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn apply_opacity(_window: &Window, _percent: u8) {}
+
+/// Apply native macOS chrome polish on Overlay-style titled windows:
+/// - Keep NSWindowStyleMask::Titled so macOS renders native continuous squircle rounded corners,
+///   hairline border, drop shadow, and edge resize cursors.
+/// - Hide the 3 native traffic light buttons (so they never collide with our custom top bar)
+///   and hide the macOS 11+ titlebar separator hairline.
+#[cfg(target_os = "macos")]
+fn configure_macos_ns_window(raw_ns_window: *mut std::ffi::c_void) {
+    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSWindow, NSWindowButton};
+    if raw_ns_window.is_null() {
+        return;
+    }
+    let ns_win: &NSWindow = unsafe { &*raw_ns_window.cast() };
+    for btn in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(view) = ns_win.standardWindowButton(btn) {
+            view.setHidden(true);
+        }
+    }
+    ns_win.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+}
+
+#[cfg(target_os = "macos")]
+pub fn configure_macos_window(window: &Window) {
+    use tauri::Manager;
+    if objc2::MainThreadMarker::new().is_some() {
+        if let Ok(raw) = window.ns_window() {
+            configure_macos_ns_window(raw);
+        }
+    } else {
+        let w = window.clone();
+        let _ = window.app_handle().run_on_main_thread(move || {
+            if let Ok(raw) = w.ns_window() {
+                configure_macos_ns_window(raw);
+            }
+        });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn configure_macos_window(_window: &Window) {}
+
+#[cfg(target_os = "macos")]
+pub fn configure_macos_webview_window(window: &tauri::WebviewWindow) {
+    use tauri::Manager;
+    if objc2::MainThreadMarker::new().is_some() {
+        if let Ok(raw) = window.ns_window() {
+            configure_macos_ns_window(raw);
+        }
+    } else {
+        let w = window.clone();
+        let _ = window.app_handle().run_on_main_thread(move || {
+            if let Ok(raw) = w.ns_window() {
+                configure_macos_ns_window(raw);
+            }
+        });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn configure_macos_webview_window(_window: &tauri::WebviewWindow) {}
+
+#[cfg(target_os = "macos")]
+fn start_ns_window_drag(raw: *mut std::ffi::c_void) -> bool {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow,
+    };
+    use objc2_foundation::NSPoint;
+
+    if raw.is_null() {
+        return false;
+    }
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    let ns_win: &NSWindow = unsafe { &*raw.cast() };
+    let app = NSApplication::sharedApplication(mtm);
+    let current = app.currentEvent();
+    if let Some(ref ev) = current
+        && ev.r#type() == NSEventType::LeftMouseDown
+    {
+        ns_win.performWindowDragWithEvent(ev);
+        return true;
+    }
+    if (NSEvent::pressedMouseButtons() & 1) != 0 {
+        let screen_pt = NSEvent::mouseLocation();
+        let frame = ns_win.frame();
+        let local_pt = NSPoint::new(screen_pt.x - frame.origin.x, screen_pt.y - frame.origin.y);
+        let mods = current
+            .as_ref()
+            .map(|e| e.modifierFlags())
+            .unwrap_or_else(NSEventModifierFlags::empty);
+        let ts = current.as_ref().map(|e| e.timestamp()).unwrap_or(0.0);
+        if let Some(synth) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::LeftMouseDown,
+            local_pt,
+            mods,
+            ts,
+            ns_win.windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        ) {
+            ns_win.performWindowDragWithEvent(&synth);
+            return true;
+        }
+    }
+    false
+}
+
+/// Start native window drag reliably even on the very first cold WKWebView click-and-drag.
+/// On macOS, async WKWebView IPC can arrive after `NSApp.currentEvent()` becomes `None` or
+/// transitions to `LeftMouseDragged`; when the left mouse button is still physically held down,
+/// synthesize a valid `LeftMouseDown` event so `performWindowDragWithEvent:` never silently no-ops.
+#[cfg(target_os = "macos")]
+pub fn start_window_drag(window: &Window) {
+    if let Ok(raw) = window.ns_window()
+        && start_ns_window_drag(raw)
+    {
+        return;
+    }
+    let _ = window.start_dragging();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn start_window_drag(window: &Window) {
+    let _ = window.start_dragging();
+}
+
+#[cfg(target_os = "macos")]
+pub fn start_webview_window_drag(window: &tauri::WebviewWindow) {
+    if let Ok(raw) = window.ns_window()
+        && start_ns_window_drag(raw)
+    {
+        return;
+    }
+    let _ = window.start_dragging();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn start_webview_window_drag(window: &tauri::WebviewWindow) {
+    let _ = window.start_dragging();
+}
 
 pub fn capture_bounds(window: &Window) -> Option<SavedBounds> {
     if window.is_minimized().unwrap_or(false) || window.is_maximized().unwrap_or(false) {
@@ -385,6 +544,38 @@ pub fn capture_bounds(window: &Window) -> Option<SavedBounds> {
 }
 
 pub fn apply_bounds(window: &Window, bounds: SavedBounds) {
+    let _ = window.set_size(Size::Physical(PhysicalSize::new(bounds.width, bounds.height)));
+    let _ = window.set_position(Position::Physical(PhysicalPosition::new(bounds.x, bounds.y)));
+}
+
+/// Update both position and size of an overlay `WebviewWindow` in a single atomic
+/// Win32 `SetWindowPos` call so expanding upward or leftward never jumps for a frame.
+#[cfg(windows)]
+pub fn apply_webview_bounds_atomic(window: &tauri::WebviewWindow, bounds: SavedBounds) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+    };
+    if let Ok(raw) = window.hwnd() {
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(raw.0),
+                None,
+                bounds.x,
+                bounds.y,
+                bounds.width as i32,
+                bounds.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+        return;
+    }
+    let _ = window.set_size(Size::Physical(PhysicalSize::new(bounds.width, bounds.height)));
+    let _ = window.set_position(Position::Physical(PhysicalPosition::new(bounds.x, bounds.y)));
+}
+
+#[cfg(not(windows))]
+pub fn apply_webview_bounds_atomic(window: &tauri::WebviewWindow, bounds: SavedBounds) {
     let _ = window.set_size(Size::Physical(PhysicalSize::new(bounds.width, bounds.height)));
     let _ = window.set_position(Position::Physical(PhysicalPosition::new(bounds.x, bounds.y)));
 }

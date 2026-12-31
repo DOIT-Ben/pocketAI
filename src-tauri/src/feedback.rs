@@ -35,6 +35,7 @@ pub fn is_allowed_external_url(url: &str) -> bool {
     url == GITHUB_REPO_URL
         || url == GITHUB_ISSUES_URL
         || url.starts_with(&format!("{GITHUB_REPO_URL}/"))
+        || url.starts_with(&format!("{GITHUB_REPO_URL}#"))
 }
 
 fn clean_tags(tags: &[String]) -> Vec<String> {
@@ -496,6 +497,7 @@ mod tests {
         assert!(map_http_status(429).unwrap_err().contains("频繁"));
         assert!(is_allowed_external_url(GITHUB_REPO_URL));
         assert!(is_allowed_external_url(GITHUB_ISSUES_URL));
+        assert!(is_allowed_external_url("https://github.com/DOIT-Ben/pocketAI#readme"));
         assert!(!is_allowed_external_url("https://evil.example.com/"));
     }
 }

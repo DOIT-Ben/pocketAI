@@ -15,6 +15,18 @@
 #pin svg { transition: transform 240ms var(--ease); }
 #pin.on svg { fill: currentColor; fill-opacity: 0.25; transform: rotate(-12deg); }
 #toggle-actions.on svg { fill: currentColor; fill-opacity: 0.2; }
+#settings { position: relative; }
+#settings.has-update::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--switch-on);
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
 
 .actionbar {
   display: none;

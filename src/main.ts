@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { initMacWindowDrag } from "./drag";
 import { segmented } from "./seg";
+
+initMacWindowDrag();
 
 type ActionDef = {
   id: string;
@@ -121,6 +124,10 @@ void listen<string>("client-changed", (ev) => {
   seg.set(ev.payload);
 });
 
+void listen<boolean>("pin-changed", (ev) => {
+  renderPin(Boolean(ev.payload));
+});
+
 void listen<ActionDef[]>("actions-changed", (ev) => {
   renderChips(ev.payload, activeActionId);
 });
@@ -194,22 +201,42 @@ pin.addEventListener("click", async () => {
   renderPin(on);
 });
 
+type UpdateCheckPayload = {
+  latest_version: string;
+  has_update: boolean;
+};
+
+const settingsBtn = document.getElementById("settings") as HTMLButtonElement;
+let updateAvailableVersion: string | null = null;
+
+function applyUpdateBadge(info: UpdateCheckPayload | null) {
+  if (info && info.has_update) {
+    updateAvailableVersion = info.latest_version;
+    settingsBtn.classList.add("has-update");
+    settingsBtn.title = `发现新版本 v${info.latest_version}，点击查看更新`;
+  } else {
+    updateAvailableVersion = null;
+    settingsBtn.classList.remove("has-update");
+    settingsBtn.title = "设置";
+  }
+}
+
+void invoke<UpdateCheckPayload | null>("get_cached_update").then(applyUpdateBadge);
+void listen<UpdateCheckPayload>("update-available", (ev) => applyUpdateBadge(ev.payload));
+
 document.getElementById("reload")!.addEventListener("click", () => {
   void invoke("reload_client");
 });
-document.getElementById("settings")!.addEventListener("click", () => {
-  void invoke("show_settings");
+settingsBtn.addEventListener("click", () => {
+  if (updateAvailableVersion) {
+    void invoke("show_settings_section", { section: "about" });
+  } else {
+    void invoke("show_settings");
+  }
 });
 document.getElementById("min")!.addEventListener("click", () => {
   void invoke("win_minimize");
 });
 document.getElementById("close")!.addEventListener("click", () => {
   void invoke("win_close");
-});
-
-// Double-click blank drag areas of the titlebar to maximize/restore.
-document.getElementById("bar")!.addEventListener("dblclick", (e) => {
-  const target = e.target as HTMLElement | null;
-  if (target?.closest("button, nav")) return;
-  void invoke("win_toggle_maximize");
 });

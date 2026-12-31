@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="588" viewBox="0 0 920 588" role="img" aria-label="pocketAI 与典型重型 Electron AI 客户端多维度实测对比（速度、内存、CPU、磁盘、网络）">
+  <defs>
+    <style>
+      .f { font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont, sans-serif; }
+      .title { font-size: 18px; font-weight: 600; fill: #111827; }
+      .sub { font-size: 12px; fill: #6B7280; }
+      .kpi-num { font-size: 22px; font-weight: 700; fill: #111827; }
+      .kpi-unit { font-size: 12px; font-weight: 600; fill: #2563EB; }
+      .kpi-lab { font-size: 11.5px; font-weight: 500; fill: #374151; }
+      .kpi-sub { font-size: 10.5px; fill: #9CA3AF; }
+      .col-hd { font-size: 11.5px; font-weight: 600; fill: #6B7280; letter-spacing: 0.4px; }
+      .metric { font-size: 13px; font-weight: 600; fill: #111827; }
+      .label-p { font-size: 11.5px; font-weight: 500; fill: #111827; }
+      .label-e { font-size: 11.5px; fill: #6B7280; }
+      .val-p { font-size: 11.5px; font-weight: 600; fill: #1D4ED8; }
+      .val-e { font-size: 11.5px; fill: #6B7280; }
+      .badge-txt { font-size: 10.5px; font-weight: 600; fill: #1D4ED8; }
+      .foot { font-size: 11px; fill: #9CA3AF; }
+    </style>
+  </defs>
+
+  <!-- Crisp outer card (works cleanly on both GitHub light & dark themes) -->
+  <rect x="1" y="1" width="918" height="586" rx="16" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1"/>
+
+  <!-- Header -->
+  <text x="28" y="38" class="f title">多维度性能与后台负载实测对比</text>
+  <text x="28" y="58" class="f sub">pocketAI（Tauri 2 + Rust + 纯原生前端） vs  典型重型 Electron AI 桌面端（同机实测：豆包）</text>
+
+  <!-- Legend -->
+  <rect x="668" y="26" width="10" height="10" rx="3" fill="#2563EB"/>
+  <text x="684" y="35" class="f label-p">pocketAI</text>
+  <rect x="752" y="26" width="10" height="10" rx="3" fill="#D1D5DB"/>
+  <text x="768" y="35" class="f label-e">重型 Electron 客户端</text>
+
+  <!-- Top Strip: 4 Hero Speed & Efficiency KPI Cards -->
+  <g transform="translate(28, 76)">
+    <!-- KPI 1 -->
+    <rect x="0" y="0" width="204" height="78" rx="12" fill="#F9FAFB" stroke="#E5E7EB" stroke-width="1"/>
+    <text x="14" y="30" class="f kpi-num">45.3 <tspan class="kpi-unit">ms</tspan></text>
+    <text x="14" y="49" class="f kpi-lab">冷启动到首窗可见</text>
+    <text x="14" y="65" class="f kpi-sub">后台唤起中位 31.7 ms</text>
+
+    <!-- KPI 2 -->
+    <rect x="220" y="0" width="204" height="78" rx="12" fill="#F9FAFB" stroke="#E5E7EB" stroke-width="1"/>
+    <text x="234" y="30" class="f kpi-num">0.74 <tspan class="kpi-unit">ms</tspan></text>
+    <text x="234" y="49" class="f kpi-lab">本地桥接响应延迟（RTT）</text>
+    <text x="234" y="65" class="f kpi-sub">20 次实测中位 · 最低 0.63 ms</text>
+
+    <!-- KPI 3 -->
+    <rect x="440" y="0" width="204" height="78" rx="12" fill="#F9FAFB" stroke="#E5E7EB" stroke-width="1"/>
+    <text x="454" y="30" class="f kpi-num">0.00 <tspan class="kpi-unit">%</tspan></text>
+    <text x="454" y="49" class="f kpi-lab">静置 6 秒后台 CPU 占用</text>
+    <text x="454" y="65" class="f kpi-sub">对比豆包单核 4.26%（265.6 ms）</text>
+
+    <!-- KPI 4 -->
+    <rect x="660" y="0" width="204" height="78" rx="12" fill="#F9FAFB" stroke="#E5E7EB" stroke-width="1"/>
+    <text x="674" y="30" class="f kpi-num">1.50 <tspan class="kpi-unit">MiB</tspan></text>
+    <text x="674" y="49" class="f kpi-lab">Windows 安装包体量</text>
+    <text x="674" y="65" class="f kpi-sub">安装仅 22 文件 vs 豆包 4,501 文件</text>
+  </g>
+
+  <line x1="28" y1="172" x2="892" y2="172" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- Column Headers & Vertical Divider -->
+  <text x="28" y="194" class="f col-hd">存储与内存维度</text>
+  <text x="476" y="194" class="f col-hd">速度、功耗与系统开销维度</text>
+  <line x1="460" y1="184" x2="460" y2="532" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- ================= LEFT COLUMN (x=28, width=412) ================= -->
+
+  <!-- L1: Install Dir Size (5.5 MB vs 1782 MB) -->
+  <g transform="translate(28, 210)">
+    <text x="0" y="13" class="f metric">程序安装体积（磁盘）</text>
+    <rect x="350" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="381" y="13" text-anchor="middle" class="f badge-txt">轻 327×</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="6" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">5.5 MB（22 文件）</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">1,782 MB（4,501 文件）</text>
+  </g>
+  <line x1="28" y1="280" x2="440" y2="280" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- L2: Total Disk Footprint (278 MB vs 3271 MB) -->
+  <g transform="translate(28, 294)">
+    <text x="0" y="13" class="f metric">总磁盘占用（程序 + AppData）</text>
+    <rect x="350" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="381" y="13" text-anchor="middle" class="f badge-txt">省 11.8×</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="16" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">278 MB</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">3,271 MB（3.27 GB）</text>
+  </g>
+  <line x1="28" y1="364" x2="440" y2="364" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- L3: Idle Physical Memory (1.8 MB vs 82.8 MB) -->
+  <g transform="translate(28, 378)">
+    <text x="0" y="13" class="f metric">后台静置物理内存（Private WS）</text>
+    <rect x="350" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="381" y="13" text-anchor="middle" class="f badge-txt">省 46×</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="6" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">1.8 MB（休眠态）</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">82.8 MB（活跃 223 MB）</text>
+  </g>
+  <line x1="28" y1="448" x2="440" y2="448" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- L4: Virtual Memory Commit (314 MB vs 2564 MB) -->
+  <g transform="translate(28, 462)">
+    <text x="0" y="13" class="f metric">后台总虚拟内存（Commit）</text>
+    <rect x="350" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="381" y="13" text-anchor="middle" class="f badge-txt">省 8.2×</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="23" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">314 MB</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">2,564 MB（2.56 GB）</text>
+  </g>
+
+  <!-- ================= RIGHT COLUMN (x=476, width=416) ================= -->
+
+  <!-- R1: Warm Wake Latency (31.7 ms vs 110.5 ms first / 46.4 ms med) -->
+  <g transform="translate(476, 210)">
+    <text x="0" y="13" class="f metric">后台唤起主窗延迟（Warm Wake）</text>
+    <rect x="342" y="0" width="74" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="379" y="13" text-anchor="middle" class="f badge-txt">快 1.5~3.5×</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="53" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">31.7 ms（稳态无抖动）</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">110.5 ms 首唤 / 46.4 ms</text>
+  </g>
+  <line x1="476" y1="280" x2="892" y2="280" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- R2: Idle 6s CPU (0.0 ms vs 265.6 ms) -->
+  <g transform="translate(476, 294)">
+    <text x="0" y="13" class="f metric">静置 6 秒后台 CPU 消耗</text>
+    <rect x="348" y="0" width="68" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="382" y="13" text-anchor="middle" class="f badge-txt">零唤醒</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="4" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">0.0 ms（0.00%）</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">265.6 ms（单核 4.26%）</text>
+  </g>
+  <line x1="476" y1="364" x2="892" y2="364" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- R3: Processes / Threads / Handles (11/364/5397 vs 27/839/12561) -->
+  <g transform="translate(476, 378)">
+    <text x="0" y="13" class="f metric">常驻进程与内核句柄数</text>
+    <rect x="354" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="385" y="13" text-anchor="middle" class="f badge-txt">少 58%</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="76" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">11 进程 · 5,397 句柄</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">27 进程 · 12,561 句柄</text>
+  </g>
+  <line x1="476" y1="448" x2="892" y2="448" stroke="#F3F4F6" stroke-width="1"/>
+
+  <!-- R4: TCP Connections (7 vs 48) -->
+  <g transform="translate(476, 462)">
+    <text x="0" y="13" class="f metric">常驻 TCP 连接与监听端口</text>
+    <rect x="354" y="0" width="62" height="19" rx="9.5" fill="#EFF6FF"/>
+    <text x="385" y="13" text-anchor="middle" class="f badge-txt">少 85%</text>
+
+    <text x="0" y="36" class="f label-p">pocketAI</text>
+    <rect x="74" y="27" width="186" height="10" rx="5" fill="#F3F4F6"/>
+    <rect x="74" y="27" width="27" height="10" rx="5" fill="#2563EB"/>
+    <text x="270" y="36" class="f val-p">7 条（仅本机回环 + 当前页）</text>
+
+    <text x="0" y="56" class="f label-e">豆包桌面端</text>
+    <rect x="74" y="47" width="186" height="10" rx="5" fill="#D1D5DB"/>
+    <text x="270" y="56" class="f val-e">48 条（多路长连 + 推送）</text>
+  </g>
+
+  <!-- Footnote -->
+  <line x1="28" y1="544" x2="892" y2="544" stroke="#F3F4F6" stroke-width="1"/>
+  <text x="28" y="566" class="f foot">实测条件：Windows 11 同机同测，完整进程树口径（含全部 WebView2 / Chromium / Node 子进程），耗时取多次中位数；所有柱条均越短越轻越快。</text>
+</svg>

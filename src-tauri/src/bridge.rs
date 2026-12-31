@@ -1607,7 +1607,7 @@ async fn process_complete(
     }
 }
 
-async fn process_quick_answer(
+pub async fn process_quick_answer(
     shared: &Arc<BridgeShared>,
     handler: &Arc<dyn BridgeHandler>,
     req: BridgeQuickAnswerRequest,

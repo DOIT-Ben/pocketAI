@@ -36,6 +36,7 @@ export function segmented(root: HTMLElement, onPick: (id: string) => void) {
 
   return {
     set(id: string) {
+      if (initialized && id === current) return;
       current = id;
       place(false);
       if (!initialized) {

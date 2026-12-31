@@ -1,6 +1,6 @@
 [package]
 name = "pocketai-v2"
-version = "2.1.0"
+version = "2.2.0"
 description = "pocketAI - a light, fast, beautiful AI chat window"
 authors = ["DOIT-Ben"]
 edition = "2024"
@@ -45,18 +45,29 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
   "std",
+  "objc2-core-foundation",
+  "NSArray",
   "NSData",
+  "NSEnumerator",
   "NSError",
+  "NSGeometry",
   "NSJSONSerialization",
+  "NSObjCRuntime",
   "NSString",
   "NSThread",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "objc2-core-foundation",
   "NSApplication",
+  "NSButton",
+  "NSControl",
+  "NSEvent",
+  "NSGraphicsContext",
   "NSPasteboard",
   "NSResponder",
   "NSRunningApplication",
+  "NSView",
   "NSWindow",
   "NSWorkspace",
 ] }

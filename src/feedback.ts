@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { initMacWindowDrag } from "./drag";
 import { segmented } from "./seg";
+
+initMacWindowDrag();
 
 type FeedbackMeta = {
   theme: string;

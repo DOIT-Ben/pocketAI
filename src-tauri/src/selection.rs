@@ -1,12 +1,19 @@
 //! Safe foreground text selection capture (UI Automation first, guarded Ctrl+C fallback)
 //! and clipboard helpers. Never sends Ctrl+C to password fields or terminal windows.
 
+use serde::Serialize;
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(windows, target_os = "macos"))]
 use std::time::Duration;
 
 pub const MAX_SELECTION_CHARS: usize = 20_000;
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct RunningAppEntry {
+    pub process_name: String,
+    pub display_name: String,
+}
 
 #[cfg(windows)]
 static AUTOMATION_BUSY: AtomicBool = AtomicBool::new(false);
@@ -38,6 +45,54 @@ impl SelectionOutcome {
     }
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+struct BusyGuard(&'static AtomicBool);
+#[cfg(any(windows, target_os = "macos"))]
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn matches_excluded_app(basename: &str, excluded_apps: &[String]) -> bool {
+    let norm = basename.trim().to_ascii_lowercase();
+    if norm.is_empty() {
+        return false;
+    }
+    let stem = norm.strip_suffix(".exe").unwrap_or(&norm);
+    excluded_apps.iter().any(|entry| {
+        let e = entry.trim().to_ascii_lowercase();
+        if e.is_empty() {
+            return false;
+        }
+        let e_stem = e.strip_suffix(".exe").unwrap_or(&e);
+        e == norm || e_stem == stem
+    })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_meaningful_selection(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let char_count = trimmed.chars().count();
+    if char_count > MAX_SELECTION_CHARS {
+        return false;
+    }
+    let has_cjk = trimmed.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
+        )
+    });
+    if has_cjk {
+        return true;
+    }
+    char_count >= 2 && trimmed.chars().any(|c| c.is_alphanumeric())
+}
+
 fn validate_text(raw: String, method: &'static str) -> SelectionOutcome {
     if raw.trim().is_empty() {
         return SelectionOutcome::err("没有取到文字。请先选中文字，再按取词快捷键。");
@@ -55,32 +110,46 @@ mod win {
     use super::*;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
-    use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
+    use windows::Win32::Foundation::{
+        CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED,
     };
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-        GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+        GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
     };
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_TextPatternId,
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_ButtonControlTypeId,
+        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_HeaderControlTypeId,
+        UIA_HeaderItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId,
+        UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId,
+        UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId, UIA_TabControlTypeId,
+        UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ThumbControlTypeId,
+        UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
         KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, HTCLIENT, SMTO_ABORTIFHUNG,
+        WM_NCHITTEST,
     };
+    use windows_core::{BOOL, PWSTR};
 
-    const CF_TEXT: u32 = 1;
-    const CF_OEMTEXT: u32 = 7;
     const CF_UNICODETEXT: u32 = 13;
-    const CF_LOCALE: u32 = 16;
+    const MAX_BACKUP_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 
     fn same_window(source: isize) -> bool {
         if source == 0 {
@@ -121,6 +190,305 @@ mod win {
             || cls.eq_ignore_ascii_case("VirtualConsoleClass")
             || cls.eq_ignore_ascii_case("mintty")
             || cls.eq_ignore_ascii_case("PuTTY")
+    }
+
+    fn process_basename_for_pid(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        let proc_h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut path_buf = [0u16; 512];
+        let mut size = path_buf.len() as u32;
+        let ok = unsafe {
+            QueryFullProcessImageNameW(
+                proc_h,
+                PROCESS_NAME_FORMAT(0),
+                PWSTR(path_buf.as_mut_ptr()),
+                &mut size,
+            )
+        }
+        .is_ok();
+        unsafe {
+            let _ = CloseHandle(proc_h);
+        }
+        if !ok || size == 0 {
+            return None;
+        }
+        let full = OsString::from_wide(&path_buf[..size as usize])
+            .to_string_lossy()
+            .to_string();
+        full.rsplit(['\\', '/'])
+            .next()
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn process_basename(hwnd_raw: isize) -> Option<String> {
+        if hwnd_raw == 0 {
+            return None;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        process_basename_for_pid(window_pid(hwnd))
+    }
+
+    pub fn list_running_apps() -> Vec<RunningAppEntry> {
+        use std::collections::BTreeMap;
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let title_len = unsafe { GetWindowTextLengthW(hwnd) };
+            if title_len <= 0 {
+                return BOOL(1);
+            }
+            let pid = window_pid(hwnd);
+            if pid == 0 || pid == unsafe { GetCurrentProcessId() } {
+                return BOOL(1);
+            }
+            let Some(proc_name) = process_basename_for_pid(pid) else {
+                return BOOL(1);
+            };
+            if matches!(
+                proc_name.as_str(),
+                "pocketai.exe"
+                    | "pocketai-v2.exe"
+                    | "explorer.exe"
+                    | "applicationframehost.exe"
+                    | "textinputhost.exe"
+                    | "searchhost.exe"
+                    | "shellexperiencehost.exe"
+                    | "startmenuexperiencehost.exe"
+                    | "systemsettings.exe"
+                    | "lockapp.exe"
+                    | "nvidia overlay.exe"
+            ) {
+                return BOOL(1);
+            }
+            let map = unsafe { &mut *(lparam.0 as *mut BTreeMap<String, String>) };
+            let fallback = proc_name.strip_suffix(".exe").unwrap_or(&proc_name).to_string();
+            map.entry(proc_name).or_insert_with(|| {
+                let mut buf = vec![0u16; (title_len as usize + 1).min(128)];
+                let got = unsafe { GetWindowTextW(hwnd, &mut buf) };
+                let title = if got > 0 {
+                    let n = (got as usize).min(buf.len());
+                    String::from_utf16_lossy(&buf[..n]).trim().to_string()
+                } else {
+                    String::new()
+                };
+                title
+                    .rsplit(" - ")
+                    .next()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.chars().count() <= 32)
+                    .map(String::from)
+                    .unwrap_or(fallback)
+            });
+            BOOL(1)
+        }
+
+        let mut map: BTreeMap<String, String> = BTreeMap::new();
+        let ptr = &mut map as *mut BTreeMap<String, String>;
+        unsafe {
+            let _ = EnumWindows(Some(enum_cb), LPARAM(ptr as isize));
+        }
+        map.into_iter()
+            .take(40)
+            .map(|(process_name, display_name)| RunningAppEntry {
+                process_name,
+                display_name,
+            })
+            .collect()
+    }
+
+    fn is_desktop_shell_window(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 128];
+        let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+        if len > 0 {
+            let cls = OsString::from_wide(&buf[..len as usize])
+                .to_string_lossy()
+                .to_string();
+            if cls.eq_ignore_ascii_case("Progman")
+                || cls.eq_ignore_ascii_case("WorkerW")
+                || cls.eq_ignore_ascii_case("Shell_TrayWnd")
+                || cls.eq_ignore_ascii_case("Shell_SecondaryTrayWnd")
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_excluded_popup_window(
+        hwnd: HWND,
+        pid: u32,
+        excluded_apps: &[String],
+        bypass_exclusions: bool,
+    ) -> bool {
+        if is_desktop_shell_window(hwnd) {
+            return true;
+        }
+        if bypass_exclusions {
+            return false;
+        }
+        process_basename_for_pid(pid)
+            .is_some_and(|name| matches_excluded_app(&name, excluded_apps))
+    }
+
+    enum UiaPopupProbe {
+        Selected(String),
+        TryCopyFallback,
+        Skip,
+    }
+
+    fn is_client_area_point(hwnd: HWND, x: i32, y: i32) -> bool {
+        let lp = LPARAM((((y & 0xFFFF) << 16) | (x & 0xFFFF)) as isize);
+        let mut hit = 0usize;
+        let ok = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_NCHITTEST,
+                WPARAM(0),
+                lp,
+                SMTO_ABORTIFHUNG,
+                50,
+                Some(&mut hit),
+            )
+        };
+        !(ok.0 != 0 && hit != HTCLIENT as usize)
+    }
+
+    fn extract_text_from_uia_chain(
+        uia: &IUIAutomation,
+        start: windows::Win32::UI::Accessibility::IUIAutomationElement,
+        max_depth: usize,
+        check_chrome_ancestors: bool,
+    ) -> UiaPopupProbe {
+        let Ok(walker) = (unsafe { uia.ControlViewWalker() }) else {
+            return UiaPopupProbe::TryCopyFallback;
+        };
+        let mut el = start;
+        for depth in 0..max_depth {
+            if unsafe { el.CurrentIsPassword() }
+                .map(|b| b.as_bool())
+                .unwrap_or(false)
+            {
+                return UiaPopupProbe::Skip;
+            }
+            if check_chrome_ancestors
+                && let Ok(ct) = unsafe { el.CurrentControlType() }
+            {
+                let is_structural_chrome = [
+                    UIA_TitleBarControlTypeId,
+                    UIA_ScrollBarControlTypeId,
+                    UIA_ThumbControlTypeId,
+                    UIA_MenuBarControlTypeId,
+                    UIA_MenuItemControlTypeId,
+                    UIA_TabControlTypeId,
+                    UIA_TabItemControlTypeId,
+                    UIA_ToolBarControlTypeId,
+                    UIA_SliderControlTypeId,
+                    UIA_HeaderControlTypeId,
+                    UIA_HeaderItemControlTypeId,
+                    UIA_StatusBarControlTypeId,
+                ]
+                .contains(&ct);
+                let is_leaf_control = depth <= 1
+                    && [
+                        UIA_ButtonControlTypeId,
+                        UIA_CheckBoxControlTypeId,
+                        UIA_RadioButtonControlTypeId,
+                        UIA_SplitButtonControlTypeId,
+                        UIA_ComboBoxControlTypeId,
+                    ]
+                    .contains(&ct);
+                if is_structural_chrome || is_leaf_control {
+                    return UiaPopupProbe::Skip;
+                }
+            }
+            if let Ok(pat) =
+                unsafe { el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+                && let Ok(ranges) = unsafe { pat.GetSelection() }
+            {
+                let len = unsafe { ranges.Length() }.unwrap_or(0);
+                let mut combined = String::new();
+                for i in 0..len {
+                    if let Ok(r) = unsafe { ranges.GetElement(i) }
+                        && let Ok(bstr) = unsafe { r.GetText((MAX_SELECTION_CHARS + 1) as i32) }
+                    {
+                        combined.push_str(&bstr.to_string());
+                        if combined.chars().count() > MAX_SELECTION_CHARS {
+                            break;
+                        }
+                    }
+                }
+                if !combined.trim().is_empty() {
+                    return UiaPopupProbe::Selected(combined);
+                }
+            }
+            match unsafe { walker.GetParentElement(&el) } {
+                Ok(parent) => el = parent,
+                Err(_) => break,
+            }
+        }
+        UiaPopupProbe::TryCopyFallback
+    }
+
+    fn read_uia_for_mouse_popup(
+        source_hwnd: isize,
+        down_x: i32,
+        down_y: i32,
+        cursor_x: i32,
+        cursor_y: i32,
+    ) -> UiaPopupProbe {
+        let hwnd = HWND(source_hwnd as *mut std::ffi::c_void);
+        if !is_client_area_point(hwnd, down_x, down_y)
+            || !is_client_area_point(hwnd, cursor_x, cursor_y)
+        {
+            return UiaPopupProbe::Skip;
+        }
+        unsafe {
+            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let need_uninit = hr.is_ok();
+            let result = (|| -> UiaPopupProbe {
+                let Ok(uia) =
+                    CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+                else {
+                    return UiaPopupProbe::TryCopyFallback;
+                };
+                if let Ok(down_el) = uia.ElementFromPoint(POINT {
+                    x: down_x,
+                    y: down_y,
+                }) && matches!(
+                    extract_text_from_uia_chain(&uia, down_el, 6, true),
+                    UiaPopupProbe::Skip
+                ) {
+                    return UiaPopupProbe::Skip;
+                }
+                if let Ok(pt_el) = uia.ElementFromPoint(POINT {
+                    x: cursor_x,
+                    y: cursor_y,
+                }) {
+                    match extract_text_from_uia_chain(&uia, pt_el, 6, true) {
+                        UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
+                        UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
+                        UiaPopupProbe::TryCopyFallback => {}
+                    }
+                }
+                if let Ok(focused) = uia.GetFocusedElement() {
+                    match extract_text_from_uia_chain(&uia, focused, 5, false) {
+                        UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
+                        UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
+                        UiaPopupProbe::TryCopyFallback => {}
+                    }
+                }
+                UiaPopupProbe::TryCopyFallback
+            })();
+            if need_uninit {
+                CoUninitialize();
+            }
+            result
+        }
     }
 
     fn read_uia_sync() -> Result<Option<SelectionOutcome>, ()> {
@@ -194,16 +562,17 @@ mod win {
     unsafe fn read_unicode_unlocked() -> Option<String> {
         let handle = unsafe { GetClipboardData(CF_UNICODETEXT) }.ok()?;
         let hglobal = HGLOBAL(handle.0);
+        let max_u16 = (unsafe { GlobalSize(hglobal) } / 2).min(MAX_SELECTION_CHARS * 4);
+        if max_u16 == 0 {
+            return None;
+        }
         let ptr = unsafe { GlobalLock(hglobal) } as *const u16;
         if ptr.is_null() {
             return None;
         }
         let mut len = 0usize;
-        while unsafe { *ptr.add(len) } != 0 {
+        while len < max_u16 && unsafe { *ptr.add(len) } != 0 {
             len += 1;
-            if len > MAX_SELECTION_CHARS * 4 {
-                break;
-            }
         }
         let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
         let text = String::from_utf16_lossy(slice);
@@ -237,37 +606,61 @@ mod win {
 
     enum ClipboardBackup {
         Empty,
-        Text(String),
+        Formats(Vec<(u32, Vec<u8>)>),
+    }
+
+    fn is_non_hglobal_gdi_format(fmt: u32) -> bool {
+        matches!(
+            fmt,
+            2 | 3 | 9 | 14 | 0x80 | 0x81..=0x8E | 0x0200..=0x02FF | 0x0300..=0x03FF
+        )
     }
 
     fn snapshot_safe_clipboard() -> Result<ClipboardBackup, String> {
         let _guard = open_clipboard_retry().map_err(|_| "剪贴板正忙，请稍后重试。".to_string())?;
         let mut fmt = 0u32;
-        let mut has_unicode = false;
         let mut count = 0usize;
+        let mut total_bytes = 0usize;
+        let mut saved: Vec<(u32, Vec<u8>)> = Vec::new();
         loop {
             fmt = unsafe { EnumClipboardFormats(fmt) };
             if fmt == 0 {
                 break;
             }
             count += 1;
-            if fmt == CF_UNICODETEXT {
-                has_unicode = true;
-            } else if !matches!(fmt, CF_TEXT | CF_OEMTEXT | CF_LOCALE) {
+            if is_non_hglobal_gdi_format(fmt) {
+                // Skip raw GDI handles (e.g. CF_BITMAP); Windows synthesizes CF_BITMAP from CF_DIB.
+                continue;
+            }
+            let Ok(handle) = (unsafe { GetClipboardData(fmt) }) else {
+                continue;
+            };
+            let hglobal = HGLOBAL(handle.0);
+            let sz = unsafe { GlobalSize(hglobal) };
+            if sz == 0 {
+                continue;
+            }
+            if total_bytes.saturating_add(sz) > MAX_BACKUP_TOTAL_BYTES {
                 return Err(
-                    "当前剪贴板含有图片或富格式内容，已避免覆盖；请先手动复制后点「粘贴导入」。".into(),
+                    "当前剪贴板内容体积过大，已避免覆盖；请先手动复制后点「粘贴导入」。".into(),
                 );
             }
+            let ptr = unsafe { GlobalLock(hglobal) } as *const u8;
+            if ptr.is_null() {
+                continue;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(ptr, sz) }.to_vec();
+            let _ = unsafe { GlobalUnlock(hglobal) };
+            total_bytes += bytes.len();
+            saved.push((fmt, bytes));
         }
         if count == 0 {
             return Ok(ClipboardBackup::Empty);
         }
-        if has_unicode {
-            let text = unsafe { read_unicode_unlocked() }
-                .ok_or_else(|| "当前剪贴板内容无法安全读取。".to_string())?;
-            return Ok(ClipboardBackup::Text(text));
+        if saved.is_empty() {
+            return Err("当前剪贴板格式无法安全备份，请先手动复制后点「粘贴导入」。".into());
         }
-        Err("当前剪贴板格式无法安全备份，请先手动复制后点「粘贴导入」。".into())
+        Ok(ClipboardBackup::Formats(saved))
     }
 
     fn restore_clipboard(backup: &ClipboardBackup) {
@@ -277,8 +670,28 @@ mod win {
                     ClipboardBackup::Empty => {
                         let _ = EmptyClipboard();
                     }
-                    ClipboardBackup::Text(t) => {
-                        let _ = write_unicode_unlocked(t);
+                    ClipboardBackup::Formats(entries) => {
+                        if EmptyClipboard().is_err() {
+                            return;
+                        }
+                        for (fmt, bytes) in entries {
+                            if bytes.is_empty() {
+                                continue;
+                            }
+                            let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else {
+                                continue;
+                            };
+                            let ptr = GlobalLock(hmem) as *mut u8;
+                            if ptr.is_null() {
+                                let _ = GlobalFree(Some(hmem));
+                                continue;
+                            }
+                            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+                            let _ = GlobalUnlock(hmem);
+                            if SetClipboardData(*fmt, Some(HANDLE(hmem.0))).is_err() {
+                                let _ = GlobalFree(Some(hmem));
+                            }
+                        }
                     }
                 }
             }
@@ -348,8 +761,8 @@ mod win {
 
         let (tx, rx) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
+            let _auto_guard = BusyGuard(&AUTOMATION_BUSY);
             let res = read_uia_sync();
-            AUTOMATION_BUSY.store(false, Ordering::SeqCst);
             let _ = tx.send(res);
         });
 
@@ -385,9 +798,8 @@ mod win {
             return SelectionOutcome::err("上一次剪贴板取词尚未结束，请稍后重试。");
         }
 
-        let result = copy_selection_guarded(source, source_pid).await;
-        CLIPBOARD_BUSY.store(false, Ordering::SeqCst);
-        result
+        let _clip_guard = BusyGuard(&CLIPBOARD_BUSY);
+        copy_selection_guarded(source, source_pid).await
     }
 
     async fn copy_selection_guarded(source: isize, source_pid: u32) -> SelectionOutcome {
@@ -448,6 +860,141 @@ mod win {
             restore_clipboard(&backup);
         }
         outcome
+    }
+
+    /// Fast, document-friendly selection capture triggered right after a mouse drag or double-click.
+    /// Layer 1: UI Automation (ElementFromPoint + FocusedElement) — zero clipboard touch (Word/Notepad/web).
+    /// Layer 2: Fast guarded Ctrl+C + full multi-format clipboard restore (WeChat/Chrome PDF/WPS/Adobe/Electron).
+    pub async fn capture_for_mouse_popup(
+        source_hwnd: isize,
+        down_x: i32,
+        down_y: i32,
+        cursor_x: i32,
+        cursor_y: i32,
+        excluded_apps: &[String],
+        bypass_exclusions: bool,
+    ) -> Option<String> {
+        if source_hwnd == 0 {
+            return None;
+        }
+        let hwnd = HWND(source_hwnd as *mut std::ffi::c_void);
+        let source_pid = window_pid(hwnd);
+        let self_pid = unsafe { GetCurrentProcessId() };
+        if source_pid == 0
+            || source_pid == self_pid
+            || !same_window(source_hwnd)
+            || is_terminal_window(hwnd)
+            || is_excluded_popup_window(hwnd, source_pid, excluded_apps, bypass_exclusions)
+        {
+            return None;
+        }
+
+        // Wait briefly for target document app to finalize selection & user to release Ctrl/Alt if held.
+        tokio::time::sleep(Duration::from_millis(55)).await;
+        if !same_window(source_hwnd) {
+            return None;
+        }
+
+        if AUTOMATION_BUSY
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let _guard = BusyGuard(&AUTOMATION_BUSY);
+                let probe =
+                    read_uia_for_mouse_popup(source_hwnd, down_x, down_y, cursor_x, cursor_y);
+                let _ = tx.send(probe);
+            });
+            match tokio::time::timeout(Duration::from_millis(280), rx).await {
+                Ok(Ok(UiaPopupProbe::Selected(text))) => {
+                    if !same_window(source_hwnd) {
+                        return None;
+                    }
+                    let clean = text.trim().to_string();
+                    return is_meaningful_selection(&clean).then_some(clean);
+                }
+                Ok(Ok(UiaPopupProbe::Skip)) => return None,
+                _ => {}
+            }
+        }
+
+        if !same_window(source_hwnd) {
+            return None;
+        }
+        // Wait briefly if Ctrl/Alt/Shift is still pressed (e.g. Alt+drag or Ctrl+drag mode).
+        for _ in 0..20 {
+            if !modifier_down() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if modifier_down() || !same_window(source_hwnd) {
+            return None;
+        }
+
+        if CLIPBOARD_BUSY
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return None;
+        }
+        let _clip_guard = BusyGuard(&CLIPBOARD_BUSY);
+        copy_selection_for_mouse_popup(source_hwnd, self_pid).await
+    }
+
+    async fn copy_selection_for_mouse_popup(source: isize, self_pid: u32) -> Option<String> {
+        let before = unsafe { GetClipboardSequenceNumber() };
+        let backup = snapshot_safe_clipboard().ok()?;
+        if !same_window(source)
+            || modifier_down()
+            || unsafe { GetClipboardSequenceNumber() } != before
+        {
+            return None;
+        }
+
+        let inputs = [
+            key_input(VK_CONTROL, false),
+            key_input(VIRTUAL_KEY(0x43), false),
+            key_input(VIRTUAL_KEY(0x43), true),
+            key_input(VK_CONTROL, true),
+        ];
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent != inputs.len() as u32 {
+            return None;
+        }
+
+        let mut copied_seq = 0u32;
+        for _ in 0..16 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let seq = unsafe { GetClipboardSequenceNumber() };
+            if seq == before {
+                continue;
+            }
+            let owner_pid = unsafe { GetClipboardOwner() }.map(window_pid).unwrap_or(0);
+            if owner_pid != 0 && owner_pid == self_pid {
+                return None;
+            }
+            copied_seq = seq;
+            break;
+        }
+
+        if copied_seq == 0 {
+            return None;
+        }
+
+        let picked = if same_window(source) && unsafe { GetClipboardSequenceNumber() } == copied_seq
+        {
+            read_clipboard_text().text.map(|s| s.trim().to_string())
+        } else {
+            None
+        };
+
+        if unsafe { GetClipboardSequenceNumber() } == copied_seq {
+            restore_clipboard(&backup);
+        }
+
+        picked.filter(|s| is_meaningful_selection(s))
     }
 }
 
@@ -568,9 +1115,8 @@ mod mac {
         {
             return SelectionOutcome::err("上一次剪贴板取词尚未结束，请稍后重试。");
         }
-        let outcome = copy_selection_guarded().await;
-        CLIPBOARD_BUSY.store(false, Ordering::SeqCst);
-        outcome
+        let _clip_guard = BusyGuard(&CLIPBOARD_BUSY);
+        copy_selection_guarded().await
     }
 
     fn pasteboard_change_count() -> isize {
@@ -611,13 +1157,72 @@ mod mac {
         }
         outcome
     }
+
+    pub fn list_running_apps() -> Vec<RunningAppEntry> {
+        use objc2_app_kit::NSApplicationActivationPolicy;
+        use std::collections::BTreeMap;
+
+        let ws = NSWorkspace::sharedWorkspace();
+        let apps = ws.runningApplications();
+        let mut map: BTreeMap<String, String> = BTreeMap::new();
+        for app in apps.iter() {
+            if app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+                continue;
+            }
+            if app
+                .bundleIdentifier()
+                .is_some_and(|b| b.to_string() == "cloud.doitbenai.pocketai")
+            {
+                continue;
+            }
+            if let Some(name) = app.localizedName().map(|s| s.to_string()) {
+                let clean = name.trim().to_string();
+                if !clean.is_empty() {
+                    map.entry(clean.to_ascii_lowercase()).or_insert(clean);
+                }
+            }
+        }
+        map.into_iter()
+            .take(40)
+            .map(|(process_name, display_name)| RunningAppEntry {
+                process_name,
+                display_name,
+            })
+            .collect()
+    }
 }
 
 #[cfg(windows)]
-pub use win::{capture_from_foreground, read_clipboard_text, write_clipboard_text};
+pub use win::{
+    capture_for_mouse_popup, capture_from_foreground, list_running_apps, process_basename,
+    read_clipboard_text, write_clipboard_text,
+};
 
 #[cfg(target_os = "macos")]
-pub use mac::{capture_from_foreground, read_clipboard_text, write_clipboard_text};
+pub use mac::{capture_from_foreground, list_running_apps, read_clipboard_text, write_clipboard_text};
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list_running_apps() -> Vec<RunningAppEntry> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+pub fn process_basename(_hwnd_raw: isize) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub async fn capture_for_mouse_popup(
+    _source_hwnd: isize,
+    _down_x: i32,
+    _down_y: i32,
+    _cursor_x: i32,
+    _cursor_y: i32,
+    _excluded_apps: &[String],
+    _bypass_exclusions: bool,
+) -> Option<String> {
+    None
+}
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub async fn capture_from_foreground() -> SelectionOutcome {
@@ -632,4 +1237,35 @@ pub fn read_clipboard_text() -> SelectionOutcome {
 #[cfg(not(any(windows, target_os = "macos")))]
 pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
     Err("当前平台暂不支持剪贴板写入。".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meaningful_selection_filters_noise_and_allows_cjk_and_words() {
+        assert!(!is_meaningful_selection(""));
+        assert!(!is_meaningful_selection("   \n\t "));
+        assert!(!is_meaningful_selection("a"));
+        assert!(!is_meaningful_selection("..."));
+        assert!(is_meaningful_selection("字"));
+        assert!(is_meaningful_selection("AI"));
+        assert!(is_meaningful_selection("Transformer attention mechanism"));
+    }
+
+    #[test]
+    fn excluded_app_matcher_handles_case_and_optional_exe_suffix() {
+        let list = vec![
+            "ChatGPT.exe".to_string(),
+            "deepseek harness.exe".to_string(),
+            "doubao".to_string(),
+        ];
+        assert!(matches_excluded_app("chatgpt.exe", &list));
+        assert!(matches_excluded_app("ChatGPT", &list));
+        assert!(matches_excluded_app("DeepSeek Harness.exe", &list));
+        assert!(matches_excluded_app("Doubao.exe", &list));
+        assert!(!matches_excluded_app("weixin.exe", &list));
+        assert!(!matches_excluded_app("notepad.exe", &list));
+    }
 }

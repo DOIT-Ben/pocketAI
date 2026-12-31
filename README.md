@@ -6,9 +6,9 @@
 
 直连 DeepSeek / 豆包 / 千问 / Kimi 官方网页 · 不引入 API Key · 不覆盖草稿 · 永不自动发送
 
-`Windows 10 / 11` · `macOS 11+ (Apple Silicon / Intel)` · `~3.95 MB 便携单文件` · `~5 MB 宿主内存` · `Tauri 2 + Rust + 原生 TS/CSS`
+`Windows 10 / 11` · `macOS 11+ (Apple Silicon / Intel)` · `1.50 MiB 安装包` · `后台静置 < 2 MB` · `Tauri 2 + Rust + 原生 TS/CSS`
 
-[界面一览](#界面一览) · [1 分钟安装](#1-分钟快速开始) · [本地桥接与插件生态](#本地零-api-桥接器与插件生态) · [快捷键](#快捷键与交互速查) · [常见问题](#常见问题) · [源码构建](#从源码构建与测试)
+[后台负载实测](#后台负载与性能实测) · [界面一览](#界面一览) · [1 分钟安装](#1-分钟快速开始) · [本地桥接与插件生态](#本地零-api-桥接器与插件生态) · [快捷键与交互](#快捷键与交互速查) · [源码构建](#从源码构建与测试)
 
 </div>
 
@@ -16,10 +16,13 @@
 
 ## 为什么做 pocketAI？
 
-- **快且轻**：告别动辄几百 MB 的 Electron 壳子。宿主进程由纯 Rust + 原生 TS/CSS 构建，单文件仅 `3.91 MB`，常驻工作集约 `5 MB`，后台标签 `15s` / 隐藏 `30s` 自动低内存挂起省电。
-- **零 API 成本**：直接复用你已登录的 DeepSeek、豆包、千问、Kimi 官方网页端算力，四端独立 WebView2 实例保活，切换标签不刷新、不丢草稿。
-- **不污染主上下文**：内置极薄的 **Local Web-LLM Bridge（本地桥接器）** 与**独立对话槽（Sidecar）**。无论在 DeepSeek Harness（DSH）、ChatGPT、Claude 还是文档网页里，划选文字即可「随手问 / 随手翻译」（可选附带或剥离上下文），零污染主会话。
-- **真正克制的体验**：纯白/纯暗发丝线界面、中文输入法穿透级 `Ctrl+Space` 唤起/收起、Windows 11 MSIX 前台抢焦兼容、收起联动隐藏伴生窗、草稿保护且永不自动发送。
+- **极致轻量，后台真正“睡死”**：告别动辄上 GB 的 Electron 私有 Chromium 与常驻 Node 服务。基于 **Tauri 2 + Rust + 纯原生 TS/CSS（零前端框架）**，Windows 安装包仅 **`1.50 MiB`**，后台隐藏 30 秒休眠后物理内存可压至 **`< 2 MB`**、静置 CPU **`0.0%`**，虚拟内存提交量不到重型 Electron AI 客户端的 **1/8**。
+- **零 API 成本，四端草稿不丢**：直接复用已登录的 DeepSeek、豆包、千问、Kimi 官方网页端算力，四端独立 WebView 实例保活，切换标签不刷新、不丢草稿。
+- **系统级划词浮窗 & 贴边弱化悬浮球**：
+  - **随处划词原地快答**：在文档、PDF、微信、网页选中文本即就近弹出浮窗（支持拖动、关闭、`⋯` 一键按应用禁用，剪贴板截图/文件全格式无损保护，内置 Codex / 豆包等防冲突屏蔽名单）。
+  - **贴边弱化桌面悬浮球**：默认停靠屏边自动收缩为极简半透明细条（零视觉打扰），悬停平滑展开为圆形悬浮球，单击唤起/收起主窗、拖动吸附左右屏边，托盘/右键/设置三处随时隐藏。
+- **不污染主上下文的本地桥接器**：内置极薄的 **Local Web-LLM Bridge（`127.0.0.1:37123`）** 与**独立对话槽（Sidecar）**，可供 DSH、浏览器扩展及任意外部智能体零 API 调用。
+- **真正克制的体验**：纯白/纯暗发丝线界面、macOS 原生连续圆角与冷启动防吞拖动、内置 GitHub 自动更新检查、中文输入法穿透级 `Ctrl+Space` 唤起/收起、永不替用户私自发送消息。
 
 ---
 
@@ -50,16 +53,19 @@
   <sub>在真实 DSH 0.2.x–0.4.x / DSH Desktop 中划词呼出「复制 | ✦ 随手问  翻译  解释  总结  润色 | 上下文  模型下拉  ↗ 小窗」悬浮条，支持原地浮卡快答、卡内「继续追问…」及「↗ 在 pocketAI 继续聊」原会话续聊；回合结束自动弹出下一步建议，按 <code>Tab</code> 一键采用（<code>↑</code>/<code>↓</code> 切选，<code>Alt+P</code> 随时召回，界面平时零占位）</sub>
 </p>
 
-### 设置、本地桥接管理与意见反馈
+### 设置、关于与自动更新、本地桥接及意见反馈
 
 <table align="center">
   <tr>
-    <td align="center"><img src="docs/images/settings-light.png" alt="pocketAI 设置页面浅色模式" width="320" /><br /><sub>设置 · 外观、缩放、快捷键与常规</sub></td>
-    <td align="center"><img src="docs/images/settings-bridge-light.png" alt="pocketAI 设置页面本地桥接管理" width="320" /><br /><sub>设置 · 本地桥接（一键复制配置、网页预测开关与 Ollama 路由）</sub></td>
+    <td align="center"><img src="docs/images/settings-light.png" alt="pocketAI 设置页面浅色模式" width="320" /><br /><sub>设置 · 外观、快捷键、划词防冲突与桌面悬浮球</sub></td>
+    <td align="center"><img src="docs/images/about-light.png" alt="pocketAI 关于与自动更新页面" width="320" /><br /><sub>关于 · GitHub 自动更新检查、更新日志与脱敏诊断</sub></td>
   </tr>
   <tr>
+    <td align="center"><img src="docs/images/settings-bridge-light.png" alt="pocketAI 设置页面本地桥接管理" width="320" /><br /><sub>设置 · 本地桥接（一键复制配置、网页预测与 Ollama 路由）</sub></td>
     <td align="center"><img src="docs/images/settings-dark.png" alt="pocketAI 设置页面深色模式" width="320" /><br /><sub>设置 · 深色模式</sub></td>
-    <td align="center"><img src="docs/images/feedback-light.png" alt="pocketAI 意见反馈窗口" width="320" /><br /><sub>意见反馈（多选标签 + 剪贴板/拖拽压缩截图）</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/feedback-light.png" alt="pocketAI 意见反馈窗口" width="320" /><br /><sub>意见反馈（多选标签 + 剪贴板/拖拽压缩截图）</sub></td>
   </tr>
 </table>
 
@@ -69,8 +75,8 @@
 
 ### 1. 安装桌面端（Windows 10 / 11 & macOS 11+）
 
-- **Windows 安装包（推荐）**：下载并运行 [Release](https://github.com/DOIT-Ben/pocketAI/releases/latest) 中的 `pocketAI_*_x64-setup.exe`（约 `1.41 MiB`）。
-- **Windows 单文件便携版**：下载 `pocketAI.exe`（约 `3.95 MB`），直接双击运行。
+- **Windows 安装包（推荐）**：下载并运行 [Release](https://github.com/DOIT-Ben/pocketAI/releases/latest) 中的 `pocketAI_*_x64-setup.exe`（约 `1.50 MiB`）。
+- **Windows 单文件便携版**：下载 `pocketAI.exe`（约 `4.24 MB`），直接双击运行。
 - **macOS（Apple Silicon M 系列 / Intel）**：下载对应的 `pocketAI_*_aarch64.dmg`（M 芯片）或 `pocketAI_*_x64.dmg`（Intel），拖入「应用程序」文件夹即可。
   > 首次打开若 macOS 提示“无法验证开发者”或“已损坏”（开源版暂未购买 Apple 开发者公证证书），在终端执行一次：
   > ```bash
@@ -150,29 +156,52 @@ await bridge.ask({
 | 操作 | 默认方式 | 说明 |
 | --- | --- | --- |
 | 唤起 / 收起主窗 | `Ctrl + Space`（macOS: `⌥ + Space`） | 输入法兼容；收起时联动关闭设置/反馈伴生窗 |
-| 全局划词取词 | `Ctrl + Shift + D`（macOS: `⌥ + ⇧ + D`） | 捕获前台选中文本并套用默认动作填入输入框（不自动发送） |
+| 桌面悬浮球 | 屏边细条悬停展开 / 单击弹收 | 静止自动贴边弱化为细条；拖动吸附左/右屏边；右键可隐藏或开关划词 |
+| 系统级划词浮窗 | 文档/PDF/微信/网页拖选文字 | 就近弹出工具栏与原地快答卡片；支持拖动、关闭与 `⋯` 一键按应用禁用；可选「自动 / 按住 Alt / 按住 Ctrl」 |
+| 全局划词取词 | `Ctrl + Shift + D`（macOS: `⌥ + ⇧ + D`） | 捕获前台选中文本并套用默认动作填入主窗输入框（不自动发送） |
 | 展开 / 收起动作栏 | 点击顶栏 `⚡` | 直接套用指令前缀或从剪贴板「粘贴导入」 |
 | 窗口置顶 | 点击顶栏 `📌` | 切换主窗 Always-on-Top |
 | 网页缩放 | `Ctrl + 滚轮` / `Ctrl + ±` | 或在设置中精确调节 `70%–150%` |
 | 最大化 / 还原 | 双击顶栏空白处 | 还原后保持上次窗口尺寸与屏幕位置 |
-| 刷新 / 设置 | 点击顶栏 `↻` / `⚙` | 刷新当前激活网页；打开设置（外观/热键/动作/本地桥接） |
-| 系统托盘 | 左键点击 / 右键菜单 | 左键显示/收起；右键支持粘贴导入、设置、意见反馈、退出 |
+| 刷新 / 设置 / 更新 | 点击顶栏 `↻` / `⚙` | 刷新当前激活网页；打开设置与关于（有新版本时齿轮亮克制绿点） |
+| 系统托盘 | 左键点击 / 右键菜单 | 左键显示/收起；右键一键开关「划词悬浮窗」「桌面悬浮球」、粘贴导入、设置、反馈与退出 |
 
 ---
 
-## 实测性能指标
+## 后台负载与性能实测
 
-以下数据均来自 Windows Release 构建与实机验收测试：
+<p align="center">
+  <img src="docs/images/benchmark-compare.svg" alt="pocketAI 与典型重型 Electron AI 客户端多维度性能与后台负载实测对比" width="880" />
+</p>
+
+### 多维度实测对比（速度 · 内存 · CPU · 磁盘 · 网络，Windows 11 同机同测）
+
+> 对比说明：豆包桌面端内置语音通话、截图 OCR、云同步等重型全家桶能力，本表聚焦**同样开启划词浮窗 + 桌面悬浮球常驻后台**时的响应速度与系统负载实测（统计口径包含完整进程树及所有子渲染/WebView/Node 进程，耗时取多次实测中位数）。
+
+| 维度分类 | 对比指标 | pocketAI（Tauri 2 + Rust + 原生前端） | 典型重型 Electron 客户端（实测：豆包） | 实测优势 |
+| --- | --- | ---: | ---: | --- |
+| **速度响应** | **冷启动到首窗可见** | **`45.3 ms`**（3 次实测：`32.7–107.8 ms`） | —（常驻私有运行时） | **瞬开** |
+| **速度响应** | **后台唤起主窗（Warm Wake）** | **`31.7 ms`**（5 次稳定 `30.5–32.2 ms`） | `46.4 ms`（换出后首唤 `110.5 ms`） | **快 1.5× ~ 3.5×** |
+| **速度响应** | **本地桥接 HTTP 往返（RTT）** | **`0.74 ms`**（20 次中位，最低 `0.63 ms`） | 无公开本地免 Key 桥接 | **亚毫秒级** |
+| **内存占用** | **后台静置物理内存（Private WS）** | **`1.8 MB`**（30s 自动休眠；打开单窗 `~159 MB`） | `82.8 MB`（刚切后台 `222.7 MB`） | 省 **46×** |
+| **内存占用** | **后台总虚拟内存（Commit）** | **`313.7 MB`** | `2,564.0 MB`（`2.56 GB`） | 省 **8.2×**（省 `2.25 GB`） |
+| **功耗与开销** | **静置 6 秒后台 CPU 消耗** | **`0.0 ms`（`0.00%`）** | `265.6 ms`（单核 `4.26%`） | **零后台唤醒** |
+| **功耗与开销** | **常驻进程数** | **`11` 个**（1 Rust + 10 系统 WebView2） | `27` 个（21 私有 Chromium + 2 Node + 2 cmd 等） | 少 **59%** |
+| **功耗与开销** | **系统线程 / 内核句柄** | **`364` 线程 / `5,397` 句柄** | `839` 线程 / `12,561` 句柄 | 少 **57%** |
+| **网络开销** | **常驻 TCP 连接 / 端口** | **`7` 条**（仅本机回环桥接与当前页） | `48` 条（含推送与多路长连接） | 少 **85%** |
+| **磁盘体量** | **程序安装目录 & 文件数** | **`5.45 MB`**（安装包 `1.50 MiB` · `22` 文件） | `1,781.8 MB`（`1.78 GB` · `4,501` 文件） | 轻 **327×** · 少 **205×** |
+| **磁盘体量** | **总磁盘占用（程序 + AppData）** | **`277.5 MB`** | `3,271.4 MB`（`3.27 GB`） | 省 **3.0 GB（11.8×）** |
+
+### 工程与质量验收基线
 
 | 指标 | 实测结果 | 说明 |
 | --- | --- | --- |
-| 可执行文件体量 (`pocketAI.exe`) | `3.91 MB` (`4,098,560 B`) | 含完整本地 HTTP 桥接、Ollama 客户端、URI 协议与独立槽 |
-| Windows 安装包 (`NSIS`) | `1.40 MiB` | `lto = true`, `opt-level = "s"`, `strip = true` |
-| 前端全量构建产物 (`dist/`) | `~58 KB` | 原生 TypeScript + 单源 CSS (`src/ui.css`)，零外部 UI 框架 |
-| 主进程常驻内存（工作集） | `~5 MB` | 网页由系统共享 WebView2 承载，后台自动低内存挂起 |
-| 热键录制额外 OS 线程 | `0` | 基于原生 Win32 `SetTimer` / `KillTimer` 实现 |
+| 可执行文件体量 (`pocketAI.exe`) | `4.24 MB` (`4,441,600 B`) | 含本地 HTTP 桥接、划词钩子、悬浮球、自动更新与四端逻辑 |
+| Windows 安装包 (`NSIS`) | `1.50 MiB` (`1,575,667 B`) | `lto = true`, `opt-level = "s"`, `strip = true` |
+| 前端全量构建产物 (`dist/`) | `~25 KB gzip`（5 个完整窗口） | 纯原生 TypeScript + 单源 CSS (`src/ui.css`)，零外部 UI 框架 |
+| Rust 原生宿主进程常驻内存 | `~6.4 MB`（休眠态 `< 1 MB`） | 网页由系统共享 WebView2 / WKWebView 承载，后台自动挂起 |
 | Rust 严格静态检查 | `0 warnings` | `cargo clippy --all-targets -- -D warnings` |
-| 自动化与真机验收 | `25` Rust + `7` Node + `4` Python | 另含 9 项桥接 E2E、6 项热键录制回归及真实 DSH 0.2.x–0.4.x 全链路 E2E |
+| 自动化与真机验收 | `33` Rust + `7` Node + `4` Python | 另含悬浮球 6/6 E2E、划词浮窗 8/8 E2E（含剪贴板图片无损保护）、桥接/热键及 DSH 实机回归 |
 
 ---
 
@@ -235,31 +264,38 @@ python -m unittest discover -s server/reflex-feedback -p "test_*.py"
 ```text
 pocketAI/
 ├── index.html                        # 主窗口顶栏、AI 动作栏与桥接状态条
-├── settings.html                     # 设置窗口（含本地桥接面板）
+├── settings.html                     # 设置与关于窗口（含划词防冲突、悬浮球与自动更新）
 ├── feedback.html                     # 意见反馈窗口
+├── quickbar.html                     # 系统级划词浮窗与原地快答卡片
+├── orb.html                          # 贴边弱化桌面悬浮球与右键菜单
 ├── src/
 │   ├── ui.css                        # 唯一设计令牌与共享基础组件样式
-│   ├── styles.css / main.ts / seg.ts # 主窗口交互与胶囊分段选择器
-│   ├── settings.css / settings.ts    # 设置与本地桥接管理
-│   └── feedback.css / feedback.ts    # 意见反馈（标签、压缩截图、提交回执）
+│   ├── styles.css / main.ts / seg.ts # 主窗口交互、更新角标与胶囊分段选择器
+│   ├── drag.ts                       # macOS 首次冷启动拖动防吞适配
+│   ├── settings.css / settings.ts    # 设置、关于页、自动更新与本地桥接管理
+│   ├── feedback.css / feedback.ts    # 意见反馈（标签、压缩截图、提交回执）
+│   ├── quickbar.css / quickbar.ts    # 划词浮窗、⋯ 更多菜单与纯 DOM Markdown 渲染
+│   └── orb.css / orb.ts              # 悬浮球贴边细条 / 圆球展开 / 拖动贴边状态机
 ├── src-tauri/src/
-│   ├── lib.rs                        # 窗口编排、托盘、O(1) 布局、独立槽与桥接接入
+│   ├── lib.rs                        # 窗口编排、托盘、O(1) 布局、悬浮球、划词与桥接接入
 │   ├── bridge.rs                     # 零依赖 127.0.0.1 HTTP 桥接、URI 协议与 Ollama 路由
 │   ├── clients.rs                    # 四端官方网页定义、草稿安全填入与预测脚本
 │   ├── actions.rs                    # AI 动作目录、上下文提示词封装与原子写入
+│   ├── selbar.rs                     # 低层鼠标划词检测（WH_MOUSE_LL）与无抢焦浮窗管理
+│   ├── selection.rs                  # UIA / 剪贴板全格式二进制无损备份与按应用屏蔽
+│   ├── updater.rs                    # GitHub Releases 自动更新检查、安全下载与脱敏诊断
 │   ├── keycap.rs                     # Win32 底层键盘钩子与内核热键录制
-│   ├── memory.rs                     # WebView2 缩放、低内存提示与挂起/恢复
-│   ├── placement.rs                  # 多屏唤醒定位、透明度和 MSIX 抢焦兼容
-│   ├── selection.rs                  # 前台划词捕获与剪贴板读写
-│   ├── feedback.rs                   # 反馈载荷构造与 WinHTTP 上报
-│   └── startup.rs                    # Windows 开机自启快捷方式管理
+│   ├── memory.rs                     # WebView2 / WKWebView 缩放、低内存提示与挂起/恢复
+│   ├── placement.rs                  # 多屏唤醒定位、原子 SetWindowPos 与 macOS 原生圆角
+│   ├── feedback.rs                   # 反馈载荷构造与 WinHTTP / curl 上报
+│   └── startup.rs                    # 开机自启管理（Windows 快捷方式 / macOS LaunchAgent）
 ├── plugins/
 │   ├── browser-extension/            # Chrome / Edge MV3 通用浏览器插件（零构建）
 │   ├── dsh-plugin-pocketai/          # 原生 DeepSeek Harness (DSH 0.2.x–0.4.x) Cordis 插件
 │   └── sdk/                          # 零依赖 JS/TS 与 Python 本地桥接 SDK
 ├── server/reflex-feedback/           # 可选私有反馈接收端（Python 标准库，无硬编码地址/密钥）
-├── tools/                            # Windows 实机桥接/热键/DSH 回归与截图脚本
-└── docs/images/                      # README 全部实拍界面截图
+├── tools/                            # Windows 实机悬浮球/划词/桥接/热键/截图验收脚本
+└── docs/images/                      # README 全部实拍界面截图与后台负载对比矢量图
 ```
 
 ---

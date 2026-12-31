@@ -78,6 +78,12 @@ try {
   "settings hwnd $h2"
   if ($h2 -ne [IntPtr]::Zero) { [P]::Save($h2, "$s\settings-$Tag.png") }
 
+  Start-Process $ExePath -ArgumentList "--settings-about"
+  Start-Sleep 2
+  $h2b = [P]::FindTitle([uint32]$proc.Id, "pocketAI 设置")
+  "about hwnd $h2b"
+  if ($h2b -ne [IntPtr]::Zero) { [P]::Save($h2b, "$s\about-$Tag.png") }
+
   Start-Process $ExePath -ArgumentList "--feedback"
   Start-Sleep 3
   $h3 = [P]::FindTitle([uint32]$proc.Id, "pocketAI 反馈")

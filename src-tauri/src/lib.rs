@@ -23,8 +23,10 @@ mod feedback;
 mod keycap;
 mod memory;
 mod placement;
+mod selbar;
 mod selection;
 mod startup;
+mod updater;
 
 #[cfg(windows)]
 const TITLEBAR_H: f64 = 44.0;
@@ -39,6 +41,14 @@ const WIN_W: f64 = 440.0;
 const WIN_H: f64 = 720.0;
 const READING_W: f64 = 760.0;
 const READING_H: f64 = 780.0;
+const QUICKBAR_PILL_W: f64 = 562.0;
+const QUICKBAR_PILL_H: f64 = 60.0;
+const ORB_DOCKED_W: f64 = 16.0;
+const ORB_DOCKED_H: f64 = 64.0;
+const ORB_EXPANDED_W: f64 = 64.0;
+const ORB_EXPANDED_H: f64 = 64.0;
+const ORB_MENU_W: f64 = 240.0;
+const ORB_MENU_H: f64 = 180.0;
 const HIDE_SUSPEND_DELAY_SECS: u64 = 30;
 const SWITCH_SUSPEND_DELAY_SECS: u64 = 15;
 
@@ -48,6 +58,8 @@ static PROGRAMMATIC_RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 static VISIBILITY_GEN: AtomicU64 = AtomicU64::new(0);
 static BOUNDS_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
 static FOCUS_GEN: AtomicU64 = AtomicU64::new(0);
+static QUICKBAR_PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
+static ORB_DRAGGING: AtomicBool = AtomicBool::new(false);
 static SETTINGS_IO_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -88,6 +100,94 @@ fn encode_layout_key(x: f64, y: f64, w: f64, h: f64) -> LayoutKey {
 
 // ---------------------------------------------------------------- settings
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_orb_side() -> String {
+    "right".into()
+}
+
+fn default_orb_y_ratio() -> f64 {
+    0.62
+}
+
+fn default_excluded_apps() -> Vec<String> {
+    [
+        "deepseek harness.exe",
+        "chatgpt.exe",
+        "codex.exe",
+        "doubao.exe",
+        "yuanbao.exe",
+        "kimi.exe",
+        "cherry studio.exe",
+        "antigravity.exe",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+fn normalize_excluded_app(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(clean.to_ascii_lowercase())
+}
+
+fn quickbar_tray_label(enabled: bool) -> &'static str {
+    if enabled {
+        "划词悬浮窗：已开启"
+    } else {
+        "划词悬浮窗：已关闭"
+    }
+}
+
+fn orb_tray_label(enabled: bool) -> &'static str {
+    if enabled {
+        "桌面悬浮球：已显示"
+    } else {
+        "桌面悬浮球：已隐藏"
+    }
+}
+
+fn compute_orb_rect(
+    work: placement::WorkArea,
+    side: &str,
+    y_ratio: f64,
+    width: u32,
+    height: u32,
+) -> placement::SavedBounds {
+    let w = width.clamp(1, work.width());
+    let h = height.clamp(1, work.height());
+    let x = if side == "left" {
+        work.left
+    } else {
+        (work.right - w as i32).max(work.left)
+    };
+    let margin_y = 24i32.min(((work.height() as i32 - h as i32) / 2).max(0));
+    let min_y = work.top + margin_y;
+    let max_y = (work.bottom - h as i32 - margin_y).max(min_y);
+    let center_y =
+        work.top + ((work.height() as f64) * y_ratio.clamp(0.06, 0.94)).round() as i32;
+    let y = (center_y - (h as i32) / 2).clamp(min_y, max_y);
+    placement::SavedBounds {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Settings {
@@ -101,9 +201,22 @@ struct Settings {
     zoom_percent: u32,           // 70..=150
     window_mode: String,         // custom | compact | reading
     opacity_percent: u8,         // 100 | 85 | 70
-    hide_to_tray: bool,          // true: hide to tray, false: minimize to taskbar
-    suspend_in_background: bool, // true: lower memory & suspend when hidden/inactive
-    feedback_contact: String,    // remembered optional feedback contact
+    hide_to_tray: bool,            // true: hide to tray, false: minimize to taskbar
+    suspend_in_background: bool,   // true: lower memory & suspend when hidden/inactive
+    #[serde(default = "default_true")]
+    floating_orb_enabled: bool,    // true: show edge-docking desktop floating orb
+    #[serde(default = "default_orb_side")]
+    floating_orb_side: String,     // left | right
+    #[serde(default = "default_orb_y_ratio")]
+    floating_orb_y_ratio: f64,     // 0.06..=0.94 vertical ratio on docked monitor
+    #[serde(default = "default_true")]
+    selection_popup_enabled: bool, // true: show near-cursor toolbar on mouse selection
+    selection_popup_mode: String,  // auto | alt | ctrl
+    #[serde(default = "default_excluded_apps")]
+    selection_excluded_apps: Vec<String>,
+    #[serde(default = "default_true")]
+    auto_check_updates: bool,      // true: silently check GitHub releases on startup
+    feedback_contact: String,      // remembered optional feedback contact
     bounds: Option<placement::SavedBounds>,
 }
 
@@ -127,6 +240,13 @@ impl Default for Settings {
             opacity_percent: 100,
             hide_to_tray: true,
             suspend_in_background: true,
+            floating_orb_enabled: true,
+            floating_orb_side: default_orb_side(),
+            floating_orb_y_ratio: default_orb_y_ratio(),
+            selection_popup_enabled: true,
+            selection_popup_mode: "auto".into(),
+            selection_excluded_apps: default_excluded_apps(),
+            auto_check_updates: true,
             feedback_contact: String::new(),
             bounds: None,
         }
@@ -176,15 +296,51 @@ struct SelectionUiPayload {
     actions: Option<Vec<actions::ActionDef>>,
 }
 
+#[derive(Serialize, Clone)]
+struct QuickbarShowPayload {
+    text: String,
+    client: String,
+    theme: String,
+    source_app: Option<String>,
+    actions: Vec<actions::ActionDef>,
+}
+
+#[derive(Default)]
+struct QuickbarState {
+    anchor: Option<selbar::SelectionAnchor>,
+    visible: bool,
+    card_open: bool,
+    pinned: bool,
+    user_moved: bool,
+    last_programmatic_pos: Option<(i32, i32)>,
+    selected_text: String,
+    client: String,
+    source_app: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+struct OrbInitPayload {
+    side: String,
+    theme: String,
+    main_open: bool,
+    selection_popup_enabled: bool,
+}
+
 struct AppState {
     settings: Mutex<Settings>,
     actions: Mutex<actions::ActionCatalog>,
     selection: Mutex<SelectionState>,
+    quickbar: Mutex<QuickbarState>,
+    quickbar_create_lock: tokio::sync::Mutex<()>,
+    orb_create_lock: tokio::sync::Mutex<()>,
     runtime: Mutex<RuntimeCache>,
     bridge: Arc<bridge::BridgeShared>,
     hotkey_paused: AtomicBool,
     startup_hotkey_error: Mutex<Option<String>>,
     startup_capture_error: Mutex<Option<String>>,
+    latest_update: Mutex<Option<updater::UpdateCheckResult>>,
+    tray_quickbar_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    tray_orb_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
 fn config_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -206,10 +362,22 @@ fn actions_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn load_settings_from_path(path: &Path) -> Settings {
-    fs::read_to_string(path)
+    let mut s: Settings = fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if !matches!(s.selection_popup_mode.as_str(), "auto" | "alt" | "ctrl") {
+        s.selection_popup_mode = "auto".into();
+    }
+    if s.floating_orb_side != "left" {
+        s.floating_orb_side = "right".into();
+    }
+    if !s.floating_orb_y_ratio.is_finite() {
+        s.floating_orb_y_ratio = default_orb_y_ratio();
+    } else {
+        s.floating_orb_y_ratio = s.floating_orb_y_ratio.clamp(0.06, 0.94);
+    }
+    s
 }
 
 fn load_settings(app: &AppHandle) -> Settings {
@@ -260,11 +428,10 @@ fn unregister_all_hotkeys(app: &AppHandle) {
         (s.hotkey.clone(), s.capture_hotkey.clone())
     };
     let gs = app.global_shortcut();
-    if let Ok(sc) = toggle.parse::<Shortcut>() {
-        let _ = gs.unregister(sc);
-    }
-    if let Ok(sc) = capture.parse::<Shortcut>() {
-        let _ = gs.unregister(sc);
+    for raw in [toggle, capture] {
+        if let Ok(sc) = raw.parse::<Shortcut>() {
+            let _ = gs.unregister(sc);
+        }
     }
 }
 
@@ -596,7 +763,8 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
         let created = window
             .add_child(
                 WebviewBuilder::new(&label, WebviewUrl::External(url))
-                    .zoom_hotkeys_enabled(true),
+                    .zoom_hotkeys_enabled(true)
+                    .accept_first_mouse(true),
                 LogicalPosition::new(inset, top_h),
                 LogicalSize::new(inner_w, site_h),
             )
@@ -751,7 +919,8 @@ fn show_sidecar(
         let created = window
             .add_child(
                 WebviewBuilder::new(&label, WebviewUrl::External(url))
-                    .zoom_hotkeys_enabled(true),
+                    .zoom_hotkeys_enabled(true)
+                    .accept_first_mouse(true),
                 LogicalPosition::new(inset, top_h),
                 LogicalSize::new(inner_w, site_h),
             )
@@ -954,22 +1123,45 @@ async fn apply_selection_action_inner(app: AppHandle, expected_version: u64) {
         client_id,
     ) = {
         let state = app.state::<AppState>();
-        let sel = lock(&state.selection);
-        if sel.version != expected_version {
-            return;
-        }
-        let action_def = lock(&state.actions).find(&sel.action_id);
+        let (
+            selected_text,
+            context_text,
+            include_context,
+            custom_instruction,
+            custom_action_name,
+            sidecar_mode,
+            action_id,
+            prev_owned,
+            prev_prefix,
+        ) = {
+            let sel = lock(&state.selection);
+            if sel.version != expected_version {
+                return;
+            }
+            (
+                sel.selected_text.clone(),
+                sel.context_text.clone(),
+                sel.include_context,
+                sel.custom_instruction.clone(),
+                sel.custom_action_name.clone(),
+                sel.sidecar_mode,
+                sel.action_id.clone(),
+                sel.last_owned_prompt.clone(),
+                sel.last_prefix_instruction.clone(),
+            )
+        };
+        let action_def = lock(&state.actions).find(&action_id);
         let client_id = lock(&state.settings).client.clone();
         (
-            sel.selected_text.clone(),
-            sel.context_text.clone(),
-            sel.include_context,
-            sel.custom_instruction.clone(),
-            sel.custom_action_name.clone(),
-            sel.sidecar_mode,
+            selected_text,
+            context_text,
+            include_context,
+            custom_instruction,
+            custom_action_name,
+            sidecar_mode,
             action_def,
-            sel.last_owned_prompt.clone(),
-            sel.last_prefix_instruction.clone(),
+            prev_owned,
+            prev_prefix,
             client_id,
         )
     };
@@ -1168,10 +1360,12 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
             let _ = v.show();
         }
         placement::position_for_wake(app, &w, target_monitor);
+        placement::configure_macos_window(&w);
         let _ = w.show();
         let _ = w.unminimize();
         placement::force_foreground(&w);
         layout(app, &w);
+        let _ = app.emit_to("orb", "orb-main-state", true);
         schedule_focus_composer(app, active);
     }
 }
@@ -1207,12 +1401,20 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
     let fresh_sidecar = req.session_mode == "new";
     let include_context = req.include_context && req.context.is_some();
 
-    let version = {
+    let snap_to_save = {
         let mut s = lock(&state.settings);
         if s.client != target_client_id {
             s.client = target_client_id.clone();
-            save_settings(&app, &s);
+            Some(s.clone())
+        } else {
+            None
         }
+    };
+    if let Some(snap) = snap_to_save {
+        save_settings(&app, &snap);
+    }
+
+    let version = {
         let mut sel = lock(&state.selection);
         sel.version += 1;
         sel.selected_text = if open_url.is_some() || req.text.is_empty() {
@@ -1615,6 +1817,380 @@ impl bridge::BridgeHandler for TauriBridgeHandler {
     }
 }
 
+fn webview_window_hwnd(window: &tauri::WebviewWindow) -> isize {
+    #[cfg(windows)]
+    {
+        window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
+    }
+}
+
+async fn ensure_quickbar_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
+    if let Some(w) = app.get_webview_window("quickbar") {
+        return Ok(w);
+    }
+    let state = app.state::<AppState>();
+    let _guard = state.quickbar_create_lock.lock().await;
+    if let Some(w) = app.get_webview_window("quickbar") {
+        return Ok(w);
+    }
+    let theme_mode = lock(&state.settings).theme.clone();
+    let w = WebviewWindowBuilder::new(app, "quickbar", WebviewUrl::App("quickbar.html".into()))
+        .title("pocketAI 划词")
+        .inner_size(QUICKBAR_PILL_W, QUICKBAR_PILL_H)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = w.set_theme(theme_of(&theme_mode));
+    let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
+    selbar::sync_overlay_state(webview_window_hwnd(&w), false, false, false);
+    let app_moved = app.clone();
+    w.on_window_event(move |ev| {
+        if let WindowEvent::Moved(pos) = ev {
+            if QUICKBAR_PROGRAMMATIC_MOVE.load(Ordering::SeqCst) {
+                return;
+            }
+            let state = app_moved.state::<AppState>();
+            let mut qb = lock(&state.quickbar);
+            if qb.visible && qb.last_programmatic_pos != Some((pos.x, pos.y)) {
+                qb.user_moved = true;
+            }
+        }
+    });
+    Ok(w)
+}
+
+fn work_area_and_scale_for_anchor(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    anchor: selbar::SelectionAnchor,
+) -> (placement::WorkArea, f64) {
+    let scale = app
+        .monitor_from_point(anchor.cursor_x as f64, anchor.cursor_y as f64)
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or_else(|| window.scale_factor().unwrap_or(1.0));
+    let work = placement::cursor_monitor(app)
+        .map(|m| m.work)
+        .unwrap_or(placement::WorkArea {
+            left: 0,
+            top: 0,
+            right: (1920.0 * scale) as i32,
+            bottom: (1040.0 * scale) as i32,
+        });
+    (work, scale)
+}
+
+fn apply_quickbar_bounds(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    bounds: placement::SavedBounds,
+) {
+    struct FlagGuard(&'static AtomicBool);
+    impl Drop for FlagGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    QUICKBAR_PROGRAMMATIC_MOVE.store(true, Ordering::SeqCst);
+    let _guard = FlagGuard(&QUICKBAR_PROGRAMMATIC_MOVE);
+    {
+        let state = app.state::<AppState>();
+        lock(&state.quickbar).last_programmatic_pos = Some((bounds.x, bounds.y));
+    }
+    placement::apply_webview_bounds_atomic(window, bounds);
+}
+
+async fn present_quickbar(
+    app: AppHandle,
+    text: String,
+    anchor: selbar::SelectionAnchor,
+    source_app: Option<String>,
+    expected_seq: Option<u64>,
+) {
+    let state = app.state::<AppState>();
+    let (client, theme) = {
+        let s = lock(&state.settings);
+        if !s.selection_popup_enabled {
+            return;
+        }
+        (s.client.clone(), s.theme.clone())
+    };
+    {
+        let mut qb = lock(&state.quickbar);
+        qb.anchor = Some(anchor);
+        qb.visible = true;
+        qb.card_open = false;
+        qb.pinned = false;
+        qb.user_moved = false;
+        qb.selected_text = text.clone();
+        qb.client = client.clone();
+        qb.source_app = source_app.clone();
+    }
+    let Ok(w) = ensure_quickbar_window(&app).await else {
+        return;
+    };
+    if let Some(seq) = expected_seq
+        && selbar::current_gen() != seq
+    {
+        return;
+    }
+    let (work, scale) = work_area_and_scale_for_anchor(&app, &w, anchor);
+    let phys_w = (QUICKBAR_PILL_W * scale).round().max(1.0) as u32;
+    let phys_h = (QUICKBAR_PILL_H * scale).round().max(1.0) as u32;
+    let rect = selbar::compute_popup_rect(anchor, phys_w, phys_h, work, true);
+    let actions_list = lock(&state.actions).list();
+    let payload = QuickbarShowPayload {
+        text,
+        client,
+        theme,
+        source_app,
+        actions: actions_list,
+    };
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(seq) = expected_seq
+            && selbar::current_gen() != seq
+        {
+            return;
+        }
+        if let Some(win) = app_ui.get_webview_window("quickbar") {
+            apply_quickbar_bounds(&app_ui, &win, rect);
+            let _ = app_ui.emit_to("quickbar", "quickbar-show", &payload);
+            selbar::show_no_activate(&win);
+            selbar::sync_overlay_state(webview_window_hwnd(&win), true, false, false);
+        }
+    });
+}
+
+fn main_is_open(app: &AppHandle) -> bool {
+    app.get_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
+fn orb_monitor_work_and_scale(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+) -> (placement::WorkArea, f64) {
+    if let Ok(Some(m)) = window.current_monitor() {
+        let wa = m.work_area();
+        return (
+            placement::WorkArea {
+                left: wa.position.x,
+                top: wa.position.y,
+                right: wa.position.x + wa.size.width as i32,
+                bottom: wa.position.y + wa.size.height as i32,
+            },
+            m.scale_factor(),
+        );
+    }
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let wa = m.work_area();
+        return (
+            placement::WorkArea {
+                left: wa.position.x,
+                top: wa.position.y,
+                right: wa.position.x + wa.size.width as i32,
+                bottom: wa.position.y + wa.size.height as i32,
+            },
+            m.scale_factor(),
+        );
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let work = placement::cursor_monitor(app)
+        .map(|m| m.work)
+        .unwrap_or(placement::WorkArea {
+            left: 0,
+            top: 0,
+            right: (1920.0 * scale) as i32,
+            bottom: (1040.0 * scale) as i32,
+        });
+    (work, scale)
+}
+
+fn apply_orb_mode_bounds(app: &AppHandle, window: &tauri::WebviewWindow, mode: &str) {
+    let (side, y_ratio) = {
+        let state = app.state::<AppState>();
+        let s = lock(&state.settings);
+        (s.floating_orb_side.clone(), s.floating_orb_y_ratio)
+    };
+    let (lw, lh) = match mode {
+        "expanded" => (ORB_EXPANDED_W, ORB_EXPANDED_H),
+        "menu" => (ORB_MENU_W, ORB_MENU_H),
+        _ => (ORB_DOCKED_W, ORB_DOCKED_H),
+    };
+    let (work, scale) = orb_monitor_work_and_scale(app, window);
+    let phys_w = (lw * scale).round().max(1.0) as u32;
+    let phys_h = (lh * scale).round().max(1.0) as u32;
+    let rect = compute_orb_rect(work, &side, y_ratio, phys_w, phys_h);
+    placement::apply_webview_bounds_atomic(window, rect);
+}
+
+async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
+    if let Some(w) = app.get_webview_window("orb") {
+        return Ok(w);
+    }
+    let state = app.state::<AppState>();
+    let _guard = state.orb_create_lock.lock().await;
+    if let Some(w) = app.get_webview_window("orb") {
+        return Ok(w);
+    }
+    let theme_mode = lock(&state.settings).theme.clone();
+    let w = WebviewWindowBuilder::new(app, "orb", WebviewUrl::App("orb.html".into()))
+        .title("pocketAI 悬浮球")
+        .inner_size(ORB_DOCKED_W, ORB_DOCKED_H)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = w.set_theme(theme_of(&theme_mode));
+    let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
+    let _ = w.set_visible_on_all_workspaces(true);
+    selbar::sync_orb_state(webview_window_hwnd(&w), false);
+    let app_close = app.clone();
+    w.on_window_event(move |ev| {
+        if let WindowEvent::CloseRequested { api, .. } = ev {
+            api.prevent_close();
+            let side = lock(&app_close.state::<AppState>().settings)
+                .floating_orb_side
+                .clone();
+            if let Some(win) = app_close.get_webview_window("orb") {
+                selbar::set_activatable(&win, false);
+                apply_orb_mode_bounds(&app_close, &win, "docked");
+            }
+            let _ = app_close.emit_to("orb", "orb-reset", json!({ "side": side }));
+        }
+    });
+    Ok(w)
+}
+
+async fn show_floating_orb(app: AppHandle) {
+    let Ok(w) = ensure_orb_window(&app).await else {
+        return;
+    };
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (enabled, side) = {
+            let state = app_ui.state::<AppState>();
+            let s = lock(&state.settings);
+            (s.floating_orb_enabled, s.floating_orb_side.clone())
+        };
+        if !enabled {
+            return;
+        }
+        apply_orb_mode_bounds(&app_ui, &w, "docked");
+        selbar::show_no_activate(&w);
+        selbar::sync_orb_state(webview_window_hwnd(&w), true);
+        let _ = app_ui.emit_to("orb", "orb-reset", json!({ "side": side }));
+        let _ = app_ui.emit_to("orb", "orb-main-state", main_is_open(&app_ui));
+    });
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn snap_orb_to_edge(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("orb") else {
+        ORB_DRAGGING.store(false, Ordering::SeqCst);
+        return;
+    };
+    let (work, scale) = orb_monitor_work_and_scale(app, &w);
+    let (new_side, new_y_ratio) = if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.outer_size()) {
+        let cx = pos.x + (sz.width as i32) / 2;
+        let cy = pos.y + (sz.height as i32) / 2;
+        let side = if cx < (work.left + work.right) / 2 {
+            "left"
+        } else {
+            "right"
+        };
+        let ratio = ((cy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
+        (side.to_string(), ratio)
+    } else {
+        let state = app.state::<AppState>();
+        let s = lock(&state.settings);
+        (s.floating_orb_side.clone(), s.floating_orb_y_ratio)
+    };
+    let snap = {
+        let state = app.state::<AppState>();
+        let mut s = lock(&state.settings);
+        s.floating_orb_side = new_side.clone();
+        s.floating_orb_y_ratio = new_y_ratio;
+        s.clone()
+    };
+    save_settings(app, &snap);
+
+    let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
+    let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
+    let rect = compute_orb_rect(work, &new_side, new_y_ratio, phys_w, phys_h);
+    placement::apply_webview_bounds_atomic(&w, rect);
+    selbar::set_activatable(&w, false);
+    ORB_DRAGGING.store(false, Ordering::SeqCst);
+    let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": new_side }));
+}
+
+fn sync_floating_orb_runtime(app: &AppHandle, enabled: bool) {
+    let state = app.state::<AppState>();
+    if let Some(item) = lock(&state.tray_orb_item).as_ref() {
+        let _ = item.set_text(orb_tray_label(enabled));
+    }
+    let _ = app.emit_to("settings", "floating-orb-changed", enabled);
+    if enabled {
+        let app_show = app.clone();
+        tauri::async_runtime::spawn(async move {
+            show_floating_orb(app_show).await;
+        });
+    } else if let Some(w) = app.get_webview_window("orb") {
+        let app_ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(win) = app_ui.get_webview_window("orb") {
+                selbar::hide_overlay(&win);
+                selbar::sync_orb_state(webview_window_hwnd(&win), false);
+            }
+        });
+        let _ = w;
+    } else {
+        selbar::sync_orb_state(0, false);
+    }
+}
+
+fn hide_quickbar(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    {
+        let mut qb = lock(&state.quickbar);
+        qb.visible = false;
+        qb.card_open = false;
+        qb.pinned = false;
+        qb.user_moved = false;
+    }
+    if let Some(w) = app.get_webview_window("quickbar") {
+        let _ = app.emit_to("quickbar", "quickbar-hidden", ());
+        selbar::hide_overlay(&w);
+        selbar::sync_overlay_state(webview_window_hwnd(&w), false, false, false);
+    } else {
+        selbar::sync_overlay_state(0, false, false, false);
+    }
+}
+
 fn dismiss_companion_windows(app: &AppHandle) {
     if let Some(sw) = app.get_webview_window("settings") {
         #[cfg(windows)]
@@ -1624,6 +2200,14 @@ fn dismiss_companion_windows(app: &AppHandle) {
     }
     if let Some(fw) = app.get_webview_window("feedback") {
         let _ = fw.hide();
+    }
+    let should_hide_qb = {
+        let state = app.state::<AppState>();
+        let qb = lock(&state.quickbar);
+        qb.visible && !qb.pinned
+    };
+    if should_hide_qb {
+        hide_quickbar(app);
     }
 }
 
@@ -1659,6 +2243,7 @@ fn hide_main(app: &AppHandle) {
         } else {
             let _ = w.minimize();
         }
+        let _ = app.emit_to("orb", "orb-main-state", false);
         schedule_hide_suspend(app);
     }
 }
@@ -1708,19 +2293,30 @@ fn open_settings(app: &AppHandle, focus_section: Option<String>) {
             Some(sec) if !sec.is_empty() => format!("settings.html#{sec}"),
             _ => "settings.html".to_string(),
         };
-        if let Ok(w) = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(url.into()))
+        let mut builder = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(url.into()))
             .title("pocketAI 设置")
-            .inner_size(476.0, 640.0)
-            .min_inner_size(440.0, 480.0)
+            .inner_size(540.0, 680.0)
+            .min_inner_size(480.0, 520.0)
             .resizable(true)
             .maximizable(false)
             .minimizable(false)
-            .decorations(false)
             .shadow(true)
             .always_on_top(true)
-            .center()
-            .build()
+            .accept_first_mouse(true)
+            .center();
+        #[cfg(target_os = "macos")]
         {
+            builder = builder
+                .decorations(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            builder = builder.decorations(false);
+        }
+        if let Ok(w) = builder.build() {
+            placement::configure_macos_webview_window(&w);
             let _ = w.set_theme(theme);
             let app_on_destroy = app.clone();
             w.on_window_event(move |ev| {
@@ -1744,7 +2340,7 @@ fn open_feedback(app: &AppHandle) {
         }
         let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
         let theme = theme_of(&theme_mode);
-        if let Ok(w) = WebviewWindowBuilder::new(
+        let mut builder = WebviewWindowBuilder::new(
             &app,
             "feedback",
             WebviewUrl::App("feedback.html".into()),
@@ -1755,12 +2351,23 @@ fn open_feedback(app: &AppHandle) {
         .resizable(true)
         .maximizable(false)
         .minimizable(false)
-        .decorations(false)
         .shadow(true)
         .always_on_top(true)
-        .center()
-        .build()
+        .accept_first_mouse(true)
+        .center();
+        #[cfg(target_os = "macos")]
         {
+            builder = builder
+                .decorations(true)
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            builder = builder.decorations(false);
+        }
+        if let Ok(w) = builder.build() {
+            placement::configure_macos_webview_window(&w);
             let _ = w.set_theme(theme);
         }
     });
@@ -1816,6 +2423,8 @@ fn set_theme_mode(app: AppHandle, state: State<AppState>, mode: String) {
     let _ = app.emit_to("ui", "theme-changed", &mode);
     let _ = app.emit_to("settings", "theme-changed", &mode);
     let _ = app.emit_to("feedback", "theme-changed", &mode);
+    let _ = app.emit_to("quickbar", "theme-changed", &mode);
+    let _ = app.emit_to("orb", "theme-changed", &mode);
     let mut s = state.settings.lock().unwrap();
     s.theme = mode;
     save_settings(&app, &s);
@@ -1953,6 +2562,478 @@ fn set_focus_on_open(app: AppHandle, state: State<AppState>, enabled: bool) {
     save_settings(&app, &s);
 }
 
+fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) {
+    let mode = selbar::TriggerMode::parse(mode_str);
+    selbar::configure(enabled, mode);
+    if !enabled {
+        hide_quickbar(app);
+    }
+    let state = app.state::<AppState>();
+    if let Some(item) = lock(&state.tray_quickbar_item).as_ref() {
+        let _ = item.set_text(quickbar_tray_label(enabled));
+    }
+    let _ = app.emit_to(
+        "settings",
+        "selection-popup-changed",
+        json!({ "enabled": enabled, "mode": mode_str }),
+    );
+    let _ = app.emit_to("orb", "selection-popup-changed", enabled);
+}
+
+#[tauri::command]
+fn set_floating_orb(app: AppHandle, state: State<AppState>, enabled: bool) -> bool {
+    let snap = {
+        let mut s = lock(&state.settings);
+        s.floating_orb_enabled = enabled;
+        s.clone()
+    };
+    save_settings(&app, &snap);
+    sync_floating_orb_runtime(&app, enabled);
+    enabled
+}
+
+#[tauri::command]
+fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
+    let s = lock(&state.settings);
+    OrbInitPayload {
+        side: s.floating_orb_side.clone(),
+        theme: s.theme.clone(),
+        main_open: main_is_open(&app),
+        selection_popup_enabled: s.selection_popup_enabled,
+    }
+}
+
+#[tauri::command]
+fn orb_set_mode(app: AppHandle, mode: String) {
+    if ORB_DRAGGING.load(Ordering::SeqCst) {
+        return;
+    }
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if ORB_DRAGGING.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(w) = app_ui.get_webview_window("orb") else {
+            return;
+        };
+        apply_orb_mode_bounds(&app_ui, &w, &mode);
+        if mode == "menu" {
+            selbar::set_activatable(&w, true);
+            let _ = w.set_focus();
+        } else {
+            selbar::set_activatable(&w, false);
+        }
+    });
+}
+
+#[tauri::command]
+fn orb_toggle_main(app: AppHandle) {
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        toggle_main(&app_ui, false);
+    });
+}
+
+#[tauri::command]
+fn orb_start_drag(app: AppHandle) {
+    if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let app_ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = app_ui.get_webview_window("orb") {
+                apply_orb_mode_bounds(&app_ui, &w, "expanded");
+                placement::start_webview_window_drag(&w);
+            } else {
+                ORB_DRAGGING.store(false, Ordering::SeqCst);
+            }
+        });
+        let app_poll = app.clone();
+        tauri::async_runtime::spawn(async move {
+            use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+            tokio::time::sleep(Duration::from_millis(45)).await;
+            for _ in 0..1500 {
+                let held = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
+                if !held {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // Let Win32 dequeue WM_LBUTTONUP and exit the modal move loop before snapping.
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let app_snap = app_poll.clone();
+            let _ = app_poll.run_on_main_thread(move || {
+                snap_orb_to_edge(&app_snap);
+            });
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let app_ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = app_ui.get_webview_window("orb") {
+                apply_orb_mode_bounds(&app_ui, &w, "expanded");
+                placement::start_webview_window_drag(&w);
+            } else {
+                ORB_DRAGGING.store(false, Ordering::SeqCst);
+            }
+        });
+        let app_poll = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(45)).await;
+            for _ in 0..1500 {
+                let held = (objc2_app_kit::NSEvent::pressedMouseButtons() & 1) != 0;
+                if !held {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let app_snap = app_poll.clone();
+            let _ = app_poll.run_on_main_thread(move || {
+                snap_orb_to_edge(&app_snap);
+            });
+        });
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        ORB_DRAGGING.store(false, Ordering::SeqCst);
+        let side = lock(&app.state::<AppState>().settings)
+            .floating_orb_side
+            .clone();
+        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+    }
+}
+
+#[tauri::command]
+fn orb_toggle_selection_popup(app: AppHandle, state: State<AppState>) -> bool {
+    let (next_en, mode) = {
+        let mut s = lock(&state.settings);
+        s.selection_popup_enabled = !s.selection_popup_enabled;
+        save_settings(&app, &s);
+        (s.selection_popup_enabled, s.selection_popup_mode.clone())
+    };
+    sync_selection_popup_runtime(&app, next_en, &mode);
+    next_en
+}
+
+#[tauri::command]
+fn orb_open_settings(app: AppHandle) {
+    open_settings(&app, None);
+}
+
+#[tauri::command]
+fn set_selection_popup(
+    app: AppHandle,
+    state: State<AppState>,
+    enabled: Option<bool>,
+    mode: Option<String>,
+) {
+    let (next_enabled, next_mode) = {
+        let mut s = lock(&state.settings);
+        if let Some(en) = enabled {
+            s.selection_popup_enabled = en;
+        }
+        if let Some(m) = mode {
+            s.selection_popup_mode = match m.as_str() {
+                "alt" | "ctrl" => m,
+                _ => "auto".into(),
+            };
+        }
+        save_settings(&app, &s);
+        (s.selection_popup_enabled, s.selection_popup_mode.clone())
+    };
+    sync_selection_popup_runtime(&app, next_enabled, &next_mode);
+}
+
+#[tauri::command]
+fn add_excluded_app(app: AppHandle, state: State<AppState>, app_name: String) -> Vec<String> {
+    let list = {
+        let mut s = lock(&state.settings);
+        if let Some(norm) = normalize_excluded_app(&app_name)
+            && !s
+                .selection_excluded_apps
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&norm))
+            && s.selection_excluded_apps.len() < 64
+        {
+            s.selection_excluded_apps.push(norm);
+            save_settings(&app, &s);
+        }
+        s.selection_excluded_apps.clone()
+    };
+    let _ = app.emit_to("settings", "excluded-apps-changed", &list);
+    list
+}
+
+#[tauri::command]
+fn remove_excluded_app(app: AppHandle, state: State<AppState>, app_name: String) -> Vec<String> {
+    let list = {
+        let mut s = lock(&state.settings);
+        let needle = app_name.trim().to_ascii_lowercase();
+        let before = s.selection_excluded_apps.len();
+        s.selection_excluded_apps
+            .retain(|e| e.to_ascii_lowercase() != needle);
+        if s.selection_excluded_apps.len() != before {
+            save_settings(&app, &s);
+        }
+        s.selection_excluded_apps.clone()
+    };
+    let _ = app.emit_to("settings", "excluded-apps-changed", &list);
+    list
+}
+
+#[tauri::command]
+fn reset_excluded_apps(app: AppHandle, state: State<AppState>) -> Vec<String> {
+    let list = {
+        let mut s = lock(&state.settings);
+        s.selection_excluded_apps = default_excluded_apps();
+        save_settings(&app, &s);
+        s.selection_excluded_apps.clone()
+    };
+    let _ = app.emit_to("settings", "excluded-apps-changed", &list);
+    list
+}
+
+#[tauri::command]
+fn quickbar_exclude_current_app(app: AppHandle, state: State<AppState>) -> Vec<String> {
+    let current = lock(&state.quickbar).source_app.clone();
+    selbar::bump_gen();
+    hide_quickbar(&app);
+    if let Some(name) = current {
+        add_excluded_app(app, state, name)
+    } else {
+        lock(&state.settings).selection_excluded_apps.clone()
+    }
+}
+
+#[tauri::command]
+fn quickbar_disable_popup(app: AppHandle, state: State<AppState>) {
+    selbar::bump_gen();
+    let mode = {
+        let mut s = lock(&state.settings);
+        s.selection_popup_enabled = false;
+        save_settings(&app, &s);
+        s.selection_popup_mode.clone()
+    };
+    sync_selection_popup_runtime(&app, false, &mode);
+}
+
+#[tauri::command]
+fn quickbar_open_settings(app: AppHandle) {
+    selbar::bump_gen();
+    hide_quickbar(&app);
+    open_settings(&app, Some("quickbar".into()));
+}
+
+#[tauri::command]
+fn quickbar_ready(state: State<AppState>) -> Option<QuickbarShowPayload> {
+    let theme = lock(&state.settings).theme.clone();
+    let actions_list = lock(&state.actions).list();
+    let qb = lock(&state.quickbar);
+    if qb.visible && !qb.selected_text.is_empty() {
+        Some(QuickbarShowPayload {
+            text: qb.selected_text.clone(),
+            client: qb.client.clone(),
+            theme,
+            source_app: qb.source_app.clone(),
+            actions: actions_list,
+        })
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn quickbar_hide(app: AppHandle) {
+    selbar::bump_gen();
+    hide_quickbar(&app);
+}
+
+#[tauri::command]
+fn quickbar_resize(
+    app: AppHandle,
+    state: State<AppState>,
+    width: f64,
+    height: f64,
+    card_open: bool,
+    activate: bool,
+) {
+    let (anchor, prev_card_open, user_moved, pinned) = {
+        let mut qb = lock(&state.quickbar);
+        if !qb.visible {
+            return;
+        }
+        let prev = qb.card_open;
+        qb.card_open = card_open;
+        (qb.anchor, prev, qb.user_moved, qb.pinned)
+    };
+    let Some(w) = app.get_webview_window("quickbar") else {
+        return;
+    };
+    let clamped_w = width.clamp(240.0, 720.0);
+    let clamped_h = height.clamp(48.0, 600.0);
+    let current_mon = if user_moved {
+        w.current_monitor().ok().flatten()
+    } else {
+        None
+    };
+    let scale = current_mon
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .or_else(|| {
+            anchor.and_then(|a| {
+                app.monitor_from_point(a.cursor_x as f64, a.cursor_y as f64)
+                    .ok()
+                    .flatten()
+                    .map(|m| m.scale_factor())
+            })
+        })
+        .unwrap_or_else(|| w.scale_factor().unwrap_or(1.0));
+    let phys_w = (clamped_w * scale).round().max(1.0) as u32;
+    let phys_h = (clamped_h * scale).round().max(1.0) as u32;
+
+    if let Some(a) = anchor {
+        let work = current_mon
+            .as_ref()
+            .map(|m| {
+                let wa = m.work_area();
+                placement::WorkArea {
+                    left: wa.position.x,
+                    top: wa.position.y,
+                    right: wa.position.x + wa.size.width as i32,
+                    bottom: wa.position.y + wa.size.height as i32,
+                }
+            })
+            .unwrap_or_else(|| work_area_and_scale_for_anchor(&app, &w, a).0);
+        let rect = if user_moved || (prev_card_open && card_open) {
+            // Preserve user-dragged position (pill or card) while keeping bottom edge anchored.
+            if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.inner_size()) {
+                let desired = placement::SavedBounds {
+                    x: pos.x,
+                    y: pos.y + sz.height as i32 - phys_h as i32,
+                    width: phys_w,
+                    height: phys_h,
+                };
+                placement::fit_rect(desired, work)
+            } else {
+                selbar::compute_popup_rect(a, phys_w, phys_h, work, true)
+            }
+        } else {
+            selbar::compute_popup_rect(a, phys_w, phys_h, work, true)
+        };
+        apply_quickbar_bounds(&app, &w, rect);
+    } else {
+        let _ = w.set_size(Size::Physical(PhysicalSize::new(phys_w, phys_h)));
+    }
+    selbar::set_activatable(&w, activate);
+    selbar::sync_overlay_state(webview_window_hwnd(&w), true, card_open, pinned);
+}
+
+#[tauri::command]
+fn quickbar_activate_input(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("quickbar") {
+        selbar::set_activatable(&w, true);
+    }
+}
+
+#[tauri::command]
+fn quickbar_set_pinned(app: AppHandle, state: State<AppState>, pinned: bool) {
+    let (visible, card_open) = {
+        let mut qb = lock(&state.quickbar);
+        qb.pinned = pinned;
+        (qb.visible, qb.card_open)
+    };
+    let hwnd = app
+        .get_webview_window("quickbar")
+        .map(|w| webview_window_hwnd(&w))
+        .unwrap_or(0);
+    selbar::sync_overlay_state(hwnd, visible, card_open, pinned);
+}
+
+#[tauri::command]
+fn quickbar_copy_text(text: String) -> Result<(), String> {
+    selection::write_clipboard_text(&text)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn quickbar_answer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    client: Option<String>,
+    action: Option<String>,
+    instruction: Option<String>,
+    text: String,
+    context: Option<String>,
+    include_context: bool,
+) -> Result<bridge::BridgeQuickAnswerResponse, String> {
+    let clean_text: String = text.trim().chars().take(bridge::MAX_TEXT_CHARS).collect();
+    let clean_ctx = context.and_then(|c| {
+        let t = c.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.chars().take(bridge::MAX_CONTEXT_CHARS).collect())
+        }
+    });
+    let clean_ins = instruction.and_then(|ins| {
+        let t = ins.trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.chars().take(bridge::MAX_INSTRUCTION_CHARS).collect())
+        }
+    });
+    let req = bridge::BridgeQuickAnswerRequest {
+        client,
+        action,
+        instruction: clean_ins,
+        text: clean_text,
+        context: clean_ctx,
+        include_context,
+        provider: Some("web".into()),
+    };
+    let handler: Arc<dyn bridge::BridgeHandler> = Arc::new(TauriBridgeHandler { app });
+    Ok(bridge::process_quick_answer(&state.bridge, &handler, req).await)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn quickbar_open_sidecar(
+    app: AppHandle,
+    client: Option<String>,
+    action: Option<String>,
+    instruction: Option<String>,
+    text: String,
+    context: Option<String>,
+    include_context: bool,
+    open_url: Option<String>,
+) -> Result<serde_json::Value, String> {
+    selbar::bump_gen();
+    hide_quickbar(&app);
+    let req = bridge::BridgeAskRequest {
+        client,
+        action,
+        instruction,
+        text,
+        context,
+        include_context,
+        session_mode: "sidecar".into(),
+        source: Some("quickbar".into()),
+        open_url,
+    };
+    handle_bridge_ask(app, req).await
+}
+
+#[tauri::command]
+async fn quickbar_open_login(app: AppHandle, client: Option<String>) -> Result<(), String> {
+    let id = client.unwrap_or_else(|| "deepseek".into());
+    open_predict_window_inner(&app, &id, true).map(|_| ())
+}
+
 #[tauri::command]
 fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
     startup::set_enabled(enabled)
@@ -2022,21 +3103,18 @@ fn set_hotkey(
         .parse()
         .map_err(|_| format!("无法识别的快捷键：{hotkey}"))?;
 
-    let (old_str, other_str) = {
+    let other_raw: String = {
         let s = state.settings.lock().unwrap();
         if slot == "capture" {
-            (s.capture_hotkey.clone(), s.hotkey.clone())
+            s.hotkey.clone()
         } else {
-            (s.hotkey.clone(), s.capture_hotkey.clone())
+            s.capture_hotkey.clone()
         }
     };
 
-    if other_str
-        .parse::<Shortcut>()
-        .is_ok_and(|other| other == new)
-    {
+    if other_raw.parse::<Shortcut>().is_ok_and(|other| other == new) {
         resume_paused_hotkeys(&app);
-        return Err("唤起快捷键与取词快捷键不能相同，请换一个".into());
+        return Err("与其他快捷键重复，请换一个组合键".into());
     }
 
     #[cfg(windows)]
@@ -2044,7 +3122,7 @@ fn set_hotkey(
     unregister_all_hotkeys(&app);
     let gs = app.global_shortcut();
     if gs.register(new).is_err() {
-        // Occupied by another program: restore both existing hotkeys.
+        // Occupied by another program: restore all existing hotkeys.
         state.hotkey_paused.store(false, Ordering::SeqCst);
         register_all_hotkeys(&app);
         return Err(format!("{hotkey} 已被其他程序占用，请换一个"));
@@ -2062,9 +3140,7 @@ fn set_hotkey(
         save_settings(&app, &s);
     }
 
-    // Re-register the sibling hotkey (already unregistered during pause).
-    let _ = old_str;
-    if let Ok(other_sc) = other_str.parse::<Shortcut>() {
+    if let Ok(other_sc) = other_raw.parse::<Shortcut>() {
         let _ = gs.register(other_sc);
     }
     state.hotkey_paused.store(false, Ordering::SeqCst);
@@ -2321,6 +3397,12 @@ async fn import_clipboard_selection(app: AppHandle) {
     present_selection(app, outcome, cursor_mon).await;
 }
 
+fn emit_actions_changed(app: &AppHandle, list: &[actions::ActionDef]) {
+    let _ = app.emit_to("ui", "actions-changed", list);
+    let _ = app.emit_to("quickbar", "actions-changed", list);
+    let _ = app.emit_to("settings", "actions-changed", list);
+}
+
 #[tauri::command]
 fn save_builtin_action(
     app: AppHandle,
@@ -2335,7 +3417,8 @@ fn save_builtin_action(
     next.save(&path)?;
     *catalog = next;
     let list = catalog.list();
-    let _ = app.emit_to("ui", "actions-changed", &list);
+    drop(catalog);
+    emit_actions_changed(&app, &list);
     Ok(list)
 }
 
@@ -2352,7 +3435,8 @@ fn reset_builtin_action(
     next.save(&path)?;
     *catalog = next;
     let list = catalog.list();
-    let _ = app.emit_to("ui", "actions-changed", &list);
+    drop(catalog);
+    emit_actions_changed(&app, &list);
     Ok(list)
 }
 
@@ -2371,7 +3455,8 @@ fn upsert_custom_action(
     next.save(&path)?;
     *catalog = next;
     let list = catalog.list();
-    let _ = app.emit_to("ui", "actions-changed", &list);
+    drop(catalog);
+    emit_actions_changed(&app, &list);
     Ok(list)
 }
 
@@ -2388,8 +3473,124 @@ fn delete_custom_action(
     next.save(&path)?;
     *catalog = next;
     let list = catalog.list();
-    let _ = app.emit_to("ui", "actions-changed", &list);
+    drop(catalog);
+    emit_actions_changed(&app, &list);
     Ok(list)
+}
+
+#[tauri::command]
+fn reorder_actions(
+    app: AppHandle,
+    state: State<AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<actions::ActionDef>, String> {
+    let path = actions_path(&app).ok_or_else(|| "无法定位配置目录。".to_string())?;
+    let mut catalog = state.actions.lock().unwrap();
+    let mut next = catalog.clone();
+    next.reorder(&ids);
+    next.save(&path)?;
+    *catalog = next;
+    let list = catalog.list();
+    drop(catalog);
+    emit_actions_changed(&app, &list);
+    Ok(list)
+}
+
+#[tauri::command]
+fn list_running_apps() -> Vec<selection::RunningAppEntry> {
+    selection::list_running_apps()
+}
+
+/// Reset all application preferences & custom actions back to factory defaults
+/// while preserving all website cookies / login sessions inside WebView2/WKWebView.
+#[tauri::command]
+fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
+    #[cfg(windows)]
+    keycap::cancel();
+    unregister_all_hotkeys(&app);
+
+    let defaults = Settings::default();
+    {
+        let mut s = lock(&state.settings);
+        *s = defaults.clone();
+    }
+    save_settings(&app, &defaults);
+
+    let fresh_actions = {
+        let mut cat = lock(&state.actions);
+        cat.reset_all();
+        let snap = cat.clone();
+        let list = cat.list();
+        drop(cat);
+        if let Some(p) = actions_path(&app) {
+            let _ = snap.save(&p);
+        }
+        list
+    };
+
+    state.hotkey_paused.store(false, Ordering::SeqCst);
+    register_all_hotkeys(&app);
+
+    let t = theme_of(&defaults.theme);
+    for (_, w) in app.windows() {
+        let _ = w.set_theme(t);
+        if w.label() == "main" {
+            sync_window_bg(&w, &defaults.theme);
+            let _ = w.set_always_on_top(defaults.pinned);
+            placement::apply_opacity(&w, defaults.opacity_percent);
+            if ACTIVE_SIDECAR.load(Ordering::SeqCst) {
+                close_actionbar_internal(&app);
+            }
+            let _ = show_client(&app, &w, &defaults.client);
+            layout(&app, &w);
+        }
+    }
+    for c in clients::ALL {
+        if let Some(v) = app.get_webview(&format!("site-{}", c.id)) {
+            memory::set_zoom(&v, defaults.zoom_percent);
+        }
+        if let Some(v) = app.get_webview(&format!("sidecar-{}", c.id)) {
+            memory::set_zoom(&v, defaults.zoom_percent);
+        }
+    }
+    {
+        let mut rt = lock(&state.runtime);
+        for slot in &mut rt.clients {
+            slot.zoom_percent = defaults.zoom_percent;
+        }
+        for slot in &mut rt.sidecars {
+            slot.zoom_percent = defaults.zoom_percent;
+        }
+    }
+
+    for target in ["ui", "settings", "feedback", "quickbar", "orb"] {
+        let _ = app.emit_to(target, "theme-changed", &defaults.theme);
+    }
+    let _ = app.emit_to("ui", "client-changed", &defaults.client);
+    let _ = app.emit_to("ui", "pin-changed", defaults.pinned);
+    let _ = app.emit_to("settings", "window-mode-changed", &defaults.window_mode);
+    let _ = app.emit_to("ui", "default-action-changed", &defaults.default_action);
+    let _ = app.emit_to(
+        "settings",
+        "excluded-apps-changed",
+        &defaults.selection_excluded_apps,
+    );
+    emit_actions_changed(&app, &fresh_actions);
+    sync_selection_popup_runtime(
+        &app,
+        defaults.selection_popup_enabled,
+        &defaults.selection_popup_mode,
+    );
+    sync_floating_orb_runtime(&app, defaults.floating_orb_enabled);
+
+    SettingsView {
+        settings: defaults,
+        hotkey_error: lock(&state.startup_hotkey_error).clone(),
+        capture_hotkey_error: lock(&state.startup_capture_error).clone(),
+        launch_at_startup: startup::is_enabled(),
+        actions: fresh_actions,
+        actions_error: None,
+    }
 }
 
 #[tauri::command]
@@ -2413,7 +3614,28 @@ fn win_minimize(app: AppHandle, window: Window) {
     }
     let _ = window.minimize();
     if window.label() == "main" {
+        let _ = app.emit_to("orb", "orb-main-state", false);
         schedule_hide_suspend(&app);
+    }
+}
+
+#[tauri::command]
+fn win_start_dragging(app: AppHandle, window: Window) {
+    #[cfg(target_os = "macos")]
+    {
+        if objc2::MainThreadMarker::new().is_some() {
+            placement::start_window_drag(&window);
+        } else {
+            let w = window.clone();
+            let _ = app.run_on_main_thread(move || {
+                placement::start_window_drag(&w);
+            });
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        placement::start_window_drag(&window);
     }
 }
 
@@ -2517,6 +3739,120 @@ fn open_config_dir(app: AppHandle) -> Result<(), String> {
     feedback::open_with_shell(&dir.to_string_lossy())
 }
 
+#[tauri::command]
+fn get_cached_update(state: State<AppState>) -> Option<updater::UpdateCheckResult> {
+    lock(&state.latest_update).clone()
+}
+
+#[tauri::command]
+async fn check_for_updates(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<updater::UpdateCheckResult, String> {
+    let version = app.package_info().version.to_string();
+    let res = tokio::task::spawn_blocking(move || updater::check_latest_release(&version))
+        .await
+        .map_err(|_| "检查更新异常，请稍后重试".to_string())??;
+    *lock(&state.latest_update) = Some(res.clone());
+    if res.has_update {
+        let _ = app.emit_to("ui", "update-available", &res);
+        let _ = app.emit_to("settings", "update-available", &res);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    asset_url: String,
+    asset_name: String,
+) -> Result<String, String> {
+    let verified = {
+        let cached = lock(&state.latest_update);
+        matches!(
+            cached.as_ref(),
+            Some(u)
+                if u.asset_url.as_deref() == Some(asset_url.as_str())
+                    && u.asset_name.as_deref() == Some(asset_name.as_str())
+        )
+    };
+    if !verified {
+        return Err("请先检查更新后再下载安装包".into());
+    }
+    let app_prog = app.clone();
+    let path = tokio::task::spawn_blocking(move || {
+        updater::download_update_asset(&asset_url, &asset_name, move |downloaded, total| {
+            let percent = downloaded
+                .saturating_mul(100)
+                .checked_div(total)
+                .map(|p| p.min(100) as u8)
+                .unwrap_or(0);
+            let _ = app_prog.emit_to(
+                "settings",
+                "update-download-progress",
+                updater::UpdateDownloadProgress {
+                    downloaded,
+                    total,
+                    percent,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|_| "下载线程异常".to_string())??;
+
+    updater::launch_installer(&path)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        let app_exit = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            app_exit.state::<AppState>().bridge.remove_runtime_state();
+            selbar::shutdown();
+            keycap::shutdown();
+            app_exit.exit(0);
+        });
+    }
+
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn set_auto_check_updates(app: AppHandle, state: State<AppState>, enabled: bool) {
+    let mut s = lock(&state.settings);
+    s.auto_check_updates = enabled;
+    save_settings(&app, &s);
+}
+
+#[tauri::command]
+fn get_diagnostics_text(app: AppHandle, state: State<AppState>) -> String {
+    let version = app.package_info().version.to_string();
+    let s = lock(&state.settings).clone();
+    let b = state.bridge.status_view();
+    updater::build_diagnostics(
+        &version,
+        &s.theme,
+        &s.window_mode,
+        s.selection_popup_enabled,
+        &s.selection_popup_mode,
+        s.selection_excluded_apps.len(),
+        b.running,
+        b.port,
+        &s.client,
+    )
+}
+
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    app.state::<AppState>().bridge.remove_runtime_state();
+    selbar::shutdown();
+    #[cfg(windows)]
+    keycap::shutdown();
+    app.exit(0);
+}
+
 // --------------------------------------------------------------------- run
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -2526,6 +3862,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(uri) = args.iter().find(|a| a.starts_with("pocketai://")) {
                 dispatch_bridge_uri(app.clone(), uri.clone());
+            } else if args.iter().any(|a| a == "--settings-about") {
+                open_settings(app, Some("about".into()));
             } else if args.iter().any(|a| a == "--settings-bridge") {
                 open_settings(app, Some("bridge".into()));
             } else if args.iter().any(|a| a == "--settings") {
@@ -2572,6 +3910,29 @@ pub fn run() {
             set_suspend_in_background,
             set_default_action,
             set_focus_on_open,
+            set_floating_orb,
+            orb_ready,
+            orb_set_mode,
+            orb_toggle_main,
+            orb_start_drag,
+            orb_toggle_selection_popup,
+            orb_open_settings,
+            set_selection_popup,
+            add_excluded_app,
+            remove_excluded_app,
+            reset_excluded_apps,
+            quickbar_exclude_current_app,
+            quickbar_disable_popup,
+            quickbar_open_settings,
+            quickbar_ready,
+            quickbar_hide,
+            quickbar_resize,
+            quickbar_activate_input,
+            quickbar_set_pinned,
+            quickbar_copy_text,
+            quickbar_answer,
+            quickbar_open_sidecar,
+            quickbar_open_login,
             set_launch_at_startup,
             set_hotkey,
             reset_default_hotkeys,
@@ -2598,8 +3959,12 @@ pub fn run() {
             reset_builtin_action,
             upsert_custom_action,
             delete_custom_action,
+            reorder_actions,
+            list_running_apps,
+            reset_all_settings,
             toggle_pin,
             win_minimize,
+            win_start_dragging,
             win_toggle_maximize,
             win_close,
             show_settings,
@@ -2608,7 +3973,13 @@ pub fn run() {
             get_feedback_meta,
             submit_feedback,
             open_external_url,
-            open_config_dir
+            open_config_dir,
+            get_cached_update,
+            check_for_updates,
+            download_and_install_update,
+            set_auto_check_updates,
+            get_diagnostics_text,
+            app_quit
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -2623,6 +3994,7 @@ pub fn run() {
                 .unwrap_or_default();
             let bridge_shared = Arc::new(bridge::BridgeShared::new(bridge_cfg, cfg_dir));
             let start_background = std::env::args().any(|a| a == "--background");
+            let open_settings_about_arg = std::env::args().any(|a| a == "--settings-about");
             let open_settings_bridge_arg = std::env::args().any(|a| a == "--settings-bridge");
             let open_settings_arg = std::env::args().any(|a| a == "--settings");
             let open_feedback_arg = std::env::args().any(|a| a == "--feedback");
@@ -2635,11 +4007,17 @@ pub fn run() {
                     action_id: settings.default_action.clone(),
                     ..SelectionState::default()
                 }),
+                quickbar: Mutex::new(QuickbarState::default()),
+                quickbar_create_lock: tokio::sync::Mutex::new(()),
+                orb_create_lock: tokio::sync::Mutex::new(()),
                 runtime: Mutex::new(RuntimeCache::default()),
                 bridge: bridge_shared.clone(),
                 hotkey_paused: AtomicBool::new(false),
                 startup_hotkey_error: Mutex::new(None),
                 startup_capture_error: Mutex::new(None),
+                latest_update: Mutex::new(None),
+                tray_quickbar_item: Mutex::new(None),
+                tray_orb_item: Mutex::new(None),
             });
 
             bridge::register_uri_scheme_windows();
@@ -2653,16 +4031,27 @@ pub fn run() {
                 });
             }
 
-            let window = WindowBuilder::new(app, "main")
+            let mut main_builder = WindowBuilder::new(app, "main")
                 .title("pocketAI")
                 .inner_size(WIN_W, WIN_H)
                 .min_inner_size(400.0, 480.0)
-                .decorations(false)
                 .shadow(true)
                 .always_on_top(settings.pinned)
                 .visible(!start_background)
-                .center()
-                .build()?;
+                .center();
+            #[cfg(target_os = "macos")]
+            {
+                main_builder = main_builder
+                    .decorations(true)
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                main_builder = main_builder.decorations(false);
+            }
+            let window = main_builder.build()?;
+            placement::configure_macos_window(&window);
             let _ = window.set_theme(theme_of(&settings.theme));
             sync_window_bg(&window, &settings.theme);
             placement::apply_opacity(&window, settings.opacity_percent);
@@ -2690,7 +4079,8 @@ pub fn run() {
             let inset = current_inset(&window);
             let top_h = top_chrome_height();
             window.add_child(
-                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
+                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                    .accept_first_mouse(true),
                 LogicalPosition::new(inset, inset),
                 LogicalSize::new((w - inset * 2.0).max(0.0), (top_h - inset).max(0.0)),
             )?;
@@ -2748,18 +4138,145 @@ pub fn run() {
 
             register_all_hotkeys(&handle);
 
+            {
+                let app_sel = handle.clone();
+                selbar::install_handler(&handle, move |ev| match ev {
+                    selbar::MouseEvent::Dismiss => {
+                        let app_ui = app_sel.clone();
+                        let _ = app_sel.run_on_main_thread(move || {
+                            hide_quickbar(&app_ui);
+                        });
+                    }
+                    selbar::MouseEvent::Candidate {
+                        seq,
+                        source_hwnd,
+                        anchor,
+                        mod_override,
+                    } => {
+                        let app_task = app_sel.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let excluded = {
+                                let state = app_task.state::<AppState>();
+                                lock(&state.settings).selection_excluded_apps.clone()
+                            };
+                            let source_app = selection::process_basename(source_hwnd);
+                            if let Some(text) = selection::capture_for_mouse_popup(
+                                source_hwnd,
+                                anchor.down_x,
+                                anchor.down_y,
+                                anchor.cursor_x,
+                                anchor.cursor_y,
+                                &excluded,
+                                mod_override,
+                            )
+                            .await
+                                && selbar::current_gen() == seq
+                            {
+                                present_quickbar(
+                                    app_task,
+                                    text,
+                                    anchor,
+                                    source_app,
+                                    Some(seq),
+                                )
+                                .await;
+                            }
+                        });
+                    }
+                });
+                selbar::configure(
+                    settings.selection_popup_enabled,
+                    selbar::TriggerMode::parse(&settings.selection_popup_mode),
+                );
+                if settings.selection_popup_enabled {
+                    let app_warm = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(1800)).await;
+                        let _ = ensure_quickbar_window(&app_warm).await;
+                    });
+                }
+            }
+
+            if settings.floating_orb_enabled {
+                let app_orb = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                    if lock(&app_orb.state::<AppState>().settings).floating_orb_enabled {
+                        show_floating_orb(app_orb).await;
+                    }
+                });
+            }
+
+            if settings.auto_check_updates {
+                let app_upd = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    let version = app_upd.package_info().version.to_string();
+                    if let Ok(Ok(res)) = tokio::task::spawn_blocking(move || {
+                        updater::check_latest_release(&version)
+                    })
+                    .await
+                    {
+                        *lock(&app_upd.state::<AppState>().latest_update) = Some(res.clone());
+                        if res.has_update {
+                            let _ = app_upd.emit_to("ui", "update-available", &res);
+                            let _ = app_upd.emit_to("settings", "update-available", &res);
+                        }
+                    }
+                });
+            }
+
             let toggle = MenuItem::with_id(app, "toggle", "显示 / 收起", true, None::<&str>)?;
+            let toggle_qb = MenuItem::with_id(
+                app,
+                "toggle_quickbar",
+                quickbar_tray_label(settings.selection_popup_enabled),
+                true,
+                None::<&str>,
+            )?;
+            *lock(&handle.state::<AppState>().tray_quickbar_item) = Some(toggle_qb.clone());
+            let toggle_orb = MenuItem::with_id(
+                app,
+                "toggle_orb",
+                orb_tray_label(settings.floating_orb_enabled),
+                true,
+                None::<&str>,
+            )?;
+            *lock(&handle.state::<AppState>().tray_orb_item) = Some(toggle_orb.clone());
             let paste = MenuItem::with_id(app, "paste", "粘贴导入剪贴板", true, None::<&str>)?;
             let prefs = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
             let fb = MenuItem::with_id(app, "feedback", "意见反馈…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 pocketAI", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&toggle, &paste, &prefs, &fb, &quit])?;
+            let menu = Menu::with_items(
+                app,
+                &[&toggle, &toggle_qb, &toggle_orb, &paste, &prefs, &fb, &quit],
+            )?;
             let mut tray = TrayIconBuilder::new()
                 .tooltip("pocketAI")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "toggle" => toggle_main(app, false),
+                    "toggle_quickbar" => {
+                        let (next_en, mode) = {
+                            let state = app.state::<AppState>();
+                            let mut s = lock(&state.settings);
+                            s.selection_popup_enabled = !s.selection_popup_enabled;
+                            save_settings(app, &s);
+                            (s.selection_popup_enabled, s.selection_popup_mode.clone())
+                        };
+                        sync_selection_popup_runtime(app, next_en, &mode);
+                    }
+                    "toggle_orb" => {
+                        let (next_en, snap) = {
+                            let state = app.state::<AppState>();
+                            let mut s = lock(&state.settings);
+                            s.floating_orb_enabled = !s.floating_orb_enabled;
+                            (s.floating_orb_enabled, s.clone())
+                        };
+                        save_settings(app, &snap);
+                        sync_floating_orb_runtime(app, next_en);
+                    }
                     "paste" => {
                         let app_clone = app.clone();
                         let cursor_mon = placement::cursor_monitor(app);
@@ -2772,6 +4289,7 @@ pub fn run() {
                     "feedback" => open_feedback(app),
                     "quit" => {
                         app.state::<AppState>().bridge.remove_runtime_state();
+                        selbar::shutdown();
                         #[cfg(windows)]
                         keycap::shutdown();
                         app.exit(0);
@@ -2795,6 +4313,8 @@ pub fn run() {
 
             if let Some(uri) = startup_uri {
                 dispatch_bridge_uri(handle.clone(), uri);
+            } else if open_settings_about_arg {
+                open_settings(&handle, Some("about".into()));
             } else if open_settings_bridge_arg {
                 open_settings(&handle, Some("bridge".into()));
             } else if open_settings_arg {
@@ -2823,7 +4343,7 @@ pub fn run() {
                 has_visible_windows,
                 ..
             } => {
-                if !has_visible_windows {
+                if !has_visible_windows || !main_is_open(app) {
                     show_main(app, None);
                 }
             }
@@ -2899,5 +4419,27 @@ mod tests {
         assert_eq!(cat.find(&cid).name, "审校");
         assert!(!cat.find(&cid).builtin);
         assert_eq!(cat.find("nonexistent").id, "translate");
+    }
+
+    #[test]
+    fn compute_orb_rect_docks_left_and_right_and_preserves_vertical_center() {
+        let work = placement::WorkArea {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let docked = compute_orb_rect(work, "right", 0.62, 24, 96);
+        let expanded = compute_orb_rect(work, "right", 0.62, 96, 96);
+        let menu = compute_orb_rect(work, "right", 0.62, 336, 240);
+        assert_eq!(docked.x + docked.width as i32, work.right);
+        assert_eq!(expanded.x + expanded.width as i32, work.right);
+        assert_eq!(menu.x + menu.width as i32, work.right);
+        assert_eq!(docked.y + (docked.height as i32) / 2, expanded.y + (expanded.height as i32) / 2);
+        assert_eq!(expanded.y + (expanded.height as i32) / 2, menu.y + (menu.height as i32) / 2);
+
+        let left = compute_orb_rect(work, "left", 0.0, 24, 96);
+        assert_eq!(left.x, work.left);
+        assert!(left.y >= work.top + 24);
     }
 }

@@ -10,11 +10,13 @@ export default defineConfig(() => ({
     target: "es2022",
     cssMinify: true,
     rollupOptions: {
-      // Three pages: the titlebar UI, the settings window, and the feedback window.
+      // Five pages: titlebar UI, settings, feedback, system-wide quickbar, and desktop floating orb.
       input: {
         main: fileURLToPath(new URL("./index.html", import.meta.url)),
         settings: fileURLToPath(new URL("./settings.html", import.meta.url)),
         feedback: fileURLToPath(new URL("./feedback.html", import.meta.url)),
+        quickbar: fileURLToPath(new URL("./quickbar.html", import.meta.url)),
+        orb: fileURLToPath(new URL("./orb.html", import.meta.url)),
       },
     },
   },
