@@ -152,6 +152,48 @@ class ReceiverTests(unittest.TestCase):
         )
         self.assertEqual(code4, 400)
 
+    def test_status_cache_reuse_external_edit_and_removal(self):
+        headers = self._auth_header()
+        def get():
+            status, raw, _ = self._req("/admin/api/items", headers=headers)
+            self.assertEqual(status, 200)
+            return json.loads(raw)["items"][0]
+
+        self.assertEqual(get()["status"], "open")
+        payload = {"id": "LEGACY-001", "status": "resolved"}
+        self.assertEqual(self._req("/admin/api/status", "POST", payload, headers)[0], 200)
+        self.assertEqual(get()["status"], "resolved")
+        signature = receiver._stat_sig(receiver.STATUS_STORE)
+        self.assertEqual(self._req("/admin/api/status", "POST", payload, headers)[0], 200)
+        self.assertEqual(receiver._stat_sig(receiver.STATUS_STORE), signature)
+        os.remove(receiver.STATUS_STORE)
+        self.assertEqual(get()["status"], "open")
+        with open(receiver.STATUS_STORE, "w", encoding="utf-8") as fh:
+            json.dump({"LEGACY-001": "resolved"}, fh)
+        self.assertEqual(get()["status"], "resolved")
+        os.remove(receiver.STORE)
+        self.assertEqual(json.loads(self._req("/admin/api/items", headers=headers)[1])["items"], [])
+
+    def test_parallel_feedback_and_status_updates(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        headers = self._auth_header()
+        def submit(i):
+            code, data, _ = self._req("/feedback", "POST", {"text": f"parallel {i}", "app": "pocketAI"})
+            self.assertEqual(code, 201)
+            item_id = json.loads(data)["id"]
+            payload = {"id": item_id, "status": "resolved"}
+            self.assertEqual(self._req("/admin/api/status", "POST", payload, headers)[0], 200)
+            self.assertEqual(self._req("/admin/api/items", headers=headers)[0], 200)
+            return item_id
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ids = set(pool.map(submit, range(8)))
+        self.assertEqual(len(ids), 8)
+        items = json.loads(self._req("/admin/api/items", headers=headers)[1])["items"]
+        self.assertEqual({x["id"] for x in items if x["status"] == "resolved"}, ids)
+        self.assertEqual(len(items), 9)
+
     def test_caches_auto_invalidate_and_gzip_admin_responses(self):
         # Warm cache via gzipped admin HTML & items API
         hdrs = {**self._auth_header(), "Accept-Encoding": "gzip"}

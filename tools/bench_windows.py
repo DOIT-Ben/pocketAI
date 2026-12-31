@@ -45,6 +45,43 @@ def summary(values):
     ]
 
 
+def health_probe(bridge, repeats):
+    for size in (0, 30000):
+        samples, connects, transfers = [], [], []
+        for _ in range(repeats):
+            conn = http.client.HTTPConnection("127.0.0.1", bridge, timeout=2)
+            t = time.perf_counter()
+            try:
+                conn.connect()
+                connected = time.perf_counter()
+                conn.request(
+                    "GET", "/v1/bridge/health", headers={"X-Local-Probe": "a" * size}
+                )
+                resp = conn.getresponse()
+                assert (
+                    resp.status == 200 and json.loads(resp.read())["app"] == "pocketAI"
+                )
+                done = time.perf_counter()
+                samples.append(1000 * (done - t))
+                connects.append(1000 * (connected - t))
+                transfers.append(1000 * (done - connected))
+            except Exception:
+                print("failed after", size, len(samples), "successes", flush=True)
+                raise
+            finally:
+                conn.close()
+        print(
+            "connect/transfer", size, summary(connects), summary(transfers), flush=True
+        )
+        print(
+            "health",
+            size,
+            summary(samples),
+            round(1000 * len(samples) / sum(samples), 1),
+            flush=True,
+        )
+
+
 def run(pw, root, exe, full, background):
     name = "PocketCPU" + uuid.uuid4().hex
     desktop = ws.CreateDesktop(name, 0, 0x1FF, None)
@@ -94,9 +131,13 @@ def run(pw, root, exe, full, background):
         si,
     )
     try:
-        jobs.AssignProcessToJobObject(job, process)
         proc = psutil.Process(pid)
         assert proc.ppid() == os.getpid() and Path(proc.exe()).samefile(exe)
+        try:
+            jobs.AssignProcessToJobObject(job, process)
+        except Exception:
+            win32api.TerminateProcess(process, 1)
+            raise
         wp.ResumeThread(thread)
 
         def find(cls=None, title=None):
@@ -170,6 +211,8 @@ def run(pw, root, exe, full, background):
         footprint("background" if background else "one")
         if background:
             assert not gui.IsWindowVisible(hwnd)
+            initial_views = len(session.send("Target.getTargets")["targetInfos"])
+            print("background views", initial_views, flush=True)
             key = wait(lambda: find(cls="global_hotkey_app"))
             key_id = json.loads(
                 Path("src-tauri/target/bench.local/scripts.json").read_text(
@@ -183,10 +226,17 @@ def run(pw, root, exe, full, background):
                 "first wake ms", round(1000 * (time.perf_counter() - t), 2), flush=True
             )
             time.sleep(0.9)
-            print(
-                "after wake targets",
-                len(session.send("Target.getTargets")["targetInfos"]),
+            views = len(session.send("Target.getTargets")["targetInfos"])
+            print("after wake targets", views, flush=True)
+            if "--check" in sys.argv:
+                assert initial_views == 1 and views == 2
+            return
+        if "--bridge-only" in sys.argv:
+            assert any(
+                c.laddr.port == bridge and c.status == "LISTEN"
+                for c in proc.net_connections("tcp")
             )
+            health_probe(bridge, 500)
             return
         if not full:
             return
@@ -233,31 +283,12 @@ def run(pw, root, exe, full, background):
         for i in range(160):
             gui.SetWindowPos(hwnd, 0, x + i % 10 + 1, y, r - x + 35, b - y + 18, flags)
         time.sleep(0.9)
-        mode = json.loads((root / "settings.json").read_text(encoding="utf8"))[
+        saved_mode = json.loads((root / "settings.json").read_text(encoding="utf8"))[
             "window_mode"
         ]
-        print("resize then move", mode, flush=True)
-        for size in (0, 30000):
-            samples = []
-            for _ in range(80):
-                conn = http.client.HTTPConnection("127.0.0.1", bridge, timeout=2)
-                t = time.perf_counter()
-                conn.request(
-                    "GET", "/v1/bridge/health", headers={"X-Local-Probe": "a" * size}
-                )
-                resp = conn.getresponse()
-                assert (
-                    resp.status == 200 and json.loads(resp.read())["app"] == "pocketAI"
-                )
-                samples.append(1000 * (time.perf_counter() - t))
-                conn.close()
-            print(
-                "health",
-                size,
-                summary(samples),
-                round(1000 * len(samples) / sum(samples), 1),
-                flush=True,
-            )
+        print("resize then move", saved_mode, flush=True)
+        if "--wake-only" not in sys.argv:
+            health_probe(bridge, 80)
         for client in ["doubao", "qianwen", "kimi", "deepseek"]:
             page.evaluate(
                 "id=>document.querySelector('[data-id='+id+']').click()", client
@@ -275,7 +306,7 @@ def run(pw, root, exe, full, background):
             Path("src-tauri/target/bench.local/scripts.json").read_text(encoding="utf8")
         )["hotkey"]
         show, hide = [], []
-        for _ in range(20):
+        for _ in range(40 if "--wake-only" in sys.argv else 20):
             for mode, values in ((False, hide), (True, show)):
                 t = time.perf_counter()
                 if not mode:
@@ -289,6 +320,9 @@ def run(pw, root, exe, full, background):
                 values.append(1000 * (time.perf_counter() - t))
                 time.sleep(0.075)
         print("WM_CLOSE/WM_HOTKEY ms", summary(hide), summary(show), flush=True)
+        if "--wake-only" in sys.argv:
+            assert summary(show)[1] < 50 and summary(hide)[1] < 50
+            return
         gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
         wait(lambda: not gui.IsWindowVisible(hwnd))
         time.sleep(32)
@@ -362,6 +396,18 @@ def run(pw, root, exe, full, background):
         }"""
         )
         print("attachment burst", images, flush=True)
+        if "--check" in sys.argv:
+            feedback.evaluate(
+                """()=>{
+                document.querySelector('.thumb-del').click();
+                const input=document.querySelector('#fb-files'),dt=new DataTransfer();
+                dt.items.add(new File(['broken'],'bad.png',{type:'image/png'}));
+                input.files=dt.files;input.dispatchEvent(new Event('change'));
+            }"""
+            )
+            feedback.wait_for_function(
+                "!document.querySelector('#send').disabled && document.querySelectorAll('.thumb-item').length===2 && document.querySelector('#status-text').classList.contains('err')"
+            )
         for view in (feedback, settings):
             view.evaluate("document.querySelector('#close').click()")
         print("companion windows ok", flush=True)
@@ -378,9 +424,33 @@ def run(pw, root, exe, full, background):
         print(
             "card 80-95 turns ms", summary(probe["times"]), probe["stable"], flush=True
         )
+        burst = page.evaluate(
+            """async()=>{
+          const invoke=window.__TAURI_INTERNALS__.invoke;
+          const samples=[];
+          for(let batch=0; batch<9; batch++){
+            const t=performance.now();
+            await Promise.all(Array.from({length:100},(_,i)=>invoke('set_focus_on_open',{enabled:i%2===1})));
+            samples.push(performance.now()-t);
+          }
+          await invoke('set_focus_on_open',{enabled:false});
+          return samples;
+        }"""
+        )
+        print("100 settings IPC ms", summary(burst), flush=True)
+        page.evaluate(
+            "()=>{setTimeout(()=>window.__TAURI_INTERNALS__.invoke('app_quit'),25)}"
+        )
+        wait(lambda: wp.GetExitCodeProcess(process) != 259)
+        assert wp.GetExitCodeProcess(process) == 0
+        persisted = json.loads((root / "settings.json").read_text(encoding="utf8"))
+        assert persisted["focus_on_open"] is False and persisted["client"] == "deepseek"
+        print("graceful exit persisted", flush=True)
         if "--check" in sys.argv:
-            assert images["count"] == 3 and images["locked"]
-            assert mode == "custom", mode
+            assert summary(burst)[0] < 120, burst
+            assert summary(show)[1] < 50 and summary(hide)[1] < 50
+            assert images["count"] == 3 and images["locked"] and images["lag"] < 250
+            assert saved_mode == "custom", saved_mode
             assert probe["stable"] and summary(probe["times"])[0] < 30
     finally:
         win32api.CloseHandle(job)
@@ -397,6 +467,9 @@ if __name__ == "__main__":
             "Use dedicated --config identifier, never run an installed binary"
         )
     with sync_playwright() as pw:
-        for i in range(-1, int(sys.argv[2])):
+        for i in range(
+            0 if "--bridge-only" in sys.argv or "--wake-only" in sys.argv else -1,
+            int(sys.argv[2]),
+        ):
             with tempfile.TemporaryDirectory(dir=exe.parent) as directory:
                 run(pw, Path(directory), exe, i == 0, i < 0)

@@ -918,7 +918,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, 
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
-        if buf.len() > 32 * 1024 {
+        if buf.len() >= 32 * 1024 {
             return Err((431, "headers_too_large"));
         }
         let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
@@ -928,13 +928,19 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, 
         if n == 0 {
             return Err((400, "empty_request"));
         }
+        // Only three old bytes can participate in a split delimiter.
+        let start = buf.len().saturating_sub(3);
         buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+        if let Some(offset) = buf[start..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let pos = start + offset;
+            if pos + 4 > 32 * 1024 {
+                return Err((431, "headers_too_large"));
+            }
             break pos;
         }
     };
 
-    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let head = String::from_utf8_lossy(&buf[..header_end]);
     let mut lines = head.split("\r\n");
     let req_line = lines.next().ok_or((400, "bad_request_line"))?;
     let mut parts = req_line.split_whitespace();
@@ -949,29 +955,25 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, 
         }
     }
 
-    let content_len = headers
-        .get("content-length")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(0);
+    let content_len = match headers.get("content-length") {
+        Some(value) => value.parse::<usize>().map_err(|_| (400, "bad_content_length"))?,
+        None => 0,
+    };
     if content_len > MAX_BODY_BYTES {
         return Err((413, "payload_too_large"));
     }
 
-    let mut body = buf[header_end + 4..].to_vec();
-    while body.len() < content_len {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
+    let initial = &buf[header_end + 4..];
+    let received = initial.len().min(content_len);
+    let mut body = Vec::with_capacity(content_len);
+    body.extend_from_slice(&initial[..received]);
+    if received < content_len {
+        body.resize(content_len, 0);
+        tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut body[received..]))
             .await
             .map_err(|_| (408, "body_timeout"))?
             .map_err(|_| (400, "body_read_error"))?;
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..n]);
-        if body.len() > MAX_BODY_BYTES {
-            return Err((413, "payload_too_large"));
-        }
     }
-    body.truncate(content_len);
 
     Ok(ParsedHttpRequest {
         method,
@@ -998,6 +1000,7 @@ async fn write_json_response(
         408 => "Request Timeout",
         413 => "Payload Too Large",
         429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
@@ -1016,8 +1019,11 @@ async fn write_json_response(
         ));
     }
     head.push_str("\r\n");
-    let _ = stream.write_all(head.as_bytes()).await;
-    if !payload.is_empty() {
+    if payload.len() <= 4096 {
+        head.push_str(&payload);
+        let _ = stream.write_all(head.as_bytes()).await;
+    } else {
+        let _ = stream.write_all(head.as_bytes()).await;
         let _ = stream.write_all(payload.as_bytes()).await;
     }
     let _ = stream.shutdown().await;

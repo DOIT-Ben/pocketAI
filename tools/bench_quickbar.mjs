@@ -34,6 +34,6 @@ const result=await build({configFile:false,logLevel:"error",
   plugins:[{name:"card-probe",enforce:"pre",transform(code,id){
     if(id.endsWith("/src/quickbar.ts")) return code+"\n"+probe;
   }}],
-  build:{write:false,target:"es2022",lib:{entry:"src/quickbar.ts",name:"CardProbe",formats:["iife"]}}
+  build:{write:false,target:"es2022",lib:{entry:process.argv[2] || "src/quickbar.ts",name:"CardProbe",formats:["iife"]}}
 });
 writeFileSync("src-tauri/target/card.local", [result].flat()[0].output.find(x=>x.type==="chunk").code);

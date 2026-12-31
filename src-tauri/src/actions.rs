@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,21 +17,32 @@ pub fn atomic_write_bytes(path: &Path, data: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|_| "无法创建配置目录。".to_string())?;
     }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("config");
-    let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
-    fs::write(&tmp, data).map_err(|_| "写入配置失败，请重试。".to_string())?;
-    if fs::rename(&tmp, path).is_err() {
-        // Windows rename can fail when destination exists on older FS semantics.
-        if fs::copy(&tmp, path).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err("保存配置失败，请重试。".into());
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("config");
+    // A previous process may have crashed with a reused PID. Never truncate
+    // or remove a file we didn't create, including on the failure path.
+    let mut attempts = 0;
+    let (tmp, mut file) = loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{file_name}.{pid}.{seq}.tmp"));
+        match fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
+                attempts += 1;
+            }
+            Err(_) => return Err("写入配置失败，请重试。".into()),
         }
+    };
+    let result = file.write_all(data);
+    drop(file);
+    if result.is_err() {
         let _ = fs::remove_file(&tmp);
+        return Err("写入配置失败，请重试。".into());
+    }
+    // A failed rename must not fall back to truncating the live file.
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("保存配置失败，请重试。".into());
     }
     Ok(())
 }

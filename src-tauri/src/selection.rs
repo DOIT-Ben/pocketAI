@@ -56,18 +56,22 @@ impl Drop for BusyGuard {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn matches_excluded_app(basename: &str, excluded_apps: &[String]) -> bool {
-    let norm = basename.trim().to_ascii_lowercase();
-    if norm.is_empty() {
+    fn stem(name: &str) -> &str {
+        if let Some((stem, ext)) = name.rsplit_once('.')
+            && ext.eq_ignore_ascii_case("exe")
+        {
+            return stem;
+        }
+        name
+    }
+    let basename = basename.trim();
+    if basename.is_empty() {
         return false;
     }
-    let stem = norm.strip_suffix(".exe").unwrap_or(&norm);
+    let target = stem(basename);
     excluded_apps.iter().any(|entry| {
-        let e = entry.trim().to_ascii_lowercase();
-        if e.is_empty() {
-            return false;
-        }
-        let e_stem = e.strip_suffix(".exe").unwrap_or(&e);
-        e == norm || e_stem == stem
+        let entry = entry.trim();
+        !entry.is_empty() && stem(entry).eq_ignore_ascii_case(target)
     })
 }
 
@@ -81,16 +85,12 @@ pub fn is_meaningful_selection(raw: &str) -> bool {
     if char_count > MAX_SELECTION_CHARS {
         return false;
     }
-    let has_cjk = trimmed.chars().any(|c| {
+    trimmed.chars().any(|c| {
         matches!(
             c as u32,
             0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-        )
-    });
-    if has_cjk {
-        return true;
-    }
-    char_count >= 2 && trimmed.chars().any(|c| c.is_alphanumeric())
+        ) || (char_count >= 2 && c.is_alphanumeric())
+    })
 }
 
 fn validate_text(raw: String, method: &'static str) -> SelectionOutcome {
@@ -412,12 +412,15 @@ mod win {
             {
                 let len = unsafe { ranges.Length() }.unwrap_or(0);
                 let mut combined = String::new();
+                let mut total_chars = 0;
                 for i in 0..len {
                     if let Ok(r) = unsafe { ranges.GetElement(i) }
                         && let Ok(bstr) = unsafe { r.GetText((MAX_SELECTION_CHARS + 1) as i32) }
                     {
-                        combined.push_str(&bstr.to_string());
-                        if combined.chars().count() > MAX_SELECTION_CHARS {
+                        let part = bstr.to_string();
+                        total_chars += part.chars().count();
+                        combined.push_str(&part);
+                        if total_chars > MAX_SELECTION_CHARS {
                             break;
                         }
                     }
@@ -512,12 +515,15 @@ mod win {
                     {
                         let len = ranges.Length().unwrap_or(0);
                         let mut combined = String::new();
+                        let mut total_chars = 0;
                         for i in 0..len {
                             if let Ok(r) = ranges.GetElement(i)
                                 && let Ok(bstr) = r.GetText((MAX_SELECTION_CHARS + 1) as i32)
                             {
-                                combined.push_str(&bstr.to_string());
-                                if combined.chars().count() > MAX_SELECTION_CHARS {
+                                let part = bstr.to_string();
+                                total_chars += part.chars().count();
+                                combined.push_str(&part);
+                                if total_chars > MAX_SELECTION_CHARS {
                                     break;
                                 }
                             }

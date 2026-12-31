@@ -4,6 +4,7 @@
 //! explicit click or Ctrl+Enter.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::json;
 
 pub const ENDPOINT_HOST: &str = "test.doitbenai.cloud";
@@ -91,6 +92,25 @@ pub fn build_payload(
         return Err(format!("最多只能上传 {MAX_IMAGES} 张截图"));
     }
 
+    #[derive(Serialize)]
+    struct Attachment<'a> {
+        name: String,
+        mime: &'a str,
+        data: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Payload<'a> {
+        app: &'static str,
+        version: String,
+        text: String,
+        category: &'a str,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contact: Option<&'a str>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<Attachment<'a>>,
+    }
     let mut clean_images = Vec::with_capacity(images.len());
     for (idx, img) in images.iter().enumerate() {
         let mime = img.mime.trim();
@@ -113,11 +133,7 @@ pub fn build_payload(
         } else {
             img.name.trim().chars().take(64).collect()
         };
-        clean_images.push(json!({
-            "name": name,
-            "mime": mime,
-            "data": b64,
-        }));
+        clean_images.push(Attachment { name, mime, data: b64 });
     }
 
     let ver = if version.starts_with('v') {
@@ -126,21 +142,15 @@ pub fn build_payload(
         format!("v{version}")
     };
 
-    let mut obj = json!({
-        "app": "pocketAI",
-        "version": ver,
-        "text": body,
-        "category": cat,
-    });
-    if !cleaned_tags.is_empty() {
-        obj["tags"] = json!(cleaned_tags);
-    }
-    if let Some(c) = clean_contact {
-        obj["contact"] = json!(c);
-    }
-    if !clean_images.is_empty() {
-        obj["images"] = json!(clean_images);
-    }
+    let obj = Payload {
+        app: "pocketAI",
+        version: ver,
+        text: body,
+        category: cat,
+        tags: cleaned_tags,
+        contact: clean_contact,
+        images: clean_images,
+    };
     serde_json::to_string(&obj).map_err(|_| "构造反馈内容失败".into())
 }
 

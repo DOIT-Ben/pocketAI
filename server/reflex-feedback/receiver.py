@@ -96,7 +96,7 @@ def detect_image_ext(raw_bytes):
 def _stat_sig(path):
     try:
         st = os.stat(path)
-        return (path, st.st_mtime_ns, st.st_size)
+        return (path, st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
         return (path, -1, -1)
 
@@ -171,11 +171,21 @@ def save_status_map(mapping):
     os.makedirs(parent, exist_ok=True)
     tmp = f"{STATUS_STORE}.tmp.{secrets.token_hex(4)}"
     payload = json.dumps(mapping, ensure_ascii=False, indent=2).encode("utf-8")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(payload)
-    os.replace(tmp, STATUS_STORE)
-    _invalidate_items_cache()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.replace(tmp, STATUS_STORE)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    # Called under LOCK. Keep the sorted JSONL projection, never the old
+    # response. A changed store signature still forces a full rebuild.
+    if _ITEMS_CACHE["key"] is not None:
+        _ITEMS_CACHE.update(key=(_ITEMS_CACHE["key"][0], None), json=None, gzip=None)
 
 
 def _items_cache_entry():
@@ -185,6 +195,24 @@ def _items_cache_entry():
         return _ITEMS_CACHE["items"], _ITEMS_CACHE["json"], _ITEMS_CACHE["gzip"]
 
     statuses = load_status_map()
+    old = _ITEMS_CACHE["key"]
+    if old is not None and old[0] == key[0] and _ITEMS_CACHE["items"] is not None:
+        items = []
+        for item in _ITEMS_CACHE["items"]:
+            status = statuses.get(item["id"], "open")
+            items.append(item if item["status"] == status else dict(item, status=status))
+    else:
+        items = _read_items(statuses)
+    raw_json = json.dumps({"items": items}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    gz_json = gzip.compress(raw_json, compresslevel=5) if len(raw_json) >= 512 else None
+    _ITEMS_CACHE["key"] = key
+    _ITEMS_CACHE["items"] = items
+    _ITEMS_CACHE["json"] = raw_json
+    _ITEMS_CACHE["gzip"] = gz_json
+    return items, raw_json, gz_json
+
+
+def _read_items(statuses):
     items = []
     try:
         with open(STORE, "r", encoding="utf-8") as fh:
@@ -219,13 +247,7 @@ def _items_cache_entry():
     except OSError:
         pass
     items.sort(key=lambda x: x["time"], reverse=True)
-    raw_json = json.dumps({"items": items}, ensure_ascii=False).encode("utf-8")
-    gz_json = gzip.compress(raw_json, compresslevel=5) if len(raw_json) >= 512 else None
-    _ITEMS_CACHE["key"] = key
-    _ITEMS_CACHE["items"] = items
-    _ITEMS_CACHE["json"] = raw_json
-    _ITEMS_CACHE["gzip"] = gz_json
-    return items, raw_json, gz_json
+    return items
 
 
 def load_all_items():
@@ -270,6 +292,7 @@ select.pill{color:var(--fg)}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--fg);padding:4px 10px;border-radius:7px;font-size:12px;cursor:pointer}
 .btn:hover{background:#f3f5fa}
 .btn.primary{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:600}
+.pager{display:flex;align-items:center;gap:10px;margin-bottom:12px}.pager[hidden]{display:none}.pager button:disabled{opacity:.5;cursor:default}
 .empty{text-align:center;color:var(--dim);padding:48px 0;background:var(--card);border:1px dashed var(--line);border-radius:12px}
 .modal{position:fixed;inset:0;background:rgba(15,17,24,.78);display:none;align-items:center;justify-content:center;padding:20px;z-index:99}
 .modal.open{display:flex}
@@ -298,23 +321,39 @@ select.pill{color:var(--fg)}
     </select>
     <span class="stats" id="stats"></span>
   </div>
+  <nav class="pager" hidden aria-label="反馈分页">
+    <button class="btn" id="prev">上一页</button>
+    <span id="page-info" aria-live="polite"></span>
+    <button class="btn" id="next">下一页</button>
+  </nav>
   <div class="list" id="list"></div>
 </div>
 <div class="modal" id="modal"><img id="modal-img" alt="screenshot"></div>
 <script>
 let allItems=[], stFilter="all", catFilter="all";
+const pageSize=25, pager=document.querySelector(".pager"), prev=document.getElementById("prev"), next=document.getElementById("next");
+let pageIndex=0;
+prev.onclick=()=>{pageIndex--;render();};
+next.onclick=()=>{pageIndex++;render();};
+const timeFormat=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
 const listEl=document.getElementById("list"), statsEl=document.getElementById("stats");
 const modal=document.getElementById("modal"), modalImg=document.getElementById("modal-img");
 modal.onclick=()=>modal.classList.remove("open");
 document.addEventListener("keydown",e=>{if(e.key==="Escape")modal.classList.remove("open")});
-function fmtTime(ts){if(!ts)return"-";const d=new Date(ts*1000);return d.toLocaleString("zh-CN",{hour12:false});}
+function fmtTime(ts){if(!ts)return"-";const d=new Date(ts*1000);return Number.isFinite(d.getTime())?timeFormat.format(d):"-";}
 function esc(s){return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
 function render(){
   const openCnt=allItems.filter(x=>x.status!=="resolved").length;
   statsEl.textContent=`共 ${allItems.length} 条 · 待处理 ${openCnt} 条`;
   const rows=allItems.filter(x=>(stFilter==="all"||x.status===stFilter)&&(catFilter==="all"||x.category===catFilter));
+  const pages=Math.ceil(rows.length/pageSize);
+  pageIndex=Math.max(0,Math.min(pageIndex,pages-1));
+  pager.hidden=pages<2;
+  prev.disabled=pageIndex===0;
+  next.disabled=pageIndex+1>=pages;
+  document.getElementById("page-info").textContent=(pageIndex+1)+" / "+pages;
   if(!rows.length){listEl.innerHTML='<div class="empty">当前筛选条件下暂无反馈</div>';return;}
-  listEl.innerHTML=rows.map(x=>{
+  listEl.innerHTML=rows.slice(pageIndex*pageSize,(pageIndex+1)*pageSize).map(x=>{
     const tags=(x.tags||[]).map(t=>`<span class="badge tag"># ${esc(t)}</span>`).join("");
     const imgs=(x.images||[]).map(f=>`<img src="img/${encodeURIComponent(f)}" loading="lazy" data-full="img/${encodeURIComponent(f)}" alt="附件截图">`).join("");
     const isRes=x.status==="resolved";
@@ -363,14 +402,14 @@ async function load(){
   const r=await fetch("api/items");
   if(!r.ok){listEl.innerHTML='<div class="empty">加载失败（HTTP '+r.status+'）</div>';return;}
   const data=await r.json();
-  allItems=data.items||[];
+  allItems=data.items||[];pageIndex=0;
   render();
 }
 document.querySelectorAll(".pill[data-st]").forEach(b=>b.onclick=()=>{
   document.querySelectorAll(".pill[data-st]").forEach(x=>x.classList.remove("on"));
-  b.classList.add("on");stFilter=b.dataset.st;render();
+  b.classList.add("on");stFilter=b.dataset.st;pageIndex=0;render();
 });
-document.getElementById("cat").onchange=e=>{catFilter=e.target.value;render();};
+document.getElementById("cat").onchange=e=>{catFilter=e.target.value;pageIndex=0;render();};
 document.getElementById("refresh").onclick=load;
 load();
 </script>
@@ -556,9 +595,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         with LOCK:
             mapping = load_status_map()
-            mapping[item_id] = status
             try:
-                save_status_map(mapping)
+                if mapping.get(item_id) != status:
+                    mapping[item_id] = status
+                    save_status_map(mapping)
             except OSError:
                 self._reply(503)
                 return

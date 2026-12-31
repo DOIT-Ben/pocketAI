@@ -122,23 +122,29 @@ def run(folder, count):
                 "nodes",
                 page.locator("*").count(),
             )
-            print(
-                "admin render + layout ms",
-                stats(
-                    page.evaluate(
-                        """() => Array.from({length:9},()=>{
+            render_times = stats(
+                page.evaluate(
+                    """() => Array.from({length:9},()=>{
                 const t = performance.now(); render(); void listEl.offsetHeight; return performance.now()-t;})"""
-                    )
-                ),
+                )
             )
+            print("admin render + layout ms", render_times)
             if "--check" in sys.argv:
-                assert page.locator(".card").count() <= 50
+                assert render_times[0] < 50, render_times
+                page_size = page.locator(".card").count()
+                assert 0 < page_size <= 50
                 page.locator("#next").click()
                 assert (
                     page.locator(".card .badge").first.inner_text()
-                    == f"FB-20261231-{count-51:06X}"
+                    == f"FB-20261231-{count-page_size-1:06X}"
                 )
                 page.locator("#prev").click()
+                page.locator("#cat").select_option("建议")
+                assert (
+                    page.locator(".card").count() == 0
+                    and page.locator("#next").is_hidden()
+                )
+                page.locator("#cat").select_option("all")
                 page.locator("[data-toggle]").first.click()
                 page.wait_for_selector(".card.resolved")
                 page.locator('[data-st="resolved"]').click()

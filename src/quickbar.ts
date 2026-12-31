@@ -606,7 +606,7 @@ function setAskMode(on: boolean) {
 
 function renderLoadingInCard(pendingQuestion?: string) {
   const frag = document.createDocumentFragment();
-  renderHistoryNodes(frag);
+  clearTransient();
   if (pendingQuestion) {
     const q = document.createElement("div");
     q.className = "turn-q";
@@ -621,12 +621,33 @@ function renderLoadingInCard(pendingQuestion?: string) {
   const s2 = document.createElement("div");
   s2.className = "shimmer short";
   frag.append(label, s1, s2);
-  cardBody.replaceChildren(frag);
+  cardBody.appendChild(frag);
   cardBody.scrollTop = cardBody.scrollHeight;
 }
 
-function renderHistoryNodes(frag: DocumentFragment) {
-  for (const t of turns) {
+// Completed turns are append-only. Only the pending question, loading
+// indicator or error notice at the end is transient.
+let renderedTurns = 0;
+let historyEnd: ChildNode | null = null;
+function clearHistory() {
+  turns = [];
+  renderedTurns = 0;
+  historyEnd = null;
+  cardBody.replaceChildren();
+}
+
+function clearTransient() {
+  if (!turns.length && renderedTurns) clearHistory();
+  while (cardBody.lastChild !== historyEnd && cardBody.lastChild) {
+    cardBody.lastChild.remove();
+  }
+}
+
+function renderTurnsInCard() {
+  clearTransient();
+  const frag = document.createDocumentFragment();
+  for (let i = renderedTurns; i < turns.length; i++) {
+    const t = turns[i];
     if (t.question) {
       const q = document.createElement("div");
       q.className = "turn-q";
@@ -635,12 +656,9 @@ function renderHistoryNodes(frag: DocumentFragment) {
     }
     frag.appendChild(renderMarkdownFragment(t.answer));
   }
-}
-
-function renderTurnsInCard() {
-  const frag = document.createDocumentFragment();
-  renderHistoryNodes(frag);
-  cardBody.replaceChildren(frag);
+  cardBody.appendChild(frag);
+  historyEnd = cardBody.lastChild;
+  renderedTurns = turns.length;
   cardBody.scrollTop = cardBody.scrollHeight;
 }
 
@@ -649,7 +667,7 @@ function renderNoticeInCard(
   opts: { showLogin?: boolean; showRetry?: boolean },
 ) {
   const frag = document.createDocumentFragment();
-  renderHistoryNodes(frag);
+  clearTransient();
 
   const box = document.createElement("div");
   box.className = "notice-box";
@@ -692,7 +710,7 @@ function renderNoticeInCard(
 
   box.append(p, ops);
   frag.appendChild(box);
-  cardBody.replaceChildren(frag);
+  cardBody.appendChild(frag);
   cardBody.scrollTop = cardBody.scrollHeight;
 }
 
@@ -734,7 +752,7 @@ async function runQuery(
   if (!isFollowup) {
     currentAction = action;
     currentCustomInstruction = customInstruction;
-    turns = [];
+    clearHistory();
     lastAnswerText = "";
     lastConversationUrl = null;
   }
@@ -754,15 +772,15 @@ async function runQuery(
   renderLoadingInCard(isFollowup ? customInstruction ?? undefined : undefined);
 
   const desiredHeight = turns.length > 0 ? CARD_TALL_H : CARD_H;
-  await invoke("quickbar_resize", {
-    width: CARD_W,
-    height: desiredHeight,
-    cardOpen: true,
-    activate: false,
-  });
-
-  const ctx = isFollowup ? buildConversationContext() : null;
   try {
+    await invoke("quickbar_resize", {
+      width: CARD_W,
+      height: desiredHeight,
+      cardOpen: true,
+      activate: false,
+    });
+    if (mySeq !== reqSeq) return;
+    const ctx = isFollowup ? buildConversationContext() : null;
     const res = await invoke<QuickAnswerResponse>("quickbar_answer", {
       client: activeClient,
       action: isFollowup ? "question" : action,
@@ -805,7 +823,7 @@ async function runQuery(
     updateCardHeader(res.latency_ms);
     renderTurnsInCard();
 
-    if (lastAnswerText.length > 260 || turns.length > 1) {
+    if (desiredHeight !== CARD_TALL_H && (lastAnswerText.length > 260 || turns.length > 1)) {
       void invoke("quickbar_resize", {
         width: CARD_W,
         height: CARD_TALL_H,
@@ -856,7 +874,7 @@ function resetToPill(payload: QuickbarShowPayload) {
   askMode = false;
   loading = false;
   pinned = false;
-  turns = [];
+  clearHistory();
   lastAnswerText = "";
   lastConversationUrl = null;
   currentCustomInstruction = null;
@@ -899,18 +917,21 @@ function resetToPill(payload: QuickbarShowPayload) {
 
 btnCopy.addEventListener("click", async () => {
   if (!selectedText) return;
+  const seq = reqSeq;
   try {
     await invoke("quickbar_copy_text", { text: selectedText });
+    if (seq !== reqSeq) return;
     btnCopy.textContent = "已复制";
     btnCopy.classList.add("copied");
     if (copyHideTimer !== null) clearTimeout(copyHideTimer);
     copyHideTimer = window.setTimeout(() => {
       copyHideTimer = null;
+      if (seq !== reqSeq) return;
       stopSpeaking();
       void invoke("quickbar_hide");
     }, 320);
   } catch {
-    btnCopy.textContent = "失败";
+    if (seq === reqSeq) btnCopy.textContent = "失败";
   }
 });
 
@@ -1060,6 +1081,15 @@ void listen<QuickbarShowPayload>("quickbar-show", (ev) => {
 });
 
 void listen("quickbar-hidden", () => {
+  reqSeq += 1;
+  clearHistory();
+  lastAnswerText = "";
+  selectedText = "";
+  cardQuote.textContent = "";
+  lastConversationUrl = null;
+  currentCustomInstruction = null;
+  if (copyHideTimer !== null) clearTimeout(copyHideTimer);
+  copyHideTimer = null;
   stopSpeaking();
 });
 

@@ -77,6 +77,7 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
   var bodyBgEl = null;
   var syncScheduled = false;
   var booted = false;
+  var inlineStyles = [];
 
   function findNonce() {{
     var n = document.querySelector('style[nonce],script[nonce]');
@@ -100,7 +101,7 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
 
   function isColored(c) {{
     if (!c || c === 'transparent') return false;
-    return !/^rgba?\([^)]*,\s*0(?:\.0+)?\s*\)$/i.test(c);
+    return !/^rgba\([^)]*,\s*0(?:\.0+)?\s*\)$/i.test(c);
   }}
 
   function syncSiteBg() {{
@@ -111,8 +112,7 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
     }}
     htmlTransEl = ensureStyle('__pocketai_html_transparent__');
     bodyBgEl = ensureStyle('__pocketai_body_bg__');
-    var prevBodyBg = bodyBgEl.textContent;
-    bodyBgEl.textContent = '';
+    bodyBgEl.disabled = true;
     htmlTransEl.disabled = true;
     var hBg = '';
     var scheme = '';
@@ -131,17 +131,17 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
         bOverflow = bs.overflowY;
       }}
     }} catch (_) {{}}
+    var rules = '';
     if (isColored(hBg) && !isColored(bBg)) {{
-      bodyBgEl.textContent = 'body{{background-color:' + hBg + ';}}';
+      rules = 'body{{background-color:' + hBg + ';}}';
     }} else if (!isColored(hBg) && !isColored(bBg) && scheme.indexOf('dark') !== 0) {{
-      bodyBgEl.textContent = 'body{{background-color:#ffffff;}}';
-    }} else if (prevBodyBg) {{
-      bodyBgEl.textContent = '';
+      rules = 'body{{background-color:#ffffff;}}';
     }}
     if (document.body && bOverflow === 'visible') {{
-      document.body.style.overflowY = 'auto';
-      document.body.style.overflowX = 'hidden';
+      rules += 'body{{overflow-y:auto;overflow-x:hidden;}}';
     }}
+    if (bodyBgEl.textContent !== rules) bodyBgEl.textContent = rules;
+    bodyBgEl.disabled = false;
   }}
 
   function scheduleSyncBg() {{
@@ -150,33 +150,42 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
     Promise.resolve().then(syncSiteBg);
   }}
 
+  function setInline(el, name, value) {{
+    var st = el.style;
+    var prev = st.getPropertyValue(name), priority = st.getPropertyPriority(name);
+    st.setProperty(name, value, 'important');
+    inlineStyles.push([el, name, prev, priority, st.getPropertyValue(name)]);
+  }}
+
+  function restoreInline() {{
+    for (var [el,name,value,priority,ours] of inlineStyles) {{
+      var st = el.style;
+      if (st.getPropertyValue(name) === ours && st.getPropertyPriority(name) === 'important') {{
+        st.setProperty(name, value, priority);
+      }}
+    }}
+    inlineStyles = [];
+  }}
+
   function applyInlineFallback(r) {{
     var root = document.documentElement;
-    if (!root) return;
-    if (r > 0) {{
-      root.style.setProperty('background-color', 'transparent', 'important');
-      root.style.setProperty('background-image', 'linear-gradient(transparent,transparent)', 'important');
-      root.style.setProperty('height', '100%', 'important');
-      root.style.setProperty('overflow', 'hidden', 'important');
-      if (document.body) {{
-        document.body.style.setProperty('height', '100%', 'important');
-        document.body.style.setProperty('clip-path', 'inset(0px round 0px 0px ' + r + 'px ' + r + 'px)', 'important');
-      }}
-    }} else {{
-      root.style.removeProperty('background-color');
-      root.style.removeProperty('background-image');
-      root.style.removeProperty('height');
-      root.style.removeProperty('overflow');
-      if (document.body) {{
-        document.body.style.removeProperty('height');
-        document.body.style.removeProperty('clip-path');
-      }}
+    setInline(root, 'background-color', 'transparent');
+    setInline(root, 'background-image', 'linear-gradient(transparent,transparent)');
+    setInline(root, 'height', '100%');
+    setInline(root, 'overflow', 'hidden');
+    if (document.body) {{
+      setInline(document.body, 'height', '100%');
+      setInline(document.body, 'clip-path', 'inset(0px round 0px 0px ' + r + 'px ' + r + 'px)');
     }}
   }}
 
   function applyRadius(r) {{
-    curRadius = Number(r) > 0 ? Math.round(Number(r)) : 0;
+    var next = Number(r) > 0 ? Math.round(Number(r)) : 0;
+    if (next === curRadius && clipEl && clipEl.isConnected && htmlTransEl.isConnected &&
+        bodyBgEl.isConnected && (next === 0 || (clipEl.sheet && clipEl.textContent))) return;
+    curRadius = next;
     if (!document.documentElement) return;
+    restoreInline();
     htmlTransEl = ensureStyle('__pocketai_html_transparent__');
     clipEl = ensureStyle('__pocketai_corner_clip__');
     bodyBgEl = ensureStyle('__pocketai_body_bg__');
@@ -189,7 +198,6 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
       htmlTransEl.textContent = '';
       clipEl.textContent = '';
       bodyBgEl.textContent = '';
-      applyInlineFallback(0);
     }}
   }}
 
@@ -220,11 +228,11 @@ fn site_corner_clip_script(initial_radius: u32) -> String {
   }}
   document.addEventListener('DOMContentLoaded', function() {{
     boot();
-    syncSiteBg();
+    scheduleSyncBg();
   }}, {{ once: true }});
   window.addEventListener('load', function() {{
     boot();
-    syncSiteBg();
+    scheduleSyncBg();
   }}, {{ once: true }});
 }})();"#
     )
@@ -235,11 +243,9 @@ static ACTIVE_SIDECAR: AtomicBool = AtomicBool::new(false);
 static MAIN_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 static PROGRAMMATIC_RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 static VISIBILITY_GEN: AtomicU64 = AtomicU64::new(0);
-static BOUNDS_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
 static FOCUS_GEN: AtomicU64 = AtomicU64::new(0);
 static QUICKBAR_PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
 static ORB_DRAGGING: AtomicBool = AtomicBool::new(false);
-static SETTINGS_IO_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -261,6 +267,9 @@ struct ClientRuntime {
 
 #[derive(Default)]
 struct RuntimeCache {
+    bounds_save: BoundsSave,
+    hide_timer: Option<tauri::async_runtime::JoinHandle<()>>,
+    inactive_timers: [Option<tauri::async_runtime::JoinHandle<()>>; 4],
     ui_layout: Option<LayoutKey>,
     clients: [ClientRuntime; 4],
     sidecars: [ClientRuntime; 4],
@@ -508,6 +517,7 @@ struct OrbInitPayload {
 }
 
 struct AppState {
+    settings_writer: Arc<SettingsWriter>,
     settings: Mutex<Settings>,
     actions: Mutex<actions::ActionCatalog>,
     selection: Mutex<SelectionState>,
@@ -568,16 +578,47 @@ fn load_settings(app: &AppHandle) -> Settings {
 }
 
 fn save_settings_to_path(path: &Path, s: &Settings) {
-    if let Ok(t) = serde_json::to_string_pretty(s) {
-        let _io = lock(&SETTINGS_IO_LOCK);
-        let _ = actions::atomic_write_bytes(path, t.as_bytes());
+    if let Ok(bytes) = serde_json::to_vec_pretty(s)
+        && actions::atomic_write_bytes(path, &bytes).is_err()
+    {
+        eprintln!("pocketAI: 保存设置失败，原文件保持不变");
     }
 }
 
-fn save_settings(app: &AppHandle, s: &Settings) {
-    if let Some(p) = settings_path(app) {
-        save_settings_to_path(&p, s);
+// At most one snapshot waiting behind an active write. Consume the slot only
+// AFTER taking the I/O lock: the shutdown flush cannot overtake an older write.
+// The worker never touches AppState or a window, including on exit.
+struct SettingsWriter {
+    path: Option<PathBuf>,
+    pending: Mutex<Option<Settings>>,
+    io: Mutex<()>,
+}
+
+impl SettingsWriter {
+    fn new(path: Option<PathBuf>) -> Self {
+        Self { path, pending: Mutex::new(None), io: Mutex::new(()) }
     }
+
+    fn enqueue(self: &Arc<Self>, settings: &MutexGuard<'_, Settings>) {
+        if lock(&self.pending).replace((**settings).clone()).is_none() {
+            let writer = Arc::clone(self);
+            tauri::async_runtime::spawn_blocking(move || writer.flush());
+        }
+    }
+
+    fn flush(&self) {
+        let _io = lock(&self.io);
+        let pending = lock(&self.pending).take();
+        if let (Some(path), Some(snapshot)) = (&self.path, pending) {
+            save_settings_to_path(path, &snapshot);
+        }
+    }
+}
+
+// Enforce enqueue order at compile time: detached snapshots can arrive late
+// and overwrite a newer client, hotkey, or window preset.
+fn save_settings(app: &AppHandle, s: &MutexGuard<'_, Settings>) {
+    app.state::<AppState>().settings_writer.enqueue(s);
 }
 
 fn theme_of(mode: &str) -> Option<Theme> {
@@ -767,8 +808,9 @@ fn layout(app: &AppHandle, window: &Window) {
         });
     }
     // Only resize the currently active webview; hidden/suspended webviews sync lazily on switch.
-    let target_label = active_webview_label(&active_id);
-    if (need_site || need_round_sync) && let Some(site) = app.get_webview(&target_label) {
+    if (need_site || need_round_sync)
+        && let Some(site) = app.get_webview(&active_webview_label(&active_id))
+    {
         if need_site {
             let _ = site.set_bounds(Rect {
                 position: Position::Logical(LogicalPosition::new(inset, site_y)),
@@ -793,6 +835,9 @@ fn schedule_focus_composer(app: &AppHandle, client_id: String) {
     let my_gen = FOCUS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if FOCUS_GEN.load(Ordering::SeqCst) != my_gen {
+            return;
+        }
         let client = clients::find_or_default(&client_id);
         let label = active_webview_label(client.id);
         if let Some(v) = app.get_webview(&label) {
@@ -829,6 +874,9 @@ fn schedule_hide_suspend(app: &AppHandle) {
         return;
     }
     let my_gen = VISIBILITY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Some(old) = lock(&state.runtime).hide_timer.take() {
+        old.abort();
+    }
     for (idx, client) in clients::ALL.iter().enumerate() {
         let should_lower = {
             let mut rt = lock(&state.runtime);
@@ -843,37 +891,45 @@ fn schedule_hide_suspend(app: &AppHandle) {
             memory::set_memory_low(&v, true);
         }
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let owner = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(HIDE_SUSPEND_DELAY_SECS)).await;
-        if VISIBILITY_GEN.load(Ordering::SeqCst) != my_gen {
-            return;
-        }
-        let state = app.state::<AppState>();
-        if !lock(&state.settings).suspend_in_background {
-            return;
-        }
-        let Some(w) = app.get_window("main") else { return };
-        let hidden = !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false);
-        if !hidden {
-            return;
-        }
-        for (idx, client) in clients::ALL.iter().enumerate() {
-            let need_suspend = {
-                let mut rt = lock(&state.runtime);
-                if !rt.clients[idx].suspended {
-                    rt.clients[idx].suspended = true;
-                    rt.clients[idx].low_mem = true;
-                    true
-                } else {
-                    false
+        // Cancellation cannot retract a closure already in the event queue.
+        // Recheck the generation on the UI thread before changing visibility.
+        let app = owner.clone();
+        let _ = owner.run_on_main_thread(move || {
+            if VISIBILITY_GEN.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            let state = app.state::<AppState>();
+            if !lock(&state.settings).suspend_in_background {
+                return;
+            }
+            let Some(w) = app.get_window("main") else { return };
+            if w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false) {
+                return;
+            }
+            for (idx, client) in clients::ALL.iter().enumerate() {
+                let Some(v) = app.get_webview(&format!("site-{}", client.id)) else { continue };
+                {
+                    let mut rt = lock(&state.runtime);
+                    let slot = &mut rt.clients[idx];
+                    if slot.suspended {
+                        continue;
+                    }
+                    slot.suspended = true;
+                    slot.low_mem = true;
                 }
-            };
-            if need_suspend && let Some(v) = app.get_webview(&format!("site-{}", client.id)) {
                 memory::try_suspend(&v);
             }
-        }
+        });
     });
+    let mut rt = lock(&state.runtime);
+    if VISIBILITY_GEN.load(Ordering::SeqCst) == my_gen {
+        rt.hide_timer = Some(task);
+    } else {
+        task.abort();
+    }
 }
 
 fn schedule_inactive_client_suspend(app: &AppHandle, inactive_idx: usize, inactive_id: String) {
@@ -889,50 +945,90 @@ fn schedule_inactive_client_suspend(app: &AppHandle, inactive_idx: usize, inacti
         rt.clients[inactive_idx].suspend_gen += 1;
         rt.clients[inactive_idx].suspend_gen
     };
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let owner = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(SWITCH_SUSPEND_DELAY_SECS)).await;
-        let state = app.state::<AppState>();
-        let (active, suspend_on) = {
-            let s = lock(&state.settings);
-            (s.client.clone(), s.suspend_in_background)
-        };
-        if !suspend_on || active == inactive_id {
-            return;
-        }
-        let should_suspend = {
-            let mut rt = lock(&state.runtime);
-            let slot = &mut rt.clients[inactive_idx];
-            if slot.suspend_gen == my_gen && !slot.suspended {
+        let app = owner.clone();
+        let _ = owner.run_on_main_thread(move || {
+            let state = app.state::<AppState>();
+            {
+                let s = lock(&state.settings);
+                if !s.suspend_in_background || s.client == inactive_id {
+                    return;
+                }
+            }
+            let Some(v) = app.get_webview(&format!("site-{inactive_id}")) else { return };
+            {
+                let mut rt = lock(&state.runtime);
+                let slot = &mut rt.clients[inactive_idx];
+                if slot.suspend_gen != my_gen || slot.visible || slot.suspended {
+                    return;
+                }
                 slot.suspended = true;
                 slot.low_mem = true;
-                true
-            } else {
-                false
             }
-        };
-        if should_suspend && let Some(v) = app.get_webview(&format!("site-{inactive_id}")) {
             memory::try_suspend(&v);
-        }
+        });
     });
+    let mut rt = lock(&state.runtime);
+    if rt.clients[inactive_idx].suspend_gen != my_gen {
+        task.abort();
+    } else if let Some(old) = rt.inactive_timers[inactive_idx].replace(task) {
+        old.abort();
+    }
 }
 
-fn schedule_bounds_save(app: &AppHandle, mark_custom_mode: bool) {
-    let my_gen = BOUNDS_SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+/// One worker per burst. Move events extend the deadline without discarding
+/// the resize intent. A programmatic resize supersedes earlier manual input.
+#[derive(Default)]
+struct BoundsSave {
+    deadline: Option<tokio::time::Instant>,
+    manual_resize: bool,
+}
+
+impl BoundsSave {
+    fn schedule(&mut self, resized: bool, programmatic: bool) -> bool {
+        if resized {
+            self.manual_resize = !programmatic;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+        self.deadline.replace(deadline).is_none()
+    }
+
+    fn poll(&mut self) -> Result<bool, tokio::time::Instant> {
+        if let Some(deadline) = self.deadline
+            && deadline > tokio::time::Instant::now()
+        {
+            return Err(deadline);
+        }
+        self.deadline = None;
+        Ok(std::mem::take(&mut self.manual_resize))
+    }
+}
+
+fn schedule_bounds_save(app: &AppHandle, resized: bool) {
+    let state = app.state::<AppState>();
+    let programmatic = PROGRAMMATIC_RESIZE_GEN.load(Ordering::SeqCst) != 0;
+    if !lock(&state.runtime).bounds_save.schedule(resized, programmatic) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        if BOUNDS_SAVE_GEN.load(Ordering::SeqCst) != my_gen {
-            return;
-        }
+        let state = app.state::<AppState>();
+        let mark_custom_mode = loop {
+            let result = lock(&state.runtime).bounds_save.poll();
+            match result {
+                Ok(manual) => break manual,
+                Err(until) => tokio::time::sleep_until(until).await,
+            }
+        };
         let Some(w) = app.get_window("main") else { return };
         if !w.is_visible().unwrap_or(false) {
             return;
         }
         if let Some(bounds) = placement::capture_bounds(&w) {
             let mut mode_changed = false;
-            let snapshot = {
-                let state = app.state::<AppState>();
+            {
                 let mut s = lock(&state.settings);
                 let mut dirty = false;
                 if s.bounds != Some(bounds) {
@@ -947,10 +1043,9 @@ fn schedule_bounds_save(app: &AppHandle, mark_custom_mode: bool) {
                     dirty = true;
                     mode_changed = true;
                 }
-                if dirty { Some(s.clone()) } else { None }
-            };
-            if let Some(s) = snapshot {
-                save_settings(&app, &s);
+                if dirty {
+                    save_settings(&app, &s);
+                }
             }
             if mode_changed {
                 let _ = app.emit_to("settings", "window-mode-changed", "custom");
@@ -1037,6 +1132,9 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
             }
             let (need_resume, need_zoom, need_layout, need_show, need_round_sync) = {
                 let mut rt = lock(&state.runtime);
+                if let Some(timer) = rt.inactive_timers[idx].take() {
+                    timer.abort();
+                }
                 let slot = &mut rt.clients[idx];
                 slot.suspend_gen += 1;
                 let need_resume = slot.suspended || slot.low_mem;
@@ -1653,6 +1751,9 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
         let in_sidecar = ACTIVE_SIDECAR.load(Ordering::SeqCst);
         let need_resume = {
             let mut rt = lock(&state.runtime);
+            if let Some(timer) = rt.hide_timer.take() {
+                timer.abort();
+            }
             let slot = if in_sidecar {
                 &mut rt.sidecars[active_idx]
             } else {
@@ -1665,9 +1766,10 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
             was
         };
         let label = active_webview_label(&active);
-        if let Some(v) = app.get_webview(&label) {
+        let view = app.get_webview(&label);
+        if let Some(v) = &view {
             if need_resume {
-                memory::resume(&v);
+                memory::resume(v);
             }
             let _ = v.show();
         }
@@ -1677,6 +1779,14 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
         let _ = w.unminimize();
         placement::force_foreground(&w);
         let _ = app.emit_to("ui", "window-focused", true);
+        // On a login launch, reveal the local shell before constructing the
+        // external page. A bridge request may have opened a sidecar instead.
+        if view.is_none() && !in_sidecar
+            && let Err(error) = show_client(app, &w, &active)
+        {
+            ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
+            emit_selection_ui(app, true, error, true, false, false);
+        }
         layout(app, &w);
         let _ = app.emit_to("orb", "orb-main-state", true);
         schedule_focus_composer(app, active);
@@ -1714,17 +1824,12 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
     let fresh_sidecar = req.session_mode == "new";
     let include_context = req.include_context && req.context.is_some();
 
-    let snap_to_save = {
+    {
         let mut s = lock(&state.settings);
         if s.client != target_client_id {
             s.client = target_client_id.clone();
-            Some(s.clone())
-        } else {
-            None
+            save_settings(&app, &s);
         }
-    };
-    if let Some(snap) = snap_to_save {
-        save_settings(&app, &snap);
     }
 
     let version = {
@@ -2443,14 +2548,13 @@ fn snap_orb_to_edge(app: &AppHandle) {
         let s = lock(&state.settings);
         (s.floating_orb_side.clone(), s.floating_orb_y_ratio)
     };
-    let snap = {
+    {
         let state = app.state::<AppState>();
         let mut s = lock(&state.settings);
         s.floating_orb_side = new_side.clone();
         s.floating_orb_y_ratio = new_y_ratio;
-        s.clone()
-    };
-    save_settings(app, &snap);
+        save_settings(app, &s);
+    }
 
     let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
     let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
@@ -2770,12 +2874,12 @@ fn set_theme_mode(app: AppHandle, state: State<AppState>, mode: String) {
 #[tauri::command]
 fn set_zoom_percent(app: AppHandle, state: State<AppState>, percent: u32) -> u32 {
     let clamped = percent.clamp(70, 150);
-    let (active_id, snapshot) = {
+    let active_id = {
         let mut s = lock(&state.settings);
         s.zoom_percent = clamped;
-        (s.client.clone(), s.clone())
+        save_settings(&app, &s);
+        s.client.clone()
     };
-    save_settings(&app, &snapshot);
     let active_idx = client_index(&active_id);
     let in_sidecar = ACTIVE_SIDECAR.load(Ordering::SeqCst);
     {
@@ -2796,12 +2900,11 @@ fn set_zoom_percent(app: AppHandle, state: State<AppState>, percent: u32) -> u32
 #[tauri::command]
 fn set_opacity_percent(app: AppHandle, state: State<AppState>, percent: u8) -> u8 {
     let norm = placement::normalize_opacity(percent);
-    let snapshot = {
+    {
         let mut s = lock(&state.settings);
         s.opacity_percent = norm;
-        s.clone()
-    };
-    save_settings(&app, &snapshot);
+        save_settings(&app, &s);
+    }
     if let Some(w) = app.get_window("main") {
         placement::apply_opacity(&w, norm);
     }
@@ -2814,12 +2917,11 @@ fn set_window_mode(app: AppHandle, state: State<AppState>, mode: String) -> Stri
         "compact" | "reading" => mode,
         _ => "custom".to_string(),
     };
-    let snapshot = {
+    {
         let mut s = lock(&state.settings);
         s.window_mode = norm.clone();
-        s.clone()
-    };
-    save_settings(&app, &snapshot);
+        save_settings(&app, &s);
+    }
     if norm != "custom"
         && let Some(w) = app.get_window("main")
     {
@@ -2837,12 +2939,11 @@ fn set_window_mode(app: AppHandle, state: State<AppState>, mode: String) -> Stri
             let _ = w.unmaximize();
             placement::apply_bounds(&w, target);
             layout(&app, &w);
-            let snap = {
+            {
                 let mut s = lock(&state.settings);
                 s.bounds = Some(target);
-                s.clone()
-            };
-            save_settings(&app, &snap);
+                save_settings(&app, &s);
+            }
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(600)).await;
                 let _ = PROGRAMMATIC_RESIZE_GEN.compare_exchange(
@@ -2872,6 +2973,22 @@ fn set_suspend_in_background(app: AppHandle, state: State<AppState>, enabled: bo
         save_settings(&app, &s);
     }
     if !enabled {
+        VISIBILITY_GEN.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut rt = lock(&state.runtime);
+            if let Some(timer) = rt.hide_timer.take() {
+                timer.abort();
+            }
+            for timer in &mut rt.inactive_timers {
+                if let Some(task) = timer.take() {
+                    task.abort();
+                }
+            }
+            for slot in &mut rt.clients {
+                slot.suspend_gen += 1;
+                slot.low_mem = false;
+            }
+        }
         for c in clients::ALL {
             if let Some(v) = app.get_webview(&format!("site-{}", c.id)) {
                 memory::set_memory_low(&v, false);
@@ -2919,12 +3036,11 @@ fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) 
 
 #[tauri::command]
 fn set_floating_orb(app: AppHandle, state: State<AppState>, enabled: bool) -> bool {
-    let snap = {
+    {
         let mut s = lock(&state.settings);
         s.floating_orb_enabled = enabled;
-        s.clone()
-    };
-    save_settings(&app, &snap);
+        save_settings(&app, &s);
+    }
     sync_floating_orb_runtime(&app, enabled);
     enabled
 }
@@ -3850,19 +3966,16 @@ fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
     {
         let mut s = lock(&state.settings);
         *s = defaults.clone();
+        save_settings(&app, &s);
     }
-    save_settings(&app, &defaults);
 
     let fresh_actions = {
         let mut cat = lock(&state.actions);
         cat.reset_all();
-        let snap = cat.clone();
-        let list = cat.list();
-        drop(cat);
         if let Some(p) = actions_path(&app) {
-            let _ = snap.save(&p);
+            let _ = cat.save(&p);
         }
-        list
+        cat.list()
     };
 
     state.hotkey_paused.store(false, Ordering::SeqCst);
@@ -4093,19 +4206,18 @@ async fn submit_feedback(
     let version = app.package_info().version.to_string();
     let clean_contact = contact.trim().to_string();
     let expected_images = images.len();
-    let payload = feedback::build_payload(
-        &version,
-        &category,
-        &tags,
-        &text,
-        Some(&clean_contact),
-        &images,
-    )?;
-    let res =
-        tokio::task::spawn_blocking(move || feedback::submit_http_post(&payload, expected_images))
-            .await
-            .map_err(|_| "发送过程出现异常，请稍后重试".to_string())?;
-    let receipt = res?;
+    let receipt = tokio::task::spawn_blocking({
+        let contact = clean_contact.clone();
+        move || {
+            let payload = feedback::build_payload(
+                &version, &category, &tags, &text, Some(&contact), &images,
+            )?;
+            drop(images);
+            feedback::submit_http_post(&payload, expected_images)
+        }
+    })
+    .await
+    .map_err(|_| "发送过程出现异常，请稍后重试".to_string())??;
     {
         let state = app.state::<AppState>();
         let mut s = state.settings.lock().unwrap();
@@ -4396,6 +4508,7 @@ pub fn run() {
             let startup_uri = std::env::args().find(|a| a.starts_with("pocketai://"));
 
             app.manage(AppState {
+                settings_writer: Arc::new(SettingsWriter::new(settings_path(&handle))),
                 settings: Mutex::new(settings.clone()),
                 actions: Mutex::new(catalog),
                 selection: Mutex::new(SelectionState {
@@ -4497,9 +4610,12 @@ pub fn run() {
                 LogicalSize::new(ui_w, ui_h),
             )?;
             let client = clients::find_or_default(&settings.client);
-            let _ = show_client(&handle, &window, client.id);
-            if start_background {
-                schedule_hide_suspend(&handle);
+            if !start_background
+                && let Err(error) = show_client(&handle, &window, client.id)
+            {
+                ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
+                layout(&handle, &window);
+                emit_selection_ui(&handle, true, error, true, false, false);
             }
 
             let (h2, w2) = (handle.clone(), window.clone());
@@ -4687,13 +4803,13 @@ pub fn run() {
                         sync_selection_popup_runtime(app, next_en, &mode);
                     }
                     "toggle_orb" => {
-                        let (next_en, snap) = {
+                        let next_en = {
                             let state = app.state::<AppState>();
                             let mut s = lock(&state.settings);
                             s.floating_orb_enabled = !s.floating_orb_enabled;
-                            (s.floating_orb_enabled, s.clone())
+                            save_settings(app, &s);
+                            s.floating_orb_enabled
                         };
-                        save_settings(app, &snap);
                         sync_floating_orb_runtime(app, next_en);
                     }
                     "paste" => {
@@ -4748,6 +4864,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building pocketAI")
         .run(|app, event| match event {
+            tauri::RunEvent::Exit => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.settings_writer.flush();
+                }
+            }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
                 for u in urls {

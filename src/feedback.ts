@@ -97,6 +97,9 @@ let currentCategory = "问题";
 let selectedTags: string[] = [];
 let images: AttachedImage[] = [];
 let sending = false;
+// The in-flight file stays here until decoded. Reserve before the first await
+// so drop, paste and file-picker events share one limit and one decoder.
+const pendingFiles: File[] = [];
 let lastReceiptId = "";
 let copyTimer: number | null = null;
 
@@ -122,7 +125,7 @@ function syncSendState() {
   tagCountEl.textContent = "";
   imgCountEl.textContent = `${images.length} / ${MAX_IMAGES}`;
   const hasContent = textEl.value.trim().length > 0 || selectedTags.length > 0;
-  sendBtn.disabled = sending || !hasContent;
+  sendBtn.disabled = sending || pendingFiles.length > 0 || !hasContent;
   sendBtn.textContent = sending ? "发送中…" : "发送";
 }
 
@@ -202,14 +205,13 @@ function renderImages() {
   syncSendState();
 }
 
-function dataUrlToPayload(dataUrl: string): { mime: string; data: string; bytes: number } | null {
-  const m = dataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
-  if (!m) return null;
-  const mime = m[1];
-  const data = m[2];
-  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
-  const bytes = Math.floor((data.length * 3) / 4) - padding;
-  return { mime, data, bytes };
+function previewUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reader.onabort = () => reject(new Error("生成截图预览失败"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function loadImageElement(file: Blob): Promise<HTMLImageElement> {
@@ -251,20 +253,22 @@ async function compressImage(file: File): Promise<AttachedImage> {
 
     for (const fmt of formats) {
       for (const q of fmt.qualities) {
-        const dataUrl = canvas.toDataURL(fmt.mime, q);
-        const parsed = dataUrlToPayload(dataUrl);
-        if (!parsed) continue;
-        // Skip webp if engine fell back to png silently
-        if (fmt.mime === "image/webp" && parsed.mime !== "image/webp") break;
-        if (parsed.bytes <= TARGET_MAX_BYTES || (maxSide === 960 && parsed.bytes <= HARD_MAX_BYTES)) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, fmt.mime, q),
+        );
+        if (!blob || !blob.size) continue;
+        if (blob.type !== fmt.mime) break;
+        if (blob.size <= TARGET_MAX_BYTES || (maxSide === 960 && blob.size <= HARD_MAX_BYTES)) {
+          // Only the accepted encoding needs a base64 string for Tauri IPC.
+          const dataUrl = await previewUrl(blob);
           const baseName = (file.name || "screenshot").replace(/\.[^.]+$/, "");
-          const ext = parsed.mime === "image/webp" ? "webp" : "jpg";
+          const ext = blob.type === "image/webp" ? "webp" : "jpg";
           return {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             name: `${baseName}.${ext}`,
-            mime: parsed.mime,
+            mime: blob.type,
             dataUrl,
-            bytes: parsed.bytes,
+            bytes: blob.size,
           };
         }
       }
@@ -279,6 +283,7 @@ async function addFiles(files: FileList | File[]) {
   if (!list.length) return;
   clearStatus();
 
+  const draining = pendingFiles.length > 0;
   let skippedCount = 0;
   for (const file of list) {
     if (!file.type.startsWith("image/")) {
@@ -289,20 +294,28 @@ async function addFiles(files: FileList | File[]) {
       showStatus("单张原图不能超过 25 MB。", true);
       continue;
     }
-    if (images.length >= MAX_IMAGES) {
+    if (images.length + pendingFiles.length >= MAX_IMAGES) {
       skippedCount += 1;
       continue;
     }
+    pendingFiles.push(file);
+  }
+  if (skippedCount > 0) {
+    showStatus(`最多上传 ${MAX_IMAGES} 张截图，已忽略超出部分。`, true);
+  }
+  if (draining) return;
+  syncSendState();
+  while (pendingFiles.length) {
     try {
-      const compressed = await compressImage(file);
+      const compressed = await compressImage(pendingFiles[0]);
       images = [...images, compressed];
       renderImages();
     } catch (err) {
       showStatus(String(err instanceof Error ? err.message : err), true);
+    } finally {
+      pendingFiles.shift();
+      syncSendState();
     }
-  }
-  if (skippedCount > 0) {
-    showStatus(`最多上传 ${MAX_IMAGES} 张截图，已忽略超出部分。`, true);
   }
 }
 
@@ -370,7 +383,7 @@ textEl.addEventListener("input", () => {
 
 async function submit() {
   const hasContent = textEl.value.trim().length > 0 || selectedTags.length > 0;
-  if (sending || !hasContent) return;
+  if (sending || pendingFiles.length > 0 || !hasContent) return;
   sending = true;
   textEl.readOnly = true;
   contactEl.readOnly = true;

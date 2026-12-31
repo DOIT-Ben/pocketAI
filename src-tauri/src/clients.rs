@@ -172,7 +172,7 @@ if(current===text||(e.tagName!=='TEXTAREA'&&norm(current)===norm(text))){{
  const marker={{element:e,prompt:text,actual:current,url:location.href,valid:true}};
  window.__pocketDraft=marker;
  const onKey=ev=>{{if(ev.key==='Enter'&&!ev.shiftKey)revoke();}};
- const revoke=()=>{{marker.valid=false;e.removeEventListener('input',revoke);e.removeEventListener('change',revoke);e.removeEventListener('keydown',onKey);}};
+ const revoke=()=>{{marker.valid=false;if(window.__pocketDraft===marker)delete window.__pocketDraft;e.removeEventListener('input',revoke);e.removeEventListener('change',revoke);e.removeEventListener('keydown',onKey);}};
  marker.revoke=revoke;
  e.addEventListener('input',revoke);
  e.addEventListener('change',revoke);
@@ -294,16 +294,33 @@ const WEB_EXTRACT_ANSWERS_JS: &str = r#"()=>{
 const sel='.ds-markdown,[data-testid="message_text_content"],[data-message-author-role="assistant"],.flow-markdown-body,[class*="markdown" i],[class*="message-content" i]';
 const thinkSel='.ds-think-content,[class*="think" i],[class*="reason" i],[class*="thought" i]';
 const userSel='[data-testid="send_message"],[data-message-author-role="user"],[class*="user-message" i],[class*="send-message" i]';
-const raw=Array.from(document.querySelectorAll(sel));
-const top=raw.filter(n=>!n.closest(thinkSel)&&!n.closest(userSel)&&!raw.some(o=>o!==n&&o.contains(n)));
-const out=[];
-for(const n of top){
- const clone=n.cloneNode(true);
- clone.querySelectorAll(thinkSel+',[class*="search-view" i],[class*="citation" i],button').forEach(x=>x.remove());
- const t=(clone.innerText||clone.textContent||'').trim();
- if(t.length>0)out.push(t);
+// querySelectorAll returns document order: a top-level candidate's subtree
+// is contiguous. Only that last root can contain the next candidate.
+const omit=thinkSel+',[class*="search-view" i],[class*="citation" i],button';
+let root=null,count=0,last='';
+for(const n of document.querySelectorAll(sel)){
+ if(root&&root.contains(n))continue;
+ root=n;
+ if(n.closest(thinkSel)||n.closest(userSel))continue;
+ let text;
+ if(!n.querySelector(omit)){
+  text=n.textContent;
+ }else{
+  // Read only; don't clone custom elements or touch the live conversation.
+  const parts=[];
+  const walker=document.createTreeWalker(n,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+   acceptNode(x){
+    if(x.nodeType===Node.TEXT_NODE)return NodeFilter.FILTER_ACCEPT;
+    return x.matches(omit)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
+   }
+  });
+  while(walker.nextNode())parts.push(walker.currentNode.data);
+  text=parts.join('');
+ }
+ const t=(text||'').trim();
+ if(t){count++;last=t;}
 }
-return out;
+return {count,last};
 }"#;
 
 const WEB_CHALLENGE_CHECK_JS: &str = r#"()=>{
@@ -347,8 +364,8 @@ if(!editors.length){{
 }}
 const e=editors[0];
 const answers=({WEB_EXTRACT_ANSWERS_JS})();
-const before=answers.length;
-const before_text=before?answers[before-1]:'';
+const before=answers.count;
+const before_text=answers.last;
 const text={text_json};
 e.focus({{preventScroll:true}});
 if(e.tagName==='TEXTAREA'){{
@@ -454,11 +471,11 @@ if(!streaming){{
  }}
 }}
 const answers=({WEB_EXTRACT_ANSWERS_JS})();
-const hasNew=answers.length>beforeCount||(answers.length>0&&answers[answers.length-1]!==beforeText);
-const latest=hasNew&&answers.length?answers[answers.length-1]:'';
-if(!latest)return JSON.stringify({{status:'pending',text:'',streaming,count:answers.length}});
-if(streaming)return JSON.stringify({{status:'pending',text:latest,streaming:true,count:answers.length}});
-return JSON.stringify({{status:'done',text:latest,streaming:false,count:answers.length}});
+const hasNew=answers.count>beforeCount||(answers.count>0&&answers.last!==beforeText);
+const latest=hasNew&&answers.count?answers.last:'';
+if(!latest)return JSON.stringify({{status:'pending',text:'',streaming,count:answers.count}});
+if(streaming)return JSON.stringify({{status:'pending',text:latest,streaming:true,count:answers.count}});
+return JSON.stringify({{status:'done',text:latest,streaming:false,count:answers.count}});
 }})()"#
     )
 }
