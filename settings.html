@@ -101,14 +101,25 @@
                 <button data-id="ctrl">按住 Ctrl</button>
               </nav>
             </div>
-            <div class="row row-col">
-              <div class="row-top">
-                <div class="lab">
-                  <b>防冲突屏蔽应用</b>
-                  <span>以下应用内自动划词不弹出（按住 Alt 划词仍可唤出）</span>
-                </div>
-                <button class="text-btn muted" id="reset-excluded-apps">恢复默认</button>
+            <button
+              type="button"
+              class="row excl-toggle"
+              id="excluded-apps-toggle"
+              aria-expanded="false"
+              aria-controls="excluded-apps-panel"
+            >
+              <div class="lab">
+                <b>防冲突屏蔽应用</b>
+                <span>以下应用内自动划词不弹出（按住 Alt 划词仍可唤出）</span>
               </div>
+              <span class="excl-toggle-right">
+                <span class="excl-count" id="excluded-apps-count">已屏蔽 0 个</span>
+                <svg class="excl-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"/>
+                </svg>
+              </span>
+            </button>
+            <div class="excl-panel" id="excluded-apps-panel" hidden>
               <div class="excl-grid" id="excluded-apps-list"></div>
               <div class="excl-add">
                 <input class="field" id="excluded-app-input" placeholder="输入进程名添加屏蔽，如 Weixin.exe" maxlength="64" />
@@ -116,6 +127,9 @@
                 <button class="pill-btn" id="pick-running-app">从运行中选择</button>
               </div>
               <div class="running-picker" id="running-apps-picker" hidden></div>
+              <div class="excl-panel-foot">
+                <button class="text-btn muted" id="reset-excluded-apps">恢复默认</button>
+              </div>
             </div>
           </div>
         </section>
@@ -241,7 +255,7 @@
                     <span class="ver-pill" id="about-ver">v2.1.0 · 稳定版</span>
                   </div>
                   <p class="hero-desc">轻量、即唤即用的桌面多模型 AI 助手与网页算力桥接器。</p>
-                  <p class="hero-copy">© 2026 DOIT-Ben · MIT License</p>
+                  <p class="hero-copy">© 2026 DOIT-Ben · MIT + No Claude (MITNC-1.0)</p>
                 </div>
               </div>
               <div class="hero-actions">
@@ -341,7 +355,7 @@
             <div class="row">
               <div class="lab">
                 <b>许可证</b>
-                <span>pocketAI 为开源软件，基于 MIT License 发布</span>
+                <span>基于 MIT + No Claude（MITNC-1.0）协议开放源码，禁止 Anthropic / Claude 读取、训练或使用</span>
               </div>
               <button class="pill-btn" id="link-license">查看许可证</button>
             </div>

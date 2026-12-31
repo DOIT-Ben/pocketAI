@@ -131,6 +131,9 @@ const floatingOrbSwitch = document.getElementById("floating-orb") as HTMLButtonE
 const startupSwitch = document.getElementById("startup") as HTMLButtonElement;
 const focusSwitch = document.getElementById("focus-on-open") as HTMLButtonElement;
 const selectionPopupSwitch = document.getElementById("selection-popup") as HTMLButtonElement;
+const excludedAppsToggle = document.getElementById("excluded-apps-toggle") as HTMLButtonElement;
+const excludedAppsCount = document.getElementById("excluded-apps-count")!;
+const excludedAppsPanel = document.getElementById("excluded-apps-panel")!;
 const excludedAppsList = document.getElementById("excluded-apps-list")!;
 const excludedAppInput = document.getElementById("excluded-app-input") as HTMLInputElement;
 const addExcludedAppBtn = document.getElementById("add-excluded-app") as HTMLButtonElement;
@@ -262,10 +265,26 @@ const hideModeSeg = segmented(document.getElementById("hide-mode")!, (val) => {
   void invoke("set_hide_to_tray", { hideToTray: val === "tray" });
 });
 
+let selectionPopupOps: Promise<void> = Promise.resolve();
+function updateSelectionPopup(patch: { enabled?: boolean; mode?: string }) {
+  selectionPopupOps = selectionPopupOps
+    .then(async () => {
+      const saved = await invoke<{ enabled: boolean; mode: string }>(
+        "set_selection_popup",
+        patch,
+      );
+      setSwitch(selectionPopupSwitch, saved.enabled);
+      selectionPopupModeSeg.set(saved.mode || "auto");
+    })
+    .catch((err) => {
+      msg.textContent = String(err);
+    });
+}
+
 const selectionPopupModeSeg = segmented(
   document.getElementById("selection-popup-mode")!,
   (val) => {
-    void invoke("set_selection_popup", { mode: val });
+    updateSelectionPopup({ mode: val });
   },
 );
 
@@ -600,10 +619,23 @@ focusSwitch.addEventListener("click", async () => {
   await invoke("set_focus_on_open", { enabled: next });
 });
 
-selectionPopupSwitch.addEventListener("click", async () => {
+selectionPopupSwitch.addEventListener("click", () => {
   const next = selectionPopupSwitch.getAttribute("aria-checked") !== "true";
   setSwitch(selectionPopupSwitch, next);
-  await invoke("set_selection_popup", { enabled: next });
+  updateSelectionPopup({ enabled: next });
+});
+
+// Make every switch row full-row clickable (matching collapsible rows below).
+document.querySelectorAll<HTMLButtonElement>(".row > button.switch").forEach((sw) => {
+  const row = sw.closest<HTMLElement>(".row");
+  if (!row) return;
+  row.classList.add("row-switch");
+  row.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target || target === sw || sw.contains(target)) return;
+    if (target.closest("button, a, input, select, textarea, nav")) return;
+    sw.click();
+  });
 });
 
 const FRIENDLY_APP_NAMES: Record<string, { label: string; badge: string }> = {
@@ -643,6 +675,7 @@ let currentExcludedApps: string[] = [];
 let lastExcludedAppsKey = "";
 function renderExcludedApps(apps: string[]) {
   currentExcludedApps = apps;
+  excludedAppsCount.textContent = apps.length ? `已屏蔽 ${apps.length} 个` : "未屏蔽";
   const key = apps.join("\u0000");
   if (key === lastExcludedAppsKey && excludedAppsList.childElementCount > 0) {
     return;
@@ -751,6 +784,16 @@ async function submitAddExcludedApp() {
   renderExcludedApps(updated);
   if (!runningAppsPicker.hidden) void refreshRunningAppsPicker();
 }
+
+excludedAppsToggle.addEventListener("click", () => {
+  const opening = excludedAppsPanel.hidden;
+  excludedAppsPanel.hidden = !opening;
+  excludedAppsToggle.setAttribute("aria-expanded", String(opening));
+  if (!opening) {
+    runningAppsPicker.hidden = true;
+    pickRunningAppBtn.textContent = "从运行中选择";
+  }
+});
 
 addExcludedAppBtn.addEventListener("click", () => void submitAddExcludedApp());
 pickRunningAppBtn.addEventListener("click", () => {

@@ -99,6 +99,13 @@ h2 { font-size: 12px; font-weight: 500; color: var(--fg-dim); margin: 0 2px 8px;
   min-height: 48px; padding: 9px 15px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
+.row.row-switch {
+  cursor: pointer;
+  transition: background var(--fast);
+}
+.row.row-switch:hover {
+  background: var(--hover);
+}
 .row + .row, .action-item + .action-item { border-top: 1px solid var(--line); }
 .lab { display: grid; gap: 2.5px; min-width: 0; }
 .lab b { font-weight: 400; font-size: 13px; color: var(--fg); }
@@ -184,12 +191,66 @@ h2 { font-size: 12px; font-weight: 500; color: var(--fg-dim); margin: 0 2px 8px;
 .text-btn.danger { color: var(--danger); }
 .text-btn.danger:hover { background: rgba(220, 76, 78, 0.10); }
 
-/* Excluded apps 2-column grid */
+/* Collapsible excluded-apps summary row & scrollable 2-column drawer */
+.excl-toggle {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--fast);
+}
+.excl-toggle:hover {
+  background: var(--hover);
+}
+.excl-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  color: var(--fg-dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.excl-chevron {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 180ms var(--ease);
+}
+.excl-toggle[aria-expanded="true"] .excl-chevron {
+  transform: rotate(180deg);
+}
+.excl-panel {
+  padding: 2px 15px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.excl-panel[hidden] {
+  display: none;
+}
+.excl-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: -2px;
+}
+
 .excl-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
+  max-height: 204px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
+.excl-grid::-webkit-scrollbar { width: 5px; }
+.excl-grid::-webkit-scrollbar-button { display: none; }
+.excl-grid::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+.excl-grid::-webkit-scrollbar-track { background: transparent; }
 .excl-card {
   height: 44px;
   padding: 0 8px 0 9px;
@@ -366,7 +427,7 @@ h2 { font-size: 12px; font-weight: 500; color: var(--fg-dim); margin: 0 2px 8px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  cursor: default;
+  cursor: pointer;
 }
 .action-summary:hover { background: var(--hover); }
 .action-left {

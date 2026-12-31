@@ -3168,11 +3168,22 @@ fn set_focus_on_open(app: AppHandle, state: State<AppState>, enabled: bool) {
     save_settings(&app, &s);
 }
 
+#[derive(Serialize, Clone)]
+struct SelectionPopupState {
+    enabled: bool,
+    mode: String,
+}
+
 fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) {
     let mode = selbar::TriggerMode::parse(mode_str);
     selbar::configure(enabled, mode);
     if !enabled {
         hide_quickbar(app);
+    } else if app.get_webview_window("quickbar").is_none() {
+        let app_warm = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = ensure_quickbar_window(&app_warm).await;
+        });
     }
     let state = app.state::<AppState>();
     if let Some(item) = lock(&state.tray_quickbar_item).as_ref() {
@@ -3181,7 +3192,10 @@ fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) 
     let _ = app.emit_to(
         "settings",
         "selection-popup-changed",
-        json!({ "enabled": enabled, "mode": mode_str }),
+        SelectionPopupState {
+            enabled,
+            mode: mode_str.to_string(),
+        },
     );
     let _ = app.emit_to("orb", "selection-popup-changed", enabled);
 }
@@ -3335,7 +3349,7 @@ fn set_selection_popup(
     state: State<AppState>,
     enabled: Option<bool>,
     mode: Option<String>,
-) {
+) -> SelectionPopupState {
     let (next_enabled, next_mode) = {
         let mut s = lock(&state.settings);
         if let Some(en) = enabled {
@@ -3351,6 +3365,10 @@ fn set_selection_popup(
         (s.selection_popup_enabled, s.selection_popup_mode.clone())
     };
     sync_selection_popup_runtime(&app, next_enabled, &next_mode);
+    SelectionPopupState {
+        enabled: next_enabled,
+        mode: next_mode,
+    }
 }
 
 #[tauri::command]

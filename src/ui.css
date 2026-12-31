@@ -95,7 +95,8 @@ body {
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
 }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: default; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 1.5px solid var(--fg); outline-offset: 1px; }
 
 /* Icon button: quiet at rest, soft neutral feedback on state */
