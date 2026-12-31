@@ -1,4 +1,4 @@
-/* pocketAI desktop floating orb: Lenovo-inspired dimmed edge pill -> Doubao-style circular orb. */
+/* pocketAI desktop floating orb: frosted monochrome edge ear-tab -> circular star orb. */
 html,
 body {
   background: transparent !important;
@@ -10,33 +10,45 @@ body {
 :root {
   --orb-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1.5px 4px rgba(0, 0, 0, 0.08);
   --orb-menu-shadow: 0 10px 26px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
-  --orb-edge-bg: rgba(28, 28, 32, 0.34);
-  --orb-edge-border: rgba(255, 255, 255, 0.24);
-  --orb-edge-accent: rgba(59, 130, 246, 0.72);
-  --orb-edge-accent-on: rgba(59, 130, 246, 0.96);
-  --orb-active-ring: rgba(59, 130, 246, 0.34);
+  --orb-tab-bg: rgba(255, 255, 255, 0.86);
+  --orb-tab-bg-active: rgba(255, 255, 255, 0.95);
+  --orb-tab-border: rgba(24, 24, 27, 0.11);
+  --orb-tab-highlight: rgba(255, 255, 255, 0.72);
+  --orb-tab-fg: rgba(24, 24, 27, 0.58);
+  --orb-tab-fg-active: #18181b;
+  --orb-tab-shadow-r: -2px 2px 9px rgba(0, 0, 0, 0.11), -1px 0 2px rgba(0, 0, 0, 0.06);
+  --orb-tab-shadow-l: 2px 2px 9px rgba(0, 0, 0, 0.11), 1px 0 2px rgba(0, 0, 0, 0.06);
+  --orb-active-ring: rgba(24, 24, 27, 0.14);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
     --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
-    --orb-edge-bg: rgba(235, 235, 245, 0.22);
-    --orb-edge-border: rgba(255, 255, 255, 0.18);
-    --orb-edge-accent: rgba(96, 165, 250, 0.78);
-    --orb-edge-accent-on: rgba(96, 165, 250, 0.98);
-    --orb-active-ring: rgba(96, 165, 250, 0.42);
+    --orb-tab-bg: rgba(28, 28, 32, 0.84);
+    --orb-tab-bg-active: rgba(38, 38, 44, 0.94);
+    --orb-tab-border: rgba(255, 255, 255, 0.15);
+    --orb-tab-highlight: rgba(255, 255, 255, 0.08);
+    --orb-tab-fg: rgba(242, 242, 245, 0.64);
+    --orb-tab-fg-active: #f2f2f5;
+    --orb-tab-shadow-r: -2px 2px 12px rgba(0, 0, 0, 0.42), -1px 0 3px rgba(0, 0, 0, 0.24);
+    --orb-tab-shadow-l: 2px 2px 12px rgba(0, 0, 0, 0.42), 1px 0 3px rgba(0, 0, 0, 0.24);
+    --orb-active-ring: rgba(255, 255, 255, 0.22);
   }
 }
 
 :root[data-theme="dark"] {
   --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
   --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
-  --orb-edge-bg: rgba(235, 235, 245, 0.22);
-  --orb-edge-border: rgba(255, 255, 255, 0.18);
-  --orb-edge-accent: rgba(96, 165, 250, 0.78);
-  --orb-edge-accent-on: rgba(96, 165, 250, 0.98);
-  --orb-active-ring: rgba(96, 165, 250, 0.42);
+  --orb-tab-bg: rgba(28, 28, 32, 0.84);
+  --orb-tab-bg-active: rgba(38, 38, 44, 0.94);
+  --orb-tab-border: rgba(255, 255, 255, 0.15);
+  --orb-tab-highlight: rgba(255, 255, 255, 0.08);
+  --orb-tab-fg: rgba(242, 242, 245, 0.64);
+  --orb-tab-fg-active: #f2f2f5;
+  --orb-tab-shadow-r: -2px 2px 12px rgba(0, 0, 0, 0.42), -1px 0 3px rgba(0, 0, 0, 0.24);
+  --orb-tab-shadow-l: 2px 2px 12px rgba(0, 0, 0, 0.42), 1px 0 3px rgba(0, 0, 0, 0.24);
+  --orb-active-ring: rgba(255, 255, 255, 0.22);
 }
 
 .orb-stage {
@@ -68,54 +80,68 @@ body {
 }
 
 .orb-stage[data-state="docked"] .orb-handle {
-  width: 16px;
+  width: 24px;
   height: 64px;
 }
 
-/* State 1: Slim translucent edge capsule (dimmed / unobtrusive) */
-.edge-pill {
+/* State 1: Frosted monochrome edge ear-tab with centered brand sparkle */
+.edge-tab {
   position: absolute;
-  width: 6px;
-  height: 46px;
-  border-radius: 999px;
-  background: var(--orb-edge-bg);
-  border: 0.75px solid var(--orb-edge-border);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 3px 0;
+  width: 17px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  background: var(--orb-tab-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--orb-tab-border);
+  color: var(--orb-tab-fg);
   opacity: 0;
-  transform: scaleY(0.55);
-  transition: opacity 150ms var(--ease), transform 180ms var(--ease);
   pointer-events: none;
+  transition:
+    opacity 150ms var(--ease),
+    transform 180ms var(--ease),
+    background 180ms var(--ease),
+    color 180ms var(--ease);
 }
 
-.orb-stage[data-side="right"] .edge-pill {
-  right: 2px;
+.orb-stage[data-side="right"] .edge-tab {
+  right: 0;
+  border-right: 0;
+  border-radius: 11px 0 0 11px;
+  padding-left: 1px;
+  box-shadow: inset 1px 0 0 var(--orb-tab-highlight), var(--orb-tab-shadow-r);
+  transform: translateX(8px);
 }
 
-.orb-stage[data-side="left"] .edge-pill {
-  left: 2px;
+.orb-stage[data-side="left"] .edge-tab {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 11px 11px 0;
+  padding-right: 1px;
+  box-shadow: inset -1px 0 0 var(--orb-tab-highlight), var(--orb-tab-shadow-l);
+  transform: translateX(-8px);
 }
 
-.edge-accent {
-  display: block;
-  width: 3px;
-  height: 14px;
-  border-radius: 999px;
-  background: var(--orb-edge-accent);
-  transition: height 180ms var(--ease), background 180ms var(--ease);
-}
-
-.orb-stage[data-main-open="true"] .edge-accent {
-  height: 20px;
-  background: var(--orb-edge-accent-on);
-}
-
-.orb-stage[data-state="docked"] .edge-pill {
+.orb-stage[data-state="docked"] .edge-tab {
   opacity: 1;
-  transform: scaleY(1);
+  transform: translateX(0);
+}
+
+.orb-stage[data-main-open="true"] .edge-tab {
+  background: var(--orb-tab-bg-active);
+  color: var(--orb-tab-fg-active);
+}
+
+.edge-spark {
+  width: 10.5px;
+  height: 10.5px;
+  fill: currentColor;
+  transition: transform 200ms var(--ease);
+}
+
+.orb-stage[data-main-open="true"] .edge-spark {
+  transform: rotate(45deg) scale(1.06);
 }
 
 /* State 2: Crisp circular floating orb */

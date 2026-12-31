@@ -123,7 +123,7 @@ void invoke<SettingsPayload>("get_settings").then((s) => {
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
 
 void listen<string>("client-changed", (ev) => {
-  seg.set(ev.payload);
+  seg.set(ev.payload, true);
 });
 
 void listen<boolean>("pin-changed", (ev) => {

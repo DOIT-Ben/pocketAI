@@ -266,18 +266,25 @@ const hideModeSeg = segmented(document.getElementById("hide-mode")!, (val) => {
 });
 
 let selectionPopupOps: Promise<void> = Promise.resolve();
+let selectionPopupPending = 0;
 function updateSelectionPopup(patch: { enabled?: boolean; mode?: string }) {
+  selectionPopupPending += 1;
   selectionPopupOps = selectionPopupOps
     .then(async () => {
       const saved = await invoke<{ enabled: boolean; mode: string }>(
         "set_selection_popup",
         patch,
       );
-      setSwitch(selectionPopupSwitch, saved.enabled);
-      selectionPopupModeSeg.set(saved.mode || "auto");
+      if (selectionPopupPending === 1) {
+        setSwitch(selectionPopupSwitch, saved.enabled);
+        selectionPopupModeSeg.set(saved.mode || "auto", true);
+      }
     })
     .catch((err) => {
       msg.textContent = String(err);
+    })
+    .finally(() => {
+      selectionPopupPending = Math.max(0, selectionPopupPending - 1);
     });
 }
 
@@ -306,7 +313,7 @@ zoomInBtn.addEventListener("click", () => void applyZoom(currentZoom + 10));
 zoomResetBtn.addEventListener("click", () => void applyZoom(100));
 
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
-void listen<string>("window-mode-changed", (ev) => windowMode.set(ev.payload));
+void listen<string>("window-mode-changed", (ev) => windowMode.set(ev.payload, true));
 
 function focusSection(sec: string) {
   if (sec === "about") {
@@ -815,8 +822,9 @@ resetExcludedAppsBtn.addEventListener("click", async () => {
 });
 
 void listen<{ enabled: boolean; mode: string }>("selection-popup-changed", (ev) => {
+  if (selectionPopupPending > 0) return;
   setSwitch(selectionPopupSwitch, ev.payload.enabled);
-  selectionPopupModeSeg.set(ev.payload.mode || "auto");
+  selectionPopupModeSeg.set(ev.payload.mode || "auto", true);
 });
 void listen<string[]>("excluded-apps-changed", (ev) => {
   renderExcludedApps(ev.payload);

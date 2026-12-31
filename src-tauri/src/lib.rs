@@ -46,7 +46,7 @@ const READING_W: f64 = 760.0;
 const READING_H: f64 = 780.0;
 const QUICKBAR_PILL_W: f64 = 562.0;
 const QUICKBAR_PILL_H: f64 = 60.0;
-const ORB_DOCKED_W: f64 = 16.0;
+const ORB_DOCKED_W: f64 = 24.0;
 const ORB_DOCKED_H: f64 = 64.0;
 const ORB_EXPANDED_W: f64 = 64.0;
 const ORB_EXPANDED_H: f64 = 64.0;
@@ -3350,8 +3350,9 @@ fn set_selection_popup(
     enabled: Option<bool>,
     mode: Option<String>,
 ) -> SelectionPopupState {
-    let (next_enabled, next_mode) = {
+    let (prev_enabled, next_enabled, next_mode) = {
         let mut s = lock(&state.settings);
+        let prev = s.selection_popup_enabled;
         if let Some(en) = enabled {
             s.selection_popup_enabled = en;
         }
@@ -3362,9 +3363,13 @@ fn set_selection_popup(
             };
         }
         save_settings(&app, &s);
-        (s.selection_popup_enabled, s.selection_popup_mode.clone())
+        (prev, s.selection_popup_enabled, s.selection_popup_mode.clone())
     };
-    sync_selection_popup_runtime(&app, next_enabled, &next_mode);
+    if prev_enabled != next_enabled {
+        sync_selection_popup_runtime(&app, next_enabled, &next_mode);
+    } else {
+        selbar::configure(next_enabled, selbar::TriggerMode::parse(&next_mode));
+    }
     SelectionPopupState {
         enabled: next_enabled,
         mode: next_mode,

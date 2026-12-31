@@ -4,9 +4,13 @@ export function segmented(root: HTMLElement, onPick: (id: string) => void) {
   const btns = Array.from(root.querySelectorAll<HTMLButtonElement>("button"));
   let current = btns[0].dataset.id!;
   let initialized = false;
+  let lastRootWidth = -1;
 
   function place(animate: boolean) {
     const b = btns.find((x) => x.dataset.id === current) ?? btns[0];
+    if (root.offsetWidth > 0) {
+      lastRootWidth = root.offsetWidth;
+    }
     if (!animate) thumb.style.transition = "none";
     thumb.style.width = `${b.offsetWidth}px`;
     thumb.style.transform = `translateX(${b.offsetLeft}px)`;
@@ -29,16 +33,25 @@ export function segmented(root: HTMLElement, onPick: (id: string) => void) {
       onPick(current);
     }),
   );
-  // Fonts and window resizes change button widths: re-place without animation.
+  // Fonts and window resizes change button widths: re-place without animation only when width changes.
   new ResizeObserver(() => {
-    if (initialized) place(false);
+    if (!initialized) return;
+    const w = root.offsetWidth;
+    if (w <= 0) {
+      lastRootWidth = 0;
+      return;
+    }
+    if (w === lastRootWidth) return;
+    lastRootWidth = w;
+    place(false);
   }).observe(root);
 
   return {
-    set(id: string) {
+    set(id: string, animate = false) {
       if (initialized && id === current) return;
       current = id;
-      place(false);
+      const shouldAnimate = initialized && animate;
+      place(shouldAnimate);
       if (!initialized) {
         initialized = true;
         root.dataset.ready = "true";

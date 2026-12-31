@@ -8,6 +8,13 @@ use serde::Serialize;
 pub const GITHUB_API_HOST: &str = "api.github.com";
 pub const GITHUB_LATEST_PATH: &str = "/repos/DOIT-Ben/pocketAI/releases/latest";
 pub const GITHUB_RELEASES_URL: &str = "https://github.com/DOIT-Ben/pocketAI/releases";
+pub const GITHUB_WEB_HOST: &str = "github.com";
+pub const GITHUB_WEB_LATEST_PATH: &str = "/DOIT-Ben/pocketAI/releases/latest";
+pub const GITHUB_WEB_ATOM_PATH: &str = "/DOIT-Ben/pocketAI/releases.atom";
+const GITHUB_WEB_EXPANDED_ASSETS_PREFIX: &str = "/DOIT-Ben/pocketAI/releases/expanded_assets/";
+const GITHUB_WEB_TAG_PREFIX: &str = "https://github.com/DOIT-Ben/pocketAI/releases/tag/";
+const GITHUB_WEB_TAG_PATH_PREFIX: &str = "/DOIT-Ben/pocketAI/releases/tag/";
+const GITHUB_DOWNLOAD_REL_PREFIX: &str = "/DOIT-Ben/pocketAI/releases/download/";
 
 const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     "https://github.com/DOIT-Ben/pocketAI/releases/download/",
@@ -16,6 +23,7 @@ const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
 ];
 
 const MAX_API_BYTES: usize = 256 * 1024;
+const MAX_WEB_BYTES: usize = 512 * 1024;
 const MAX_ASSET_BYTES: u64 = 200 * 1024 * 1024;
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -100,21 +108,9 @@ pub fn is_safe_asset_filename(name: &str) -> bool {
     }
 }
 
-pub fn pick_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
-    let candidates: Vec<(String, String, u64)> = assets
-        .iter()
-        .filter_map(|a| {
-            let name = a.get("name")?.as_str()?.trim().to_string();
-            let url = a.get("browser_download_url")?.as_str()?.trim().to_string();
-            let size = a.get("size").and_then(|n| n.as_u64()).unwrap_or(0);
-            if is_safe_asset_filename(&name) && is_allowed_download_url(&url) {
-                Some((name, url, size))
-            } else {
-                None
-            }
-        })
-        .collect();
-
+pub fn pick_platform_asset_from_candidates(
+    candidates: &[(String, String, u64)],
+) -> Option<(String, String, u64)> {
     #[cfg(target_os = "windows")]
     {
         candidates
@@ -163,6 +159,201 @@ pub fn pick_platform_asset(assets: &[serde_json::Value]) -> Option<(String, Stri
         let _ = candidates;
         None
     }
+}
+
+pub fn pick_platform_asset(assets: &[serde_json::Value]) -> Option<(String, String, u64)> {
+    let candidates: Vec<(String, String, u64)> = assets
+        .iter()
+        .filter_map(|a| {
+            let name = a.get("name")?.as_str()?.trim().to_string();
+            let url = a.get("browser_download_url")?.as_str()?.trim().to_string();
+            let size = a.get("size").and_then(|n| n.as_u64()).unwrap_or(0);
+            if is_safe_asset_filename(&name) && is_allowed_download_url(&url) {
+                Some((name, url, size))
+            } else {
+                None
+            }
+        })
+        .collect();
+    pick_platform_asset_from_candidates(&candidates)
+}
+
+pub fn extract_tag_from_release_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix(GITHUB_WEB_TAG_PREFIX)
+        .or_else(|| trimmed.strip_prefix(GITHUB_WEB_TAG_PATH_PREFIX))?;
+    let clean = rest
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/');
+    if clean.is_empty()
+        || clean.len() > 64
+        || clean.contains("..")
+        || clean.contains('/')
+        || !clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+    {
+        return None;
+    }
+    Some(clean.to_string())
+}
+
+pub fn parse_expanded_assets_html(html: &str) -> Vec<(String, String, u64)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let needle = format!("href=\"{GITHUB_DOWNLOAD_REL_PREFIX}");
+    let mut cursor = html;
+    while let Some(pos) = cursor.find(&needle) {
+        let after_quote = &cursor[pos + 6..];
+        let Some(end) = after_quote.find('"') else {
+            break;
+        };
+        let rel = &after_quote[..end];
+        cursor = &after_quote[end + 1..];
+        let rel_clean = rel.split(['?', '#']).next().unwrap_or("");
+        let Some(name) = rel_clean.rsplit('/').next() else {
+            continue;
+        };
+        let full_url = format!("https://{GITHUB_WEB_HOST}{rel_clean}");
+        if is_safe_asset_filename(name)
+            && is_allowed_download_url(&full_url)
+            && seen.insert(full_url.clone())
+        {
+            out.push((name.to_string(), full_url, 0));
+        }
+    }
+    out
+}
+
+fn decode_xml_entities(input: &str) -> String {
+    input
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn html_to_plain_notes(html: &str) -> String {
+    let mut normalized = html.replace("\r\n", "\n").replace('\r', "\n");
+    for block in [
+        "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>", "</p>", "</tr>", "</li>", "<br>",
+        "<br/>", "<br />", "</div>", "</blockquote>",
+    ] {
+        normalized = normalized.replace(block, "\n");
+    }
+    for cell in ["</td>", "</th>"] {
+        normalized = normalized.replace(cell, "  ");
+    }
+    let mut text = String::with_capacity(normalized.len());
+    let mut in_tag = false;
+    for ch in normalized.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(ch),
+            _ => {}
+        }
+    }
+    let mut lines = Vec::new();
+    let mut blank_run = 0usize;
+    let unescaped = decode_xml_entities(&text);
+    for raw_line in unescaped.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            blank_run += 1;
+            if blank_run == 1 && !lines.is_empty() {
+                lines.push(String::new());
+            }
+        } else {
+            blank_run = 0;
+            lines.push(trimmed.to_string());
+        }
+    }
+    lines
+        .join("\n")
+        .trim()
+        .chars()
+        .take(4000)
+        .collect()
+}
+
+pub fn parse_releases_atom_for_tag(atom_xml: &str, tag: &str) -> (String, String) {
+    let tag_href_marker = format!("/releases/tag/{tag}\"");
+    let tag_id_marker = format!("/{tag}</id>");
+    let mut cursor = atom_xml;
+    while let Some(start) = cursor.find("<entry>") {
+        let rest = &cursor[start..];
+        let Some(end) = rest.find("</entry>") else {
+            break;
+        };
+        let entry = &rest[..end + "</entry>".len()];
+        cursor = &rest[end + "</entry>".len()..];
+        if !entry.contains(&tag_href_marker) && !entry.contains(&tag_id_marker) {
+            continue;
+        }
+        let published_at = entry
+            .find("<updated>")
+            .and_then(|s| {
+                let inner = &entry[s + "<updated>".len()..];
+                let e = inner.find("</updated>")?;
+                Some(inner[..e].trim().chars().take(10).collect::<String>())
+            })
+            .unwrap_or_default();
+        let release_notes = entry
+            .find("<content")
+            .and_then(|s| {
+                let after = &entry[s..];
+                let gt = after.find('>')?;
+                let inner = &after[gt + 1..];
+                let e = inner.find("</content>")?;
+                let decoded = decode_xml_entities(&inner[..e]);
+                Some(html_to_plain_notes(&decoded))
+            })
+            .unwrap_or_default();
+        return (published_at, release_notes);
+    }
+    (String::new(), String::new())
+}
+
+pub fn build_web_release_result(
+    current_version: &str,
+    tag: &str,
+    expanded_assets_html: Option<&str>,
+    atom_xml: Option<&str>,
+) -> Result<UpdateCheckResult, String> {
+    let clean_tag = tag.trim();
+    if clean_tag.is_empty() {
+        return Err("未找到最新版本号".into());
+    }
+    let latest_version = clean_tag.trim_start_matches(['v', 'V']).to_string();
+    let current_clean = current_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let has_update = is_newer_version(&current_clean, &latest_version);
+    let release_url = format!("{GITHUB_WEB_TAG_PREFIX}{clean_tag}");
+    let (published_at, release_notes) = atom_xml
+        .map(|xml| parse_releases_atom_for_tag(xml, clean_tag))
+        .unwrap_or_default();
+    let (asset_name, asset_url, asset_size) = expanded_assets_html
+        .map(parse_expanded_assets_html)
+        .and_then(|c| pick_platform_asset_from_candidates(&c))
+        .map(|(n, u, s)| (Some(n), Some(u), s))
+        .unwrap_or((None, None, 0));
+
+    Ok(UpdateCheckResult {
+        current_version: current_clean,
+        latest_version,
+        has_update,
+        release_url,
+        release_notes,
+        published_at,
+        asset_name,
+        asset_url,
+        asset_size,
+    })
 }
 
 pub fn parse_github_release(
@@ -258,10 +449,11 @@ mod platform {
     use std::io::Write;
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_QUERY_STATUS_CODE,
+        WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
+        WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_OPTION_URL, WINHTTP_QUERY_CONTENT_LENGTH,
+        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     };
     use windows_core::{HSTRING, PCWSTR};
 
@@ -276,29 +468,87 @@ mod platform {
         }
     }
 
-    pub fn check_latest_release(current_version: &str) -> Result<UpdateCheckResult, String> {
-        unsafe {
-            let agent = HSTRING::from(format!("pocketAI/{current_version}"));
-            let session = Handle(WinHttpOpen(
-                &agent,
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    unsafe fn query_header_string(req: *mut c_void, query_flag: u32) -> Option<String> {
+        let mut len: u32 = 0;
+        let mut index: u32 = 0;
+        let _ = unsafe {
+            WinHttpQueryHeaders(req, query_flag, PCWSTR::null(), None, &mut len, &mut index)
+        };
+        if len == 0 || len > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u16; (len as usize / 2) + 1];
+        let mut index2: u32 = 0;
+        if unsafe {
+            WinHttpQueryHeaders(
+                req,
+                query_flag,
                 PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            ));
-            if session.0.is_null() {
-                return Err("无法初始化网络请求，请检查网络或代理设置".into());
-            }
-            let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 15_000);
+                Some(buf.as_mut_ptr() as *mut c_void),
+                &mut len,
+                &mut index2,
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        let chars = (len as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..chars]);
+        let trimmed = s.trim_end_matches('\0').trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
 
-            let host = HSTRING::from(GITHUB_API_HOST);
-            let conn = Handle(WinHttpConnect(session.0, &host, 443, 0));
+    unsafe fn query_final_url(req: *mut c_void) -> Option<String> {
+        let mut len: u32 = 0;
+        let _ = unsafe { WinHttpQueryOption(req, WINHTTP_OPTION_URL, None, &mut len) };
+        if len == 0 || len > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u16; (len as usize / 2) + 1];
+        if unsafe {
+            WinHttpQueryOption(
+                req,
+                WINHTTP_OPTION_URL,
+                Some(buf.as_mut_ptr() as *mut c_void),
+                &mut len,
+            )
+        }
+        .is_err()
+        {
+            return None;
+        }
+        let chars = (len as usize / 2).min(buf.len());
+        let s = String::from_utf16_lossy(&buf[..chars]);
+        let trimmed = s.trim_end_matches('\0').trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+
+    unsafe fn winhttp_get(
+        session: *mut c_void,
+        host_str: &str,
+        path_str: &str,
+        accept_header: Option<&str>,
+        follow_redirects: bool,
+        max_bytes: usize,
+    ) -> Result<(u32, Option<String>, Vec<u8>), String> {
+        unsafe {
+            let host = HSTRING::from(host_str);
+            let conn = Handle(WinHttpConnect(session, &host, 443, 0));
             if conn.0.is_null() {
                 return Err("无法连接 GitHub，请检查网络或代理设置".into());
             }
 
             let verb = HSTRING::from("GET");
-            let path = HSTRING::from(GITHUB_LATEST_PATH);
+            let path = HSTRING::from(path_str);
             let req = Handle(WinHttpOpenRequest(
                 conn.0,
                 &verb,
@@ -312,10 +562,17 @@ mod platform {
                 return Err("无法创建版本检查请求".into());
             }
 
-            let headers: Vec<u16> = "Accept: application/vnd.github+json\r\n"
-                .encode_utf16()
-                .collect();
-            if WinHttpSendRequest(req.0, Some(&headers), None, 0, 0, 0).is_err() {
+            if !follow_redirects {
+                let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+                let _ = WinHttpSetOption(
+                    Some(req.0 as *const c_void),
+                    WINHTTP_OPTION_REDIRECT_POLICY,
+                    Some(&policy),
+                );
+            }
+
+            let hdr_buf: Option<Vec<u16>> = accept_header.map(|h| h.encode_utf16().collect());
+            if WinHttpSendRequest(req.0, hdr_buf.as_deref(), None, 0, 0, 0).is_err() {
                 return Err("连接 GitHub 失败，请检查网络或代理设置".into());
             }
             if WinHttpReceiveResponse(req.0, std::ptr::null_mut()).is_err() {
@@ -337,38 +594,138 @@ mod platform {
             {
                 return Err("读取 GitHub 响应状态失败".into());
             }
-            if status_code == 403 || status_code == 429 {
-                return Err("GitHub API 请求受限，请稍后再试或直接前往发行页".into());
+
+            let location = if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+                query_header_string(req.0, WINHTTP_QUERY_LOCATION)
+            } else if status_code == 200 {
+                query_final_url(req.0)
+            } else {
+                None
+            };
+
+            let mut body = Vec::new();
+            if max_bytes > 0 && (200..300).contains(&status_code) {
+                loop {
+                    let mut avail: u32 = 0;
+                    if WinHttpQueryDataAvailable(req.0, &mut avail).is_err() || avail == 0 {
+                        break;
+                    }
+                    let remaining = max_bytes.saturating_sub(body.len());
+                    if remaining == 0 {
+                        break;
+                    }
+                    let to_read = (avail as usize).min(remaining).min(8192);
+                    let mut chunk = vec![0u8; to_read];
+                    let mut read: u32 = 0;
+                    if WinHttpReadData(
+                        req.0,
+                        chunk.as_mut_ptr() as *mut c_void,
+                        to_read as u32,
+                        &mut read,
+                    )
+                    .is_err()
+                        || read == 0
+                    {
+                        break;
+                    }
+                    body.extend_from_slice(&chunk[..read as usize]);
+                }
+            }
+            Ok((status_code, location, body))
+        }
+    }
+
+    unsafe fn check_latest_release_via_web(
+        session: *mut c_void,
+        current_version: &str,
+    ) -> Result<UpdateCheckResult, String> {
+        let (status, location, _) = unsafe {
+            winhttp_get(
+                session,
+                GITHUB_WEB_HOST,
+                GITHUB_WEB_LATEST_PATH,
+                Some("Accept: text/html\r\n"),
+                false,
+                0,
+            )?
+        };
+        let tag = location
+            .as_deref()
+            .and_then(extract_tag_from_release_url)
+            .ok_or_else(|| {
+                if status == 404 {
+                    "未找到已发布的版本，请稍后再试".to_string()
+                } else {
+                    format!("检查更新失败（网页回退 HTTP {status}）")
+                }
+            })?;
+
+        let assets_path = format!("{GITHUB_WEB_EXPANDED_ASSETS_PREFIX}{tag}");
+        let assets_html = unsafe {
+            winhttp_get(
+                session,
+                GITHUB_WEB_HOST,
+                &assets_path,
+                Some("Accept: text/html\r\n"),
+                true,
+                MAX_WEB_BYTES,
+            )
+        }
+        .ok()
+        .filter(|(c, _, _)| (200..300).contains(c))
+        .map(|(_, _, b)| String::from_utf8_lossy(&b).into_owned());
+
+        let atom_xml = unsafe {
+            winhttp_get(
+                session,
+                GITHUB_WEB_HOST,
+                GITHUB_WEB_ATOM_PATH,
+                Some("Accept: application/atom+xml\r\n"),
+                true,
+                MAX_WEB_BYTES,
+            )
+        }
+        .ok()
+        .filter(|(c, _, _)| (200..300).contains(c))
+        .map(|(_, _, b)| String::from_utf8_lossy(&b).into_owned());
+
+        build_web_release_result(
+            current_version,
+            &tag,
+            assets_html.as_deref(),
+            atom_xml.as_deref(),
+        )
+    }
+
+    pub fn check_latest_release(current_version: &str) -> Result<UpdateCheckResult, String> {
+        unsafe {
+            let agent = HSTRING::from(format!("pocketAI/{current_version}"));
+            let session = Handle(WinHttpOpen(
+                &agent,
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ));
+            if session.0.is_null() {
+                return Err("无法初始化网络请求，请检查网络或代理设置".into());
+            }
+            let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 15_000);
+
+            let (status_code, _, body) = winhttp_get(
+                session.0,
+                GITHUB_API_HOST,
+                GITHUB_LATEST_PATH,
+                Some("Accept: application/vnd.github+json\r\n"),
+                true,
+                MAX_API_BYTES,
+            )?;
+
+            if status_code == 403 || status_code == 429 || status_code >= 500 {
+                return check_latest_release_via_web(session.0, current_version);
             }
             if !(200..300).contains(&status_code) {
                 return Err(format!("检查更新失败（HTTP {status_code}）"));
-            }
-
-            let mut body = Vec::new();
-            loop {
-                let mut avail: u32 = 0;
-                if WinHttpQueryDataAvailable(req.0, &mut avail).is_err() || avail == 0 {
-                    break;
-                }
-                let remaining = MAX_API_BYTES.saturating_sub(body.len());
-                if remaining == 0 {
-                    break;
-                }
-                let to_read = (avail as usize).min(remaining).min(8192);
-                let mut chunk = vec![0u8; to_read];
-                let mut read: u32 = 0;
-                if WinHttpReadData(
-                    req.0,
-                    chunk.as_mut_ptr() as *mut c_void,
-                    to_read as u32,
-                    &mut read,
-                )
-                .is_err()
-                    || read == 0
-                {
-                    break;
-                }
-                body.extend_from_slice(&chunk[..read as usize]);
             }
             parse_github_release(current_version, &body)
         }
@@ -561,6 +918,65 @@ mod platform {
     use std::fs;
     use std::process::Command;
 
+    fn check_latest_release_via_web(current_version: &str) -> Result<UpdateCheckResult, String> {
+        let ua = format!("pocketAI/{current_version}");
+        let latest_url = format!("https://{GITHUB_WEB_HOST}{GITHUB_WEB_LATEST_PATH}");
+        let out = Command::new("/usr/bin/curl")
+            .args([
+                "-sS",
+                "-I",
+                "-L",
+                "--max-time",
+                "15",
+                "-A",
+                &ua,
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}\n%{url_effective}",
+                &latest_url,
+            ])
+            .output()
+            .map_err(|_| "无法初始化网络请求，请检查网络或代理设置".to_string())?;
+        if !out.status.success() {
+            return Err("连接 GitHub 失败，请检查网络或代理设置".into());
+        }
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let mut lines = raw.lines();
+        let code = lines.next().unwrap_or("").trim().parse::<u32>().unwrap_or(0);
+        let final_url = lines.next().unwrap_or("").trim();
+        let tag = extract_tag_from_release_url(final_url).ok_or_else(|| {
+            if code == 404 {
+                "未找到已发布的版本，请稍后再试".to_string()
+            } else {
+                format!("检查更新失败（网页回退 HTTP {code}）")
+            }
+        })?;
+
+        let fetch_text = |url: &str| -> Option<String> {
+            let res = Command::new("/usr/bin/curl")
+                .args(["-fsSL", "--max-time", "15", "-A", &ua, url])
+                .output()
+                .ok()?;
+            if !res.status.success() {
+                return None;
+            }
+            let bounded = &res.stdout[..res.stdout.len().min(MAX_WEB_BYTES)];
+            Some(String::from_utf8_lossy(bounded).into_owned())
+        };
+
+        let assets_url = format!("https://{GITHUB_WEB_HOST}{GITHUB_WEB_EXPANDED_ASSETS_PREFIX}{tag}");
+        let atom_url = format!("https://{GITHUB_WEB_HOST}{GITHUB_WEB_ATOM_PATH}");
+        let assets_html = fetch_text(&assets_url);
+        let atom_xml = fetch_text(&atom_url);
+        build_web_release_result(
+            current_version,
+            &tag,
+            assets_html.as_deref(),
+            atom_xml.as_deref(),
+        )
+    }
+
     pub fn check_latest_release(current_version: &str) -> Result<UpdateCheckResult, String> {
         let url = format!("https://{GITHUB_API_HOST}{GITHUB_LATEST_PATH}");
         let out = Command::new("/usr/bin/curl")
@@ -588,8 +1004,8 @@ mod platform {
             None => ("", raw.trim()),
         };
         let code = code_part.parse::<u32>().unwrap_or(0);
-        if code == 403 || code == 429 {
-            return Err("GitHub API 请求受限，请稍后再试或直接前往发行页".into());
+        if code == 403 || code == 429 || code >= 500 {
+            return check_latest_release_via_web(current_version);
         }
         if !(200..300).contains(&code) {
             return Err(format!("检查更新失败（HTTP {code}）"));
@@ -751,5 +1167,119 @@ mod tests {
         assert_eq!(res.published_at, "2026-12-31");
         assert!(res.asset_name.is_some());
         assert!(res.asset_url.is_some());
+    }
+
+    #[test]
+    fn extract_tag_from_release_url_validates_and_rejects_bad_paths() {
+        assert_eq!(
+            extract_tag_from_release_url("https://github.com/DOIT-Ben/pocketAI/releases/tag/v2.2.0"),
+            Some("v2.2.0".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_url("/DOIT-Ben/pocketAI/releases/tag/v2.3.0-rc.1/?ref=1#top"),
+            Some("v2.3.0-rc.1".to_string())
+        );
+        assert_eq!(
+            extract_tag_from_release_url("https://github.com/DOIT-Ben/pocketAI/releases"),
+            None
+        );
+        assert_eq!(
+            extract_tag_from_release_url("https://github.com/DOIT-Ben/pocketAI/releases/tag/../../evil"),
+            None
+        );
+        assert_eq!(
+            extract_tag_from_release_url("https://evil.example.com/DOIT-Ben/pocketAI/releases/tag/v2.2.0"),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_expanded_assets_html_extracts_verified_assets_only() {
+        let html = r#"
+            <ul>
+              <li><a href="/DOIT-Ben/pocketAI/releases/download/v2.2.0/pocketAI_2.2.0_x64-setup.exe">setup</a></li>
+              <li><a href="/DOIT-Ben/pocketAI/releases/download/v2.2.0/pocketAI_2.2.0_x64-setup.exe">dup</a></li>
+              <li><a href="/DOIT-Ben/pocketAI/releases/download/v2.2.0/pocketAI_2.2.0_aarch64.dmg">mac</a></li>
+              <li><a href="/DOIT-Ben/pocketAI/releases/download/v2.2.0/SHA256SUMS.txt">sums</a></li>
+              <li><a href="/DOIT-Ben/pocketAI/releases/download/../../attacker/evil.exe">bad</a></li>
+            </ul>
+        "#;
+        let assets = parse_expanded_assets_html(html);
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[0].0, "pocketAI_2.2.0_x64-setup.exe");
+            assert_eq!(
+                assets[0].1,
+                "https://github.com/DOIT-Ben/pocketAI/releases/download/v2.2.0/pocketAI_2.2.0_x64-setup.exe"
+            );
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[0].0, "pocketAI_2.2.0_aarch64.dmg");
+        }
+    }
+
+    #[test]
+    fn parse_releases_atom_extracts_date_and_plain_notes() {
+        let atom = r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1404008507/v2.2.0</id>
+    <updated>2026-12-31T05:08:23Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/DOIT-Ben/pocketAI/releases/tag/v2.2.0"/>
+    <content type="html">&lt;h1&gt;pocketAI v2.2.0&lt;/h1&gt;&lt;p&gt;支持划词 &amp;amp; 悬浮球&lt;/p&gt;</content>
+  </entry>
+</feed>"#;
+        let (date, notes) = parse_releases_atom_for_tag(atom, "v2.2.0");
+        assert_eq!(date, "2026-12-31");
+        assert!(notes.contains("pocketAI v2.2.0"));
+        assert!(notes.contains("支持划词 & 悬浮球"));
+        assert!(!notes.contains("<h1>"));
+    }
+
+    #[test]
+    fn build_web_release_result_detects_update_and_current() {
+        let html = r#"<a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_x64-setup.exe">win</a>
+                      <a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_aarch64.dmg">mac</a>"#;
+        let atom = r#"<feed><entry>
+            <id>tag:github.com,2008:Repository/1/v2.3.0</id>
+            <updated>2027-01-02T10:00:00Z</updated>
+            <link href="https://github.com/DOIT-Ben/pocketAI/releases/tag/v2.3.0"/>
+            <content type="html">&lt;p&gt;New release&lt;/p&gt;</content>
+        </entry></feed>"#;
+        let upd = build_web_release_result("2.2.0", "v2.3.0", Some(html), Some(atom)).unwrap();
+        assert!(upd.has_update);
+        assert_eq!(upd.latest_version, "2.3.0");
+        assert_eq!(upd.published_at, "2027-01-02");
+        assert_eq!(upd.release_notes, "New release");
+        assert!(upd.asset_url.is_some());
+
+        let cur = build_web_release_result("2.3.0", "v2.3.0", Some(html), Some(atom)).unwrap();
+        assert!(!cur.has_update);
+    }
+
+    #[test]
+    #[ignore = "hits live GitHub over network"]
+    fn live_check_latest_release_succeeds_under_rate_limit() {
+        let cur = check_latest_release("2.2.0").expect("live check_latest_release(2.2.0) failed");
+        println!(
+            "LIVE 2.2.0 => latest={} has_update={} published={} asset={:?} notes_len={}",
+            cur.latest_version,
+            cur.has_update,
+            cur.published_at,
+            cur.asset_name,
+            cur.release_notes.len()
+        );
+        assert_eq!(cur.latest_version, "2.2.0");
+        assert!(!cur.has_update);
+        assert!(cur.asset_name.is_some());
+        assert!(cur.asset_url.is_some());
+        assert!(!cur.release_notes.is_empty());
+
+        let old = check_latest_release("2.1.0").expect("live check_latest_release(2.1.0) failed");
+        assert!(old.has_update);
+        assert_eq!(old.latest_version, "2.2.0");
     }
 }
