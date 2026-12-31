@@ -1235,7 +1235,8 @@ mod tests {
     #[test]
     fn build_web_release_result_detects_update_and_current() {
         let html = r#"<a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_x64-setup.exe">win</a>
-                      <a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_aarch64.dmg">mac</a>"#;
+                      <a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_aarch64.dmg">mac-arm</a>
+                      <a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_x64.dmg">mac-x64</a>"#;
         let atom = r#"<feed><entry>
             <id>tag:github.com,2008:Repository/1/v2.3.0</id>
             <updated>2027-01-02T10:00:00Z</updated>
@@ -1257,6 +1258,19 @@ mod tests {
         let portable_only = build_web_release_result("2.2.0", "v2.3.0", Some(wrong_only), None).unwrap();
         assert!(portable_only.asset_name.is_none());
         assert!(portable_only.asset_url.is_none());
+
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        {
+            let arm_only = r#"<a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_aarch64.dmg">mac-arm</a>"#;
+            let mismatched = build_web_release_result("2.2.0", "v2.3.0", Some(arm_only), None).unwrap();
+            assert!(mismatched.asset_url.is_none());
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            let x64_only = r#"<a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI_2.3.0_x64.dmg">mac-x64</a>"#;
+            let mismatched = build_web_release_result("2.2.0", "v2.3.0", Some(x64_only), None).unwrap();
+            assert!(mismatched.asset_url.is_none());
+        }
     }
 
     #[test]
