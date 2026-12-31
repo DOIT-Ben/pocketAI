@@ -267,6 +267,8 @@ const hideModeSeg = segmented(document.getElementById("hide-mode")!, (val) => {
 
 let selectionPopupOps: Promise<void> = Promise.resolve();
 let selectionPopupPending = 0;
+let confirmedSelectionEnabled = true;
+let confirmedSelectionMode = "auto";
 function updateSelectionPopup(patch: { enabled?: boolean; mode?: string }) {
   selectionPopupPending += 1;
   selectionPopupOps = selectionPopupOps
@@ -275,13 +277,19 @@ function updateSelectionPopup(patch: { enabled?: boolean; mode?: string }) {
         "set_selection_popup",
         patch,
       );
+      confirmedSelectionEnabled = saved.enabled;
+      confirmedSelectionMode = saved.mode || "auto";
       if (selectionPopupPending === 1) {
-        setSwitch(selectionPopupSwitch, saved.enabled);
-        selectionPopupModeSeg.set(saved.mode || "auto", true);
+        setSwitch(selectionPopupSwitch, confirmedSelectionEnabled);
+        selectionPopupModeSeg.set(confirmedSelectionMode, true);
       }
     })
     .catch((err) => {
       msg.textContent = String(err);
+      if (selectionPopupPending === 1) {
+        setSwitch(selectionPopupSwitch, confirmedSelectionEnabled);
+        selectionPopupModeSeg.set(confirmedSelectionMode, true);
+      }
     })
     .finally(() => {
       selectionPopupPending = Math.max(0, selectionPopupPending - 1);
@@ -822,9 +830,11 @@ resetExcludedAppsBtn.addEventListener("click", async () => {
 });
 
 void listen<{ enabled: boolean; mode: string }>("selection-popup-changed", (ev) => {
+  confirmedSelectionEnabled = ev.payload.enabled;
+  confirmedSelectionMode = ev.payload.mode || "auto";
   if (selectionPopupPending > 0) return;
-  setSwitch(selectionPopupSwitch, ev.payload.enabled);
-  selectionPopupModeSeg.set(ev.payload.mode || "auto", true);
+  setSwitch(selectionPopupSwitch, confirmedSelectionEnabled);
+  selectionPopupModeSeg.set(confirmedSelectionMode, true);
 });
 void listen<string[]>("excluded-apps-changed", (ev) => {
   renderExcludedApps(ev.payload);
@@ -854,6 +864,10 @@ function renderUpdateInfo(info: UpdateCheckResult | null, explicitCheck = false)
     updateStatusEl.textContent = `发现新版本 v${info.latest_version}${sizeTxt}`;
     btnOpenRelease.hidden = false;
     btnInstallUpdate.hidden = !(info.asset_url && info.asset_name);
+    if (!downloadingUpdate) {
+      btnInstallUpdate.disabled = false;
+      btnInstallUpdate.textContent = "立即更新";
+    }
     if (info.release_notes) {
       aboutNotesTitle.textContent = `v${info.latest_version} 更新内容${info.published_at ? ` · ${info.published_at}` : ""}`;
       aboutNotesBody.textContent = info.release_notes;
@@ -880,6 +894,8 @@ async function runUpdateCheck(showNotesOnDone = false) {
   updateStatusEl.textContent = "正在连接 GitHub 检查最新版本…";
   btnOpenRelease.hidden = true;
   btnInstallUpdate.hidden = true;
+  btnInstallUpdate.disabled = false;
+  btnInstallUpdate.textContent = "立即更新";
   updateProgressEl.hidden = true;
   try {
     const res = await invoke<UpdateCheckResult>("check_for_updates");
@@ -1498,10 +1514,13 @@ function hydrateSettings(s: SettingsPayload) {
   setSwitch(floatingOrbSwitch, s.floating_orb_enabled !== false);
   setSwitch(startupSwitch, s.launch_at_startup);
   setSwitch(focusSwitch, s.focus_on_open);
-  setSwitch(selectionPopupSwitch, s.selection_popup_enabled !== false);
+  const validEnabled = s.selection_popup_enabled !== false;
   const validMode = ["auto", "alt", "ctrl"].includes(s.selection_popup_mode)
     ? s.selection_popup_mode
     : "auto";
+  confirmedSelectionEnabled = validEnabled;
+  confirmedSelectionMode = validMode;
+  setSwitch(selectionPopupSwitch, validEnabled);
   selectionPopupModeSeg.set(validMode);
   lastExcludedAppsKey = "";
   renderExcludedApps(s.selection_excluded_apps ?? []);
@@ -1543,6 +1562,7 @@ resetAllBtn.addEventListener("click", async () => {
   disarmResetConfirm();
   resetAllBtn.disabled = true;
   try {
+    await selectionPopupOps;
     const fresh = await invoke<SettingsPayload>("reset_all_settings");
     hydrateSettings(fresh);
     runningAppsPicker.hidden = true;

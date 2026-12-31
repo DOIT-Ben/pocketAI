@@ -116,11 +116,6 @@ pub fn pick_platform_asset_from_candidates(
         candidates
             .iter()
             .find(|(n, _, _)| n.to_ascii_lowercase().ends_with("_x64-setup.exe"))
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|(n, _, _)| n.to_ascii_lowercase().ends_with(".exe"))
-            })
             .cloned()
     }
 
@@ -128,11 +123,9 @@ pub fn pick_platform_asset_from_candidates(
     {
         candidates
             .iter()
-            .find(|(n, _, _)| n.to_ascii_lowercase().ends_with("_aarch64.dmg"))
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|(n, _, _)| n.to_ascii_lowercase().ends_with(".dmg"))
+            .find(|(n, _, _)| {
+                let lower = n.to_ascii_lowercase();
+                lower.ends_with("_aarch64.dmg") || lower.ends_with("_arm64.dmg")
             })
             .cloned()
     }
@@ -141,11 +134,9 @@ pub fn pick_platform_asset_from_candidates(
     {
         candidates
             .iter()
-            .find(|(n, _, _)| n.to_ascii_lowercase().ends_with("_x64.dmg"))
-            .or_else(|| {
-                candidates
-                    .iter()
-                    .find(|(n, _, _)| n.to_ascii_lowercase().ends_with(".dmg"))
+            .find(|(n, _, _)| {
+                let lower = n.to_ascii_lowercase();
+                lower.ends_with("_x64.dmg") || lower.ends_with("_intel.dmg")
             })
             .cloned()
     }
@@ -1040,6 +1031,8 @@ mod platform {
                 "-fSL",
                 "--max-time",
                 "300",
+                "--max-filesize",
+                "209715200",
                 "-o",
                 &part_path.to_string_lossy(),
                 url,
@@ -1258,28 +1251,32 @@ mod tests {
 
         let cur = build_web_release_result("2.3.0", "v2.3.0", Some(html), Some(atom)).unwrap();
         assert!(!cur.has_update);
+
+        // Portable .exe alone or wrong-arch .dmg must not be chosen as auto-update installer
+        let wrong_only = r#"<a href="/DOIT-Ben/pocketAI/releases/download/v2.3.0/pocketAI.exe">portable</a>"#;
+        let portable_only = build_web_release_result("2.2.0", "v2.3.0", Some(wrong_only), None).unwrap();
+        assert!(portable_only.asset_name.is_none());
+        assert!(portable_only.asset_url.is_none());
     }
 
     #[test]
     #[ignore = "hits live GitHub over network"]
     fn live_check_latest_release_succeeds_under_rate_limit() {
-        let cur = check_latest_release("2.2.0").expect("live check_latest_release(2.2.0) failed");
+        let cur = check_latest_release("2.2.1").expect("live check_latest_release(2.2.1) failed");
         println!(
-            "LIVE 2.2.0 => latest={} has_update={} published={} asset={:?} notes_len={}",
+            "LIVE 2.2.1 => latest={} has_update={} published={} asset={:?} notes_len={}",
             cur.latest_version,
             cur.has_update,
             cur.published_at,
             cur.asset_name,
             cur.release_notes.len()
         );
-        assert_eq!(cur.latest_version, "2.2.0");
-        assert!(!cur.has_update);
+        assert!(parse_semver(&cur.latest_version).is_some());
         assert!(cur.asset_name.is_some());
         assert!(cur.asset_url.is_some());
         assert!(!cur.release_notes.is_empty());
 
         let old = check_latest_release("2.1.0").expect("live check_latest_release(2.1.0) failed");
         assert!(old.has_update);
-        assert_eq!(old.latest_version, "2.2.0");
     }
 }

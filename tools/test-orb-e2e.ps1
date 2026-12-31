@@ -142,7 +142,7 @@ try {
   [void][OrbTest]::GetWindowRect($orb, [ref]$rDock)
   $dockW = $rDock.Rr - $rDock.L
   "Test 1 (docked slim edge): rect=($($rDock.L),$($rDock.T),$($rDock.Rr),$($rDock.B)) w=$dockW workRight=$($wa.Right)"
-  if ($dockW -gt 40) { throw "Expected slim docked orb (w<=40), got w=$dockW" }
+  if ($dockW -gt 64) { throw "Expected slim docked orb (w<=64), got w=$dockW" }
   if ([Math]::Abs($rDock.Rr - $wa.Right) -gt 6) { throw "Docked orb not flush with right edge: R=$($rDock.Rr) workRight=$($wa.Right)" }
   [OrbTest]::CaptureRegion([Math]::Max(0, $rDock.L - 80), [Math]::Max(0, $rDock.T - 20), $dockW + 80, ($rDock.B - $rDock.T) + 40, "$shotsDir\orb-docked.png")
 

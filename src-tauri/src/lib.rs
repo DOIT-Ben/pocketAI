@@ -3175,6 +3175,15 @@ struct SelectionPopupState {
 }
 
 fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) {
+    sync_selection_popup_runtime_inner(app, enabled, mode_str, true);
+}
+
+fn sync_selection_popup_runtime_inner(
+    app: &AppHandle,
+    enabled: bool,
+    mode_str: &str,
+    notify_settings: bool,
+) {
     let mode = selbar::TriggerMode::parse(mode_str);
     selbar::configure(enabled, mode);
     if !enabled {
@@ -3189,14 +3198,16 @@ fn sync_selection_popup_runtime(app: &AppHandle, enabled: bool, mode_str: &str) 
     if let Some(item) = lock(&state.tray_quickbar_item).as_ref() {
         let _ = item.set_text(quickbar_tray_label(enabled));
     }
-    let _ = app.emit_to(
-        "settings",
-        "selection-popup-changed",
-        SelectionPopupState {
-            enabled,
-            mode: mode_str.to_string(),
-        },
-    );
+    if notify_settings {
+        let _ = app.emit_to(
+            "settings",
+            "selection-popup-changed",
+            SelectionPopupState {
+                enabled,
+                mode: mode_str.to_string(),
+            },
+        );
+    }
     let _ = app.emit_to("orb", "selection-popup-changed", enabled);
 }
 
@@ -3366,7 +3377,7 @@ fn set_selection_popup(
         (prev, s.selection_popup_enabled, s.selection_popup_mode.clone())
     };
     if prev_enabled != next_enabled {
-        sync_selection_popup_runtime(&app, next_enabled, &next_mode);
+        sync_selection_popup_runtime_inner(&app, next_enabled, &next_mode, false);
     } else {
         selbar::configure(next_enabled, selbar::TriggerMode::parse(&next_mode));
     }
