@@ -4,6 +4,27 @@
   flex-direction: column;
   background: var(--bg);
 }
+:root[data-win-frame="true"] body {
+  padding: var(--win-gutter);
+}
+:root[data-win-frame="true"] .shell {
+  border-radius: var(--win-radius);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--win-shadow);
+  overflow: hidden;
+  transition: box-shadow 160ms ease;
+}
+:root[data-win-frame="true"][data-unfocused="true"] .shell {
+  box-shadow: var(--win-shadow-inactive);
+}
+:root[data-win-frame="true"][data-maximized="true"] body {
+  padding: 0;
+}
+:root[data-win-frame="true"][data-maximized="true"] .shell {
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
 
 .head {
   height: 48px;

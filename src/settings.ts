@@ -3,8 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { initMacWindowDrag } from "./drag";
 import { segmented } from "./seg";
+import { initWinFrame } from "./winframe";
 
 initMacWindowDrag();
+initWinFrame({ resizable: true, useDomFocus: true });
 
 type ActionDef = {
   id: string;

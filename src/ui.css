@@ -22,6 +22,10 @@
   --danger: #dc4c4e;
   --r-sm: 8px;
   --r-md: 12px;
+  --win-radius: 16px;
+  --win-gutter: 12px;
+  --win-shadow: 0 4px 12px rgba(0, 0, 0, 0.13), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --win-shadow-inactive: 0 2px 8px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
   --fast: 120ms;
   color-scheme: light dark;
@@ -49,6 +53,8 @@
     --switch-off: #2e2e34;
     --switch-on: #32c358;
     --danger: #ef6366;
+    --win-shadow: 0 5px 14px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+    --win-shadow-inactive: 0 3px 9px rgba(0, 0, 0, 0.30), 0 1px 2px rgba(0, 0, 0, 0.18);
   }
 }
 
@@ -78,6 +84,8 @@
   --switch-off: #2e2e34;
   --switch-on: #32c358;
   --danger: #ef6366;
+  --win-shadow: 0 5px 14px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+  --win-shadow-inactive: 0 3px 9px rgba(0, 0, 0, 0.30), 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 * { box-sizing: border-box; margin: 0; -webkit-user-select: none; user-select: none; }
@@ -182,3 +190,24 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
 }
 
 @media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }
+
+/* Windows custom smooth 16px rounded frame & 8-direction native resize strips */
+:root[data-win-frame="true"],
+:root[data-win-frame="true"] body {
+  background: transparent !important;
+}
+
+.win-resize {
+  position: fixed;
+  z-index: 9999;
+  background: transparent;
+}
+.win-resize[data-dir="n"]  { top: 5px; left: 22px; right: 22px; height: 8px; cursor: ns-resize; }
+.win-resize[data-dir="s"]  { bottom: 5px; left: 22px; right: 22px; height: 8px; cursor: ns-resize; }
+.win-resize[data-dir="w"]  { left: 5px; top: 22px; bottom: 22px; width: 8px; cursor: ew-resize; }
+.win-resize[data-dir="e"]  { right: 5px; top: 22px; bottom: 22px; width: 8px; cursor: ew-resize; }
+.win-resize[data-dir="nw"] { top: 5px; left: 5px; width: 17px; height: 17px; cursor: nwse-resize; }
+.win-resize[data-dir="ne"] { top: 5px; right: 5px; width: 17px; height: 17px; cursor: nesw-resize; }
+.win-resize[data-dir="sw"] { bottom: 5px; left: 5px; width: 17px; height: 17px; cursor: nesw-resize; }
+.win-resize[data-dir="se"] { bottom: 5px; right: 5px; width: 17px; height: 17px; cursor: nwse-resize; }
+:root[data-maximized="true"] .win-resize { display: none; }

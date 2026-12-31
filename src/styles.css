@@ -1,9 +1,36 @@
+.win-shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+:root[data-win-frame="true"] .win-shell {
+  position: fixed;
+  inset: var(--win-gutter);
+  height: auto;
+  background: var(--bg);
+  border-radius: var(--win-radius);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--win-shadow);
+  overflow: hidden;
+  transition: box-shadow 160ms ease;
+}
+:root[data-win-frame="true"][data-unfocused="true"] .win-shell {
+  box-shadow: var(--win-shadow-inactive);
+}
+:root[data-win-frame="true"][data-maximized="true"] .win-shell {
+  inset: 0;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
 .bar {
   height: 40px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 6px;
+  padding: 0 10px;
   gap: 5px;
   background: var(--bg);
   border-bottom: 1px solid var(--line);

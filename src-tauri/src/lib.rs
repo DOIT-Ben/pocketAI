@@ -28,15 +28,18 @@ mod selection;
 mod startup;
 mod updater;
 
-#[cfg(windows)]
-const TITLEBAR_H: f64 = 44.0;
-#[cfg(not(windows))]
 const TITLEBAR_H: f64 = 40.0;
 const ACTIONBAR_H: f64 = 40.0;
 #[cfg(windows)]
-const RESIZE_INSET: f64 = 4.0;
+const WIN_GUTTER: f64 = 12.0;
 #[cfg(not(windows))]
-const RESIZE_INSET: f64 = 0.0;
+const WIN_GUTTER: f64 = 0.0;
+#[cfg(windows)]
+const WIN_BORDER: f64 = 1.0;
+#[cfg(not(windows))]
+const WIN_BORDER: f64 = 0.0;
+#[cfg(windows)]
+const SITE_CORNER_RADIUS: u32 = 15;
 const WIN_W: f64 = 440.0;
 const WIN_H: f64 = 720.0;
 const READING_W: f64 = 760.0;
@@ -52,8 +55,184 @@ const ORB_MENU_H: f64 = 180.0;
 const HIDE_SUSPEND_DELAY_SECS: u64 = 30;
 const SWITCH_SUSPEND_DELAY_SECS: u64 = 15;
 
+fn outer_size_for_card(w: f64, h: f64) -> (f64, f64) {
+    (w + WIN_GUTTER * 2.0, h + WIN_GUTTER * 2.0)
+}
+
+#[cfg(windows)]
+const WIN_FRAME_INIT_JS: &str = "if(document.documentElement){document.documentElement.dataset.winFrame='true';}else{document.addEventListener('readystatechange',function(){if(document.documentElement)document.documentElement.dataset.winFrame='true';},{once:true});}";
+
+#[cfg(windows)]
+fn site_corner_clip_script(initial_radius: u32) -> String {
+    format!(
+        r#"(function(){{
+  if (window !== window.top) return;
+  if (window.__pocketaiSetCornerRadius) {{
+    window.__pocketaiSetCornerRadius({initial_radius});
+    return;
+  }}
+  var curRadius = {initial_radius};
+  var htmlTransEl = null;
+  var clipEl = null;
+  var bodyBgEl = null;
+  var syncScheduled = false;
+  var booted = false;
+
+  function findNonce() {{
+    var n = document.querySelector('style[nonce],script[nonce]');
+    return n ? (n.nonce || n.getAttribute('nonce') || '') : '';
+  }}
+
+  function ensureStyle(id) {{
+    var el = document.getElementById(id);
+    if (!el) {{
+      el = document.createElement('style');
+      el.id = id;
+      var nonce = findNonce();
+      if (nonce) el.setAttribute('nonce', nonce);
+    }}
+    if (!el.isConnected) {{
+      var parent = document.head || document.documentElement;
+      if (parent) parent.appendChild(el);
+    }}
+    return el;
+  }}
+
+  function isColored(c) {{
+    if (!c || c === 'transparent') return false;
+    return !/^rgba?\([^)]*,\s*0(?:\.0+)?\s*\)$/i.test(c);
+  }}
+
+  function syncSiteBg() {{
+    syncScheduled = false;
+    if (curRadius <= 0 || !document.documentElement) {{
+      if (bodyBgEl) bodyBgEl.textContent = '';
+      return;
+    }}
+    htmlTransEl = ensureStyle('__pocketai_html_transparent__');
+    bodyBgEl = ensureStyle('__pocketai_body_bg__');
+    var prevBodyBg = bodyBgEl.textContent;
+    bodyBgEl.textContent = '';
+    htmlTransEl.disabled = true;
+    var hBg = '';
+    var scheme = '';
+    try {{
+      var hs = getComputedStyle(document.documentElement);
+      hBg = hs.backgroundColor;
+      scheme = (hs.colorScheme || '').trim().toLowerCase();
+    }} catch (_) {{}}
+    htmlTransEl.disabled = false;
+    var bBg = '';
+    var bOverflow = '';
+    try {{
+      if (document.body) {{
+        var bs = getComputedStyle(document.body);
+        bBg = bs.backgroundColor;
+        bOverflow = bs.overflowY;
+      }}
+    }} catch (_) {{}}
+    if (isColored(hBg) && !isColored(bBg)) {{
+      bodyBgEl.textContent = 'body{{background-color:' + hBg + ';}}';
+    }} else if (!isColored(hBg) && !isColored(bBg) && scheme.indexOf('dark') !== 0) {{
+      bodyBgEl.textContent = 'body{{background-color:#ffffff;}}';
+    }} else if (prevBodyBg) {{
+      bodyBgEl.textContent = '';
+    }}
+    if (document.body && bOverflow === 'visible') {{
+      document.body.style.overflowY = 'auto';
+      document.body.style.overflowX = 'hidden';
+    }}
+  }}
+
+  function scheduleSyncBg() {{
+    if (syncScheduled) return;
+    syncScheduled = true;
+    Promise.resolve().then(syncSiteBg);
+  }}
+
+  function applyInlineFallback(r) {{
+    var root = document.documentElement;
+    if (!root) return;
+    if (r > 0) {{
+      root.style.setProperty('background-color', 'transparent', 'important');
+      root.style.setProperty('background-image', 'linear-gradient(transparent,transparent)', 'important');
+      root.style.setProperty('height', '100%', 'important');
+      root.style.setProperty('overflow', 'hidden', 'important');
+      if (document.body) {{
+        document.body.style.setProperty('height', '100%', 'important');
+        document.body.style.setProperty('clip-path', 'inset(0px round 0px 0px ' + r + 'px ' + r + 'px)', 'important');
+      }}
+    }} else {{
+      root.style.removeProperty('background-color');
+      root.style.removeProperty('background-image');
+      root.style.removeProperty('height');
+      root.style.removeProperty('overflow');
+      if (document.body) {{
+        document.body.style.removeProperty('height');
+        document.body.style.removeProperty('clip-path');
+      }}
+    }}
+  }}
+
+  function applyRadius(r) {{
+    curRadius = Number(r) > 0 ? Math.round(Number(r)) : 0;
+    if (!document.documentElement) return;
+    htmlTransEl = ensureStyle('__pocketai_html_transparent__');
+    clipEl = ensureStyle('__pocketai_corner_clip__');
+    bodyBgEl = ensureStyle('__pocketai_body_bg__');
+    if (curRadius > 0) {{
+      htmlTransEl.textContent = 'html{{background-color:transparent!important;background-image:linear-gradient(transparent,transparent)!important;}}';
+      clipEl.textContent = 'html{{height:100%!important;overflow:hidden!important;}}body{{height:100%!important;margin:0;clip-path:inset(0px round 0px 0px ' + curRadius + 'px ' + curRadius + 'px)!important;}}';
+      if (!clipEl.sheet) applyInlineFallback(curRadius);
+      scheduleSyncBg();
+    }} else {{
+      htmlTransEl.textContent = '';
+      clipEl.textContent = '';
+      bodyBgEl.textContent = '';
+      applyInlineFallback(0);
+    }}
+  }}
+
+  window.__pocketaiSetCornerRadius = applyRadius;
+
+  function boot() {{
+    if (!document.documentElement) return;
+    applyRadius(curRadius);
+    if (booted) return;
+    booted = true;
+    if (typeof MutationObserver !== 'undefined') {{
+      var obs = new MutationObserver(scheduleSyncBg);
+      obs.observe(document.documentElement, {{
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode']
+      }});
+    }}
+    if (typeof window.matchMedia === 'function') {{
+      try {{
+        var mq = window.matchMedia('(prefers-color-scheme: dark)');
+        if (mq.addEventListener) mq.addEventListener('change', scheduleSyncBg);
+      }} catch (_) {{}}
+    }}
+  }}
+
+  if (document.documentElement) {{
+    boot();
+  }}
+  document.addEventListener('DOMContentLoaded', function() {{
+    boot();
+    syncSiteBg();
+  }}, {{ once: true }});
+  window.addEventListener('load', function() {{
+    boot();
+    syncSiteBg();
+  }}, {{ once: true }});
+}})();"#
+    )
+}
+
 static ACTION_BAR_OPEN: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SIDECAR: AtomicBool = AtomicBool::new(false);
+static MAIN_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 static PROGRAMMATIC_RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 static VISIBILITY_GEN: AtomicU64 = AtomicU64::new(0);
 static BOUNDS_SAVE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -76,6 +255,8 @@ struct ClientRuntime {
     zoom_percent: u32,
     suspend_gen: u64,
     layout_key: Option<LayoutKey>,
+    #[cfg(windows)]
+    rounded_corners: Option<bool>,
 }
 
 #[derive(Default)]
@@ -407,6 +588,7 @@ fn theme_of(mode: &str) -> Option<Theme> {
     }
 }
 
+#[cfg(not(windows))]
 fn surface_color_for(theme: Theme) -> Color {
     match theme {
         Theme::Dark => Color(20, 20, 21, 255),
@@ -415,8 +597,16 @@ fn surface_color_for(theme: Theme) -> Color {
 }
 
 fn sync_window_bg(window: &Window, mode: &str) {
-    let resolved = theme_of(mode).unwrap_or_else(|| window.theme().unwrap_or(Theme::Light));
-    let _ = window.set_background_color(Some(surface_color_for(resolved)));
+    #[cfg(windows)]
+    {
+        let _ = mode;
+        let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
+    }
+    #[cfg(not(windows))]
+    {
+        let resolved = theme_of(mode).unwrap_or_else(|| window.theme().unwrap_or(Theme::Light));
+        let _ = window.set_background_color(Some(surface_color_for(resolved)));
+    }
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -483,17 +673,18 @@ fn resume_paused_hotkeys(app: &AppHandle) {
 
 fn logical_size(window: &Window) -> (f64, f64) {
     let scale = window.scale_factor().unwrap_or(1.0);
+    let (def_w, def_h) = outer_size_for_card(WIN_W, WIN_H);
     let s = window
         .inner_size()
-        .unwrap_or(PhysicalSize::new((WIN_W * scale) as u32, (WIN_H * scale) as u32));
+        .unwrap_or(PhysicalSize::new((def_w * scale) as u32, (def_h * scale) as u32));
     (s.width as f64 / scale, s.height as f64 / scale)
 }
 
-fn current_inset(window: &Window) -> f64 {
-    if window.is_maximized().unwrap_or(false) {
+fn current_frame_inset(is_maximized: bool) -> f64 {
+    if is_maximized {
         0.0
     } else {
-        RESIZE_INSET
+        WIN_GUTTER + WIN_BORDER
     }
 }
 
@@ -515,21 +706,34 @@ fn active_webview_label(client_id: &str) -> String {
 }
 
 fn layout(app: &AppHandle, window: &Window) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
     let (w, h) = logical_size(window);
-    let inset = current_inset(window);
+    let is_max = window.is_maximized().unwrap_or(false);
+    if MAIN_MAXIMIZED.swap(is_max, Ordering::SeqCst) != is_max {
+        let _ = app.emit_to("ui", "window-maximized", is_max);
+    }
+    let inset = current_frame_inset(is_max);
     let top_h = top_chrome_height();
     let inner_w = (w - inset * 2.0).max(0.0);
-    let ui_h = (top_h - inset).max(0.0);
-    let site_h = (h - top_h - inset).max(0.0);
-    let ui_key = encode_layout_key(inset, inset, inner_w, ui_h);
-    let site_key = encode_layout_key(inset, top_h, inner_w, site_h);
+    let site_y = inset + top_h;
+    let site_h = (h - inset * 2.0 - top_h).max(0.0);
+    #[cfg(windows)]
+    let (ui_x, ui_y, ui_w, ui_h) = (0.0, 0.0, w, h);
+    #[cfg(not(windows))]
+    let (ui_x, ui_y, ui_w, ui_h) = (0.0, 0.0, w, top_h);
+    let ui_key = encode_layout_key(ui_x, ui_y, ui_w, ui_h);
+    let site_key = encode_layout_key(inset, site_y, inner_w, site_h);
 
     let state = app.state::<AppState>();
     let active_id = lock(&state.settings).client.clone();
     let active_idx = client_index(&active_id);
     let in_sidecar = ACTIVE_SIDECAR.load(Ordering::SeqCst);
+    #[cfg(windows)]
+    let want_rounded = !is_max;
 
-    let (need_ui, need_site) = {
+    let (need_ui, need_site, need_round_sync) = {
         let mut rt = lock(&state.runtime);
         let need_ui = rt.ui_layout != Some(ui_key);
         if need_ui {
@@ -544,22 +748,40 @@ fn layout(app: &AppHandle, window: &Window) {
         if need_site {
             slot.layout_key = Some(site_key);
         }
-        (need_ui, need_site)
+        #[cfg(windows)]
+        let need_round_sync = if slot.rounded_corners != Some(want_rounded) {
+            slot.rounded_corners = Some(want_rounded);
+            true
+        } else {
+            false
+        };
+        #[cfg(not(windows))]
+        let need_round_sync = false;
+        (need_ui, need_site, need_round_sync)
     };
 
     if need_ui && let Some(ui) = app.get_webview("ui") {
         let _ = ui.set_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(inset, inset)),
-            size: Size::Logical(LogicalSize::new(inner_w, ui_h)),
+            position: Position::Logical(LogicalPosition::new(ui_x, ui_y)),
+            size: Size::Logical(LogicalSize::new(ui_w, ui_h)),
         });
     }
     // Only resize the currently active webview; hidden/suspended webviews sync lazily on switch.
     let target_label = active_webview_label(&active_id);
-    if need_site && let Some(site) = app.get_webview(&target_label) {
-        let _ = site.set_bounds(Rect {
-            position: Position::Logical(LogicalPosition::new(inset, top_h)),
-            size: Size::Logical(LogicalSize::new(inner_w, site_h)),
-        });
+    if (need_site || need_round_sync) && let Some(site) = app.get_webview(&target_label) {
+        if need_site {
+            let _ = site.set_bounds(Rect {
+                position: Position::Logical(LogicalPosition::new(inset, site_y)),
+                size: Size::Logical(LogicalSize::new(inner_w, site_h)),
+            });
+        }
+        #[cfg(windows)]
+        if need_round_sync {
+            let r = if want_rounded { SITE_CORNER_RADIUS } else { 0 };
+            let _ = site.eval(format!(
+                "window.__pocketaiSetCornerRadius&&window.__pocketaiSetCornerRadius({r})"
+            ));
+        }
     }
 }
 
@@ -751,21 +973,44 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
         (s.zoom_percent.clamp(70, 150), s.suspend_in_background)
     };
     let (w, h) = logical_size(window);
-    let inset = current_inset(window);
+    let is_max = window.is_maximized().unwrap_or(false);
+    let inset = current_frame_inset(is_max);
     let top_h = top_chrome_height();
     let inner_w = (w - inset * 2.0).max(0.0);
-    let site_h = (h - top_h - inset).max(0.0);
-    let site_key = encode_layout_key(inset, top_h, inner_w, site_h);
+    let site_y = inset + top_h;
+    let site_h = (h - inset * 2.0 - top_h).max(0.0);
+    let site_key = encode_layout_key(inset, site_y, inner_w, site_h);
+    #[cfg(windows)]
+    let want_rounded = !is_max;
 
     let mut just_created = false;
     if app.get_webview(&label).is_none() {
         let url = Url::parse(target.home).map_err(|e| e.to_string())?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut wb = WebviewBuilder::new(&label, WebviewUrl::External(url))
+            .zoom_hotkeys_enabled(true)
+            .accept_first_mouse(true);
+        #[cfg(windows)]
+        {
+            let init_r = if want_rounded { SITE_CORNER_RADIUS } else { 0 };
+            wb = wb
+                .transparent(true)
+                .initialization_script(site_corner_clip_script(init_r))
+                .on_page_load(|webview, _payload| {
+                    let r = if MAIN_MAXIMIZED.load(Ordering::SeqCst) {
+                        0
+                    } else {
+                        SITE_CORNER_RADIUS
+                    };
+                    let _ = webview.eval(format!(
+                        "window.__pocketaiSetCornerRadius&&window.__pocketaiSetCornerRadius({r})"
+                    ));
+                });
+        }
         let created = window
             .add_child(
-                WebviewBuilder::new(&label, WebviewUrl::External(url))
-                    .zoom_hotkeys_enabled(true)
-                    .accept_first_mouse(true),
-                LogicalPosition::new(inset, top_h),
+                wb,
+                LogicalPosition::new(inset, site_y),
                 LogicalSize::new(inner_w, site_h),
             )
             .map_err(|e| e.to_string())?;
@@ -777,6 +1022,10 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
         slot.suspended = false;
         slot.zoom_percent = zoom_percent;
         slot.layout_key = Some(site_key);
+        #[cfg(windows)]
+        {
+            slot.rounded_corners = Some(want_rounded);
+        }
         slot.suspend_gen += 1;
         just_created = true;
     }
@@ -786,7 +1035,7 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
             if just_created {
                 continue;
             }
-            let (need_resume, need_zoom, need_layout, need_show) = {
+            let (need_resume, need_zoom, need_layout, need_show, need_round_sync) = {
                 let mut rt = lock(&state.runtime);
                 let slot = &mut rt.clients[idx];
                 slot.suspend_gen += 1;
@@ -794,12 +1043,21 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
                 let need_zoom = slot.zoom_percent != zoom_percent;
                 let need_layout = slot.layout_key != Some(site_key);
                 let need_show = !slot.visible;
+                #[cfg(windows)]
+                let need_round_sync = if slot.rounded_corners != Some(want_rounded) {
+                    slot.rounded_corners = Some(want_rounded);
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(windows))]
+                let need_round_sync = false;
                 slot.suspended = false;
                 slot.low_mem = false;
                 slot.visible = true;
                 slot.zoom_percent = zoom_percent;
                 slot.layout_key = Some(site_key);
-                (need_resume, need_zoom, need_layout, need_show)
+                (need_resume, need_zoom, need_layout, need_show, need_round_sync)
             };
             if let Some(v) = app.get_webview(&label) {
                 if need_resume {
@@ -807,10 +1065,19 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
                 }
                 if need_layout {
                     let _ = v.set_bounds(Rect {
-                        position: Position::Logical(LogicalPosition::new(inset, top_h)),
+                        position: Position::Logical(LogicalPosition::new(inset, site_y)),
                         size: Size::Logical(LogicalSize::new(inner_w, site_h)),
                     });
                 }
+                #[cfg(windows)]
+                if need_round_sync {
+                    let r = if want_rounded { SITE_CORNER_RADIUS } else { 0 };
+                    let _ = v.eval(format!(
+                        "window.__pocketaiSetCornerRadius&&window.__pocketaiSetCornerRadius({r})"
+                    ));
+                }
+                #[cfg(not(windows))]
+                let _ = need_round_sync;
                 if need_zoom {
                     memory::set_zoom(&v, zoom_percent);
                 }
@@ -879,11 +1146,15 @@ fn show_sidecar(
     let state = app.state::<AppState>();
     let zoom_percent = lock(&state.settings).zoom_percent.clamp(70, 150);
     let (w, h) = logical_size(window);
-    let inset = current_inset(window);
+    let is_max = window.is_maximized().unwrap_or(false);
+    let inset = current_frame_inset(is_max);
     let top_h = top_chrome_height();
     let inner_w = (w - inset * 2.0).max(0.0);
-    let site_h = (h - top_h - inset).max(0.0);
-    let site_key = encode_layout_key(inset, top_h, inner_w, site_h);
+    let site_y = inset + top_h;
+    let site_h = (h - inset * 2.0 - top_h).max(0.0);
+    let site_key = encode_layout_key(inset, site_y, inner_w, site_h);
+    #[cfg(windows)]
+    let want_rounded = !is_max;
 
     // Hide all main `site-*` tabs without disturbing their drafts or DOM.
     for (idx, c) in clients::ALL.iter().enumerate() {
@@ -916,12 +1187,31 @@ fn show_sidecar(
     let mut just_created = false;
     if app.get_webview(&label).is_none() {
         let url = Url::parse(initial_url_str).map_err(|e| e.to_string())?;
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut wb = WebviewBuilder::new(&label, WebviewUrl::External(url))
+            .zoom_hotkeys_enabled(true)
+            .accept_first_mouse(true);
+        #[cfg(windows)]
+        {
+            let init_r = if want_rounded { SITE_CORNER_RADIUS } else { 0 };
+            wb = wb
+                .transparent(true)
+                .initialization_script(site_corner_clip_script(init_r))
+                .on_page_load(|webview, _payload| {
+                    let r = if MAIN_MAXIMIZED.load(Ordering::SeqCst) {
+                        0
+                    } else {
+                        SITE_CORNER_RADIUS
+                    };
+                    let _ = webview.eval(format!(
+                        "window.__pocketaiSetCornerRadius&&window.__pocketaiSetCornerRadius({r})"
+                    ));
+                });
+        }
         let created = window
             .add_child(
-                WebviewBuilder::new(&label, WebviewUrl::External(url))
-                    .zoom_hotkeys_enabled(true)
-                    .accept_first_mouse(true),
-                LogicalPosition::new(inset, top_h),
+                wb,
+                LogicalPosition::new(inset, site_y),
                 LogicalSize::new(inner_w, site_h),
             )
             .map_err(|e| e.to_string())?;
@@ -933,25 +1223,38 @@ fn show_sidecar(
         slot.suspended = false;
         slot.zoom_percent = zoom_percent;
         slot.layout_key = Some(site_key);
+        #[cfg(windows)]
+        {
+            slot.rounded_corners = Some(want_rounded);
+        }
         just_created = true;
     }
 
     ACTIVE_SIDECAR.store(true, Ordering::SeqCst);
 
     if !just_created && let Some(v) = app.get_webview(&label) {
-        let (need_resume, need_zoom, need_layout, need_show) = {
+        let (need_resume, need_zoom, need_layout, need_show, need_round_sync) = {
             let mut rt = lock(&state.runtime);
             let slot = &mut rt.sidecars[target_idx];
             let need_resume = slot.suspended || slot.low_mem;
             let need_zoom = slot.zoom_percent != zoom_percent;
             let need_layout = slot.layout_key != Some(site_key);
             let need_show = !slot.visible;
+            #[cfg(windows)]
+            let need_round_sync = if slot.rounded_corners != Some(want_rounded) {
+                slot.rounded_corners = Some(want_rounded);
+                true
+            } else {
+                false
+            };
+            #[cfg(not(windows))]
+            let need_round_sync = false;
             slot.suspended = false;
             slot.low_mem = false;
             slot.visible = true;
             slot.zoom_percent = zoom_percent;
             slot.layout_key = Some(site_key);
-            (need_resume, need_zoom, need_layout, need_show)
+            (need_resume, need_zoom, need_layout, need_show, need_round_sync)
         };
         if need_resume {
             memory::resume(&v);
@@ -965,10 +1268,19 @@ fn show_sidecar(
         }
         if need_layout {
             let _ = v.set_bounds(Rect {
-                position: Position::Logical(LogicalPosition::new(inset, top_h)),
+                position: Position::Logical(LogicalPosition::new(inset, site_y)),
                 size: Size::Logical(LogicalSize::new(inner_w, site_h)),
             });
         }
+        #[cfg(windows)]
+        if need_round_sync {
+            let r = if want_rounded { SITE_CORNER_RADIUS } else { 0 };
+            let _ = v.eval(format!(
+                "window.__pocketaiSetCornerRadius&&window.__pocketaiSetCornerRadius({r})"
+            ));
+        }
+        #[cfg(not(windows))]
+        let _ = need_round_sync;
         if need_zoom {
             memory::set_zoom(&v, zoom_percent);
         }
@@ -1364,6 +1676,7 @@ fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
         let _ = w.show();
         let _ = w.unminimize();
         placement::force_foreground(&w);
+        let _ = app.emit_to("ui", "window-focused", true);
         layout(app, &w);
         let _ = app.emit_to("orb", "orb-main-state", true);
         schedule_focus_composer(app, active);
@@ -2293,14 +2606,15 @@ fn open_settings(app: &AppHandle, focus_section: Option<String>) {
             Some(sec) if !sec.is_empty() => format!("settings.html#{sec}"),
             _ => "settings.html".to_string(),
         };
+        let (sw, sh) = outer_size_for_card(540.0, 680.0);
+        let (min_sw, min_sh) = outer_size_for_card(480.0, 520.0);
         let mut builder = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(url.into()))
             .title("pocketAI 设置")
-            .inner_size(540.0, 680.0)
-            .min_inner_size(480.0, 520.0)
+            .inner_size(sw, sh)
+            .min_inner_size(min_sw, min_sh)
             .resizable(true)
             .maximizable(false)
             .minimizable(false)
-            .shadow(true)
             .always_on_top(true)
             .accept_first_mouse(true)
             .center();
@@ -2308,16 +2622,27 @@ fn open_settings(app: &AppHandle, focus_section: Option<String>) {
         {
             builder = builder
                 .decorations(true)
+                .shadow(true)
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
         {
-            builder = builder.decorations(false);
+            builder = builder
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .initialization_script(WIN_FRAME_INIT_JS);
+        }
+        #[cfg(all(not(target_os = "macos"), not(windows)))]
+        {
+            builder = builder.decorations(false).shadow(true);
         }
         if let Ok(w) = builder.build() {
             placement::configure_macos_webview_window(&w);
             let _ = w.set_theme(theme);
+            #[cfg(windows)]
+            let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
             let app_on_destroy = app.clone();
             w.on_window_event(move |ev| {
                 if let WindowEvent::Destroyed = ev {
@@ -2340,18 +2665,19 @@ fn open_feedback(app: &AppHandle) {
         }
         let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
         let theme = theme_of(&theme_mode);
+        let (fw, fh) = outer_size_for_card(460.0, 540.0);
+        let (min_fw, min_fh) = outer_size_for_card(420.0, 460.0);
         let mut builder = WebviewWindowBuilder::new(
             &app,
             "feedback",
             WebviewUrl::App("feedback.html".into()),
         )
         .title("pocketAI 反馈")
-        .inner_size(460.0, 540.0)
-        .min_inner_size(420.0, 460.0)
+        .inner_size(fw, fh)
+        .min_inner_size(min_fw, min_fh)
         .resizable(true)
         .maximizable(false)
         .minimizable(false)
-        .shadow(true)
         .always_on_top(true)
         .accept_first_mouse(true)
         .center();
@@ -2359,16 +2685,27 @@ fn open_feedback(app: &AppHandle) {
         {
             builder = builder
                 .decorations(true)
+                .shadow(true)
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
         {
-            builder = builder.decorations(false);
+            builder = builder
+                .decorations(false)
+                .transparent(true)
+                .shadow(false)
+                .initialization_script(WIN_FRAME_INIT_JS);
+        }
+        #[cfg(all(not(target_os = "macos"), not(windows)))]
+        {
+            builder = builder.decorations(false).shadow(true);
         }
         if let Ok(w) = builder.build() {
             placement::configure_macos_webview_window(&w);
             let _ = w.set_theme(theme);
+            #[cfg(windows)]
+            let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
         }
     });
 }
@@ -2488,9 +2825,9 @@ fn set_window_mode(app: AppHandle, state: State<AppState>, mode: String) -> Stri
     {
         let scale = w.scale_factor().unwrap_or(1.0);
         let (lw, lh) = if norm == "reading" {
-            (READING_W, READING_H)
+            outer_size_for_card(READING_W, READING_H)
         } else {
-            (WIN_W, WIN_H)
+            outer_size_for_card(WIN_W, WIN_H)
         };
         let pw = (lw * scale).round() as u32;
         let ph = (lh * scale).round() as u32;
@@ -3640,6 +3977,62 @@ fn win_start_dragging(app: AppHandle, window: Window) {
 }
 
 #[tauri::command]
+fn win_start_resize_dragging(app: AppHandle, window: Window, direction: String) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, ReleaseCapture, VK_LBUTTON,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+            HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
+        };
+        let ht = match direction.as_str() {
+            "n" => HTTOP,
+            "s" => HTBOTTOM,
+            "e" => HTRIGHT,
+            "w" => HTLEFT,
+            "nw" => HTTOPLEFT,
+            "ne" => HTTOPRIGHT,
+            "sw" => HTBOTTOMLEFT,
+            "se" => HTBOTTOMRIGHT,
+            _ => return,
+        };
+        let w = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(raw) = w.hwnd() {
+                unsafe {
+                    if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) == 0 {
+                        return;
+                    }
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let _ = ReleaseCapture();
+                    let lparam =
+                        (((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32)) as usize as isize;
+                    let _ = PostMessageW(
+                        Some(HWND(raw.0)),
+                        WM_NCLBUTTONDOWN,
+                        WPARAM(ht as usize),
+                        LPARAM(lparam),
+                    );
+                }
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, window, direction);
+    }
+}
+
+#[tauri::command]
+fn win_is_maximized(window: Window) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
 fn win_toggle_maximize(window: Window) {
     if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
@@ -3965,6 +4358,8 @@ pub fn run() {
             toggle_pin,
             win_minimize,
             win_start_dragging,
+            win_start_resize_dragging,
+            win_is_maximized,
             win_toggle_maximize,
             win_close,
             show_settings,
@@ -4031,11 +4426,12 @@ pub fn run() {
                 });
             }
 
+            let (init_w, init_h) = outer_size_for_card(WIN_W, WIN_H);
+            let (min_w, min_h) = outer_size_for_card(432.0, 480.0);
             let mut main_builder = WindowBuilder::new(app, "main")
                 .title("pocketAI")
-                .inner_size(WIN_W, WIN_H)
-                .min_inner_size(400.0, 480.0)
-                .shadow(true)
+                .inner_size(init_w, init_h)
+                .min_inner_size(min_w, min_h)
                 .always_on_top(settings.pinned)
                 .visible(!start_background)
                 .center();
@@ -4043,12 +4439,17 @@ pub fn run() {
             {
                 main_builder = main_builder
                     .decorations(true)
+                    .shadow(true)
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .hidden_title(true);
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             {
-                main_builder = main_builder.decorations(false);
+                main_builder = main_builder.decorations(false).transparent(true).shadow(false);
+            }
+            #[cfg(all(not(target_os = "macos"), not(windows)))]
+            {
+                main_builder = main_builder.decorations(false).shadow(true);
             }
             let window = main_builder.build()?;
             placement::configure_macos_window(&window);
@@ -4067,22 +4468,33 @@ pub fn run() {
             } else if let Some(cur) = placement::cursor_monitor(&handle) {
                 let size = window
                     .inner_size()
-                    .unwrap_or(PhysicalSize::new(WIN_W as u32, WIN_H as u32));
+                    .unwrap_or(PhysicalSize::new(init_w as u32, init_h as u32));
                 placement::apply_bounds(
                     &window,
                     placement::center_rect(size.width, size.height, cur.work),
                 );
             }
 
-            // Opaque titlebar page inset by RESIZE_INSET so the borderless window edges stay resizable.
-            let (w, _) = logical_size(&window);
-            let inset = current_inset(&window);
-            let top_h = top_chrome_height();
+            let (w, h) = logical_size(&window);
+            #[cfg(windows)]
+            let ui_builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                .transparent(true)
+                .initialization_script(WIN_FRAME_INIT_JS)
+                .accept_first_mouse(true);
+            #[cfg(not(windows))]
+            let ui_builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                .accept_first_mouse(true);
+            #[cfg(windows)]
+            let (ui_w, ui_h) = (w, h);
+            #[cfg(not(windows))]
+            let (ui_w, ui_h) = {
+                let _ = h;
+                (w, top_chrome_height())
+            };
             window.add_child(
-                WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
-                    .accept_first_mouse(true),
-                LogicalPosition::new(inset, inset),
-                LogicalSize::new((w - inset * 2.0).max(0.0), (top_h - inset).max(0.0)),
+                ui_builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(ui_w, ui_h),
             )?;
             let client = clients::find_or_default(&settings.client);
             let _ = show_client(&handle, &window, client.id);
@@ -4100,6 +4512,8 @@ pub fn run() {
                     schedule_bounds_save(&h2, false);
                 }
                 WindowEvent::Focused(focused) => {
+                    let active_focused = *focused || placement::is_window_foreground(&w2);
+                    let _ = h2.emit_to("ui", "window-focused", active_focused);
                     let state = h2.state::<AppState>();
                     let (active, suspend_bg) = {
                         let s = lock(&state.settings);
@@ -4107,7 +4521,7 @@ pub fn run() {
                     };
                     if suspend_bg {
                         let idx = client_index(&active);
-                        let want_low = !focused;
+                        let want_low = !active_focused;
                         let changed = {
                             let mut rt = lock(&state.runtime);
                             if rt.clients[idx].low_mem != want_low {
@@ -4123,10 +4537,15 @@ pub fn run() {
                     }
                 }
                 WindowEvent::ThemeChanged(t) => {
-                    let mode = h2.state::<AppState>().settings.lock().unwrap().theme.clone();
-                    if mode == "system" {
-                        let _ = w2.set_background_color(Some(surface_color_for(*t)));
+                    #[cfg(not(windows))]
+                    {
+                        let mode = h2.state::<AppState>().settings.lock().unwrap().theme.clone();
+                        if mode == "system" {
+                            let _ = w2.set_background_color(Some(surface_color_for(*t)));
+                        }
                     }
+                    #[cfg(windows)]
+                    let _ = t;
                 }
                 // Closing only hides: the hotkey brings the same session back.
                 WindowEvent::CloseRequested { api, .. } => {
@@ -4441,5 +4860,28 @@ mod tests {
         let left = compute_orb_rect(work, "left", 0.0, 24, 96);
         assert_eq!(left.x, work.left);
         assert!(left.y >= work.top + 24);
+    }
+
+    #[test]
+    fn outer_size_for_card_adds_double_gutter() {
+        let (w, h) = outer_size_for_card(440.0, 720.0);
+        #[cfg(windows)]
+        {
+            assert_eq!((w, h), (464.0, 744.0));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!((w, h), (440.0, 720.0));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn site_corner_clip_script_embeds_radius_and_hook() {
+        let js = site_corner_clip_script(15);
+        assert!(js.contains("window.__pocketaiSetCornerRadius"));
+        assert!(js.contains("var curRadius = 15;"));
+        assert!(js.contains("linear-gradient(transparent,transparent)"));
+        assert!(js.contains("clip-path:inset(0px round 0px 0px "));
     }
 }
