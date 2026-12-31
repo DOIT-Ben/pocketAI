@@ -11,6 +11,7 @@
 """
 
 import base64
+import copy
 import gzip
 import hmac
 import ipaddress
@@ -26,7 +27,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LOCK = threading.Lock()
 RECENT = {}
 _ITEMS_CACHE = {"key": None, "items": None, "json": None, "gzip": None}
-_UPLOAD_CACHE = {"path": None, "mtime_ns": None, "bytes": 0}
 WINDOW_SECONDS = 3600.0
 try:
     LIMIT_PER_WINDOW = max(1, int(os.environ.get("REFLEX_FEEDBACK_LIMIT", "10")))
@@ -101,49 +101,21 @@ def _stat_sig(path):
         return (path, -1, -1)
 
 
-def _dir_mtime_ns(path):
-    try:
-        return os.stat(path).st_mtime_ns
-    except OSError:
-        return -1
-
-
 def dir_size_bytes(path):
-    """O(1) cached upload directory byte total, auto-resyncing on any external dir mtime change."""
-    mtime_ns = _dir_mtime_ns(path)
-    if (
-        _UPLOAD_CACHE["path"] == path
-        and _UPLOAD_CACHE["mtime_ns"] == mtime_ns
-        and mtime_ns >= 0
-    ):
-        return _UPLOAD_CACHE["bytes"]
-    total = 0
+    """Quota check. Directory timestamps miss in-place edits to existing images."""
     try:
-        with os.scandir(path) as it:
-            for entry in it:
-                if entry.is_file(follow_symlinks=False):
-                    try:
-                        total += entry.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        pass
-    except OSError:
-        _UPLOAD_CACHE["path"] = path
-        _UPLOAD_CACHE["mtime_ns"] = -1
-        _UPLOAD_CACHE["bytes"] = 0
+        entries = os.scandir(path)
+    except FileNotFoundError:
         return 0
-    _UPLOAD_CACHE["path"] = path
-    _UPLOAD_CACHE["mtime_ns"] = _dir_mtime_ns(path)
-    _UPLOAD_CACHE["bytes"] = total
+    total = 0
+    with entries:
+        for entry in entries:
+            try:
+                if entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except FileNotFoundError:
+                continue  # Removed since enumeration.
     return total
-
-
-def _record_upload_delta(path, added_bytes):
-    """Increment cached upload total in O(1) after writing new files under LOCK."""
-    if _UPLOAD_CACHE["path"] == path and _UPLOAD_CACHE["mtime_ns"] is not None and _UPLOAD_CACHE["mtime_ns"] >= 0:
-        _UPLOAD_CACHE["bytes"] += added_bytes
-        _UPLOAD_CACHE["mtime_ns"] = _dir_mtime_ns(path)
-    else:
-        _UPLOAD_CACHE["mtime_ns"] = None
 
 
 def _invalidate_items_cache():
@@ -155,7 +127,7 @@ def _invalidate_items_cache():
 
 def load_status_map():
     try:
-        with open(STATUS_STORE, "r", encoding="utf-8") as fh:
+        with open(STATUS_STORE, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
             if isinstance(data, dict):
                 return {str(k): str(v) for k, v in data.items() if v in ("open", "resolved")}
@@ -215,9 +187,9 @@ def _items_cache_entry():
 def _read_items(statuses):
     items = []
     try:
-        with open(STORE, "r", encoding="utf-8") as fh:
-            for idx, line in enumerate(fh, start=1):
-                line = line.strip()
+        with open(STORE, "rb") as fh:
+            for idx, raw in enumerate(fh, start=1):
+                line = raw.decode("utf-8-sig" if idx == 1 else "utf-8", errors="replace").strip()
                 if not line:
                     continue
                 try:
@@ -229,10 +201,14 @@ def _read_items(statuses):
                 item_id = obj.get("id")
                 if not isinstance(item_id, str) or not item_id:
                     item_id = f"LEGACY-{idx:03d}"
+                try:
+                    timestamp = int(obj.get("time") or 0)
+                except (TypeError, ValueError, OverflowError):
+                    timestamp = 0
                 items.append(
                     {
                         "id": item_id,
-                        "time": int(obj.get("time") or 0),
+                        "time": timestamp,
                         "status": statuses.get(item_id, "open"),
                         "app": str(obj.get("app") or "pocketAI"),
                         "version": str(obj.get("version") or ""),
@@ -251,8 +227,9 @@ def _read_items(statuses):
 
 
 def load_all_items():
-    items, _, _ = _items_cache_entry()
-    return items
+    with LOCK:
+        items, _, _ = _items_cache_entry()
+        return copy.deepcopy(items)
 
 
 ADMIN_HTML = r"""<!doctype html>
@@ -733,7 +710,12 @@ class Handler(BaseHTTPRequestHandler):
 
             incoming_img_bytes = sum(len(b) for _, b in decoded_images)
             if incoming_img_bytes > 0:
-                if dir_size_bytes(UPLOAD_DIR) + incoming_img_bytes > MAX_UPLOAD_DIR_BYTES:
+                try:
+                    used = dir_size_bytes(UPLOAD_DIR)
+                except OSError:
+                    self._reply(503)
+                    return
+                if used + incoming_img_bytes > MAX_UPLOAD_DIR_BYTES:
                     self._reply(507)
                     return
 
@@ -765,8 +747,6 @@ class Handler(BaseHTTPRequestHandler):
                 os.makedirs(store_parent, exist_ok=True)
                 with open(STORE, "ab") as fh:
                     fh.write(record)
-                if incoming_img_bytes > 0:
-                    _record_upload_delta(UPLOAD_DIR, incoming_img_bytes)
                 _invalidate_items_cache()
             except OSError:
                 for fp in saved_files:
@@ -774,7 +754,6 @@ class Handler(BaseHTTPRequestHandler):
                         os.remove(fp)
                     except OSError:
                         pass
-                _UPLOAD_CACHE["mtime_ns"] = None
                 self._reply(503)
                 return
 

@@ -33,18 +33,31 @@ pub fn atomic_write_bytes(path: &Path, data: &[u8]) -> Result<(), String> {
             Err(_) => return Err("写入配置失败，请重试。".into()),
         }
     };
-    let result = file.write_all(data);
+    let result = file.write_all(data).and_then(|_| file.sync_all());
     drop(file);
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
         return Err("写入配置失败，请重试。".into());
     }
     // A failed rename must not fall back to truncating the live file.
-    if fs::rename(&tmp, path).is_err() {
+    let mut delays = [6, 12, 24, 48].into_iter();
+    loop {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if cfg!(windows)
+                && (e.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(e.raw_os_error(), Some(5 | 32))) =>
+            {
+                if let Some(ms) = delays.next() {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    continue;
+                }
+            }
+            Err(_) => {}
+        }
         let _ = fs::remove_file(&tmp);
         return Err("保存配置失败，请重试。".into());
     }
-    Ok(())
 }
 
 pub const MAX_CUSTOM_ACTIONS: usize = 10;

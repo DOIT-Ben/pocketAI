@@ -517,6 +517,8 @@ struct OrbInitPayload {
 }
 
 struct AppState {
+    window_tasks: Mutex<WindowTasks>,
+    prediction_creation: [tokio::sync::Mutex<()>; 4],
     settings_writer: Arc<SettingsWriter>,
     settings: Mutex<Settings>,
     actions: Mutex<actions::ActionCatalog>,
@@ -577,12 +579,9 @@ fn load_settings(app: &AppHandle) -> Settings {
         .unwrap_or_default()
 }
 
-fn save_settings_to_path(path: &Path, s: &Settings) {
-    if let Ok(bytes) = serde_json::to_vec_pretty(s)
-        && actions::atomic_write_bytes(path, &bytes).is_err()
-    {
-        eprintln!("pocketAI: 保存设置失败，原文件保持不变");
-    }
+fn save_settings_to_path(path: &Path, s: &Settings) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(s).map_err(|_| "序列化设置失败")?;
+    actions::atomic_write_bytes(path, &bytes)
 }
 
 // At most one snapshot waiting behind an active write. Consume the slot only
@@ -591,16 +590,25 @@ fn save_settings_to_path(path: &Path, s: &Settings) {
 struct SettingsWriter {
     path: Option<PathBuf>,
     pending: Mutex<Option<Settings>>,
+    scheduled: AtomicBool,
     io: Mutex<()>,
 }
 
 impl SettingsWriter {
     fn new(path: Option<PathBuf>) -> Self {
-        Self { path, pending: Mutex::new(None), io: Mutex::new(()) }
+        Self {
+            path,
+            pending: Mutex::new(None),
+            scheduled: AtomicBool::new(false),
+            io: Mutex::new(()),
+        }
     }
 
     fn enqueue(self: &Arc<Self>, settings: &MutexGuard<'_, Settings>) {
-        if lock(&self.pending).replace((**settings).clone()).is_none() {
+        // Dirty and scheduled are separate: a failed write can leave a dirty
+        // snapshot with no worker, so the next enqueue must restart the worker.
+        *lock(&self.pending) = Some((**settings).clone());
+        if !self.scheduled.swap(true, Ordering::AcqRel) {
             let writer = Arc::clone(self);
             tauri::async_runtime::spawn_blocking(move || writer.flush());
         }
@@ -608,9 +616,15 @@ impl SettingsWriter {
 
     fn flush(&self) {
         let _io = lock(&self.io);
-        let pending = lock(&self.pending).take();
-        if let (Some(path), Some(snapshot)) = (&self.path, pending) {
-            save_settings_to_path(path, &snapshot);
+        self.scheduled.store(false, Ordering::Release);
+        let Some(snapshot) = lock(&self.pending).take() else { return };
+        let result = self.path.as_deref()
+            .ok_or_else(|| "无法定位设置文件".to_string())
+            .and_then(|path| save_settings_to_path(path, &snapshot));
+        if let Err(error) = result {
+            // Never overwrite a more recent snapshot that arrived during I/O.
+            lock(&self.pending).get_or_insert(snapshot);
+            eprintln!("pocketAI: {error} 保留未写入的设置以便重试");
         }
     }
 }
@@ -829,7 +843,7 @@ fn layout(app: &AppHandle, window: &Window) {
 
 fn schedule_focus_composer(app: &AppHandle, client_id: String) {
     let should_focus = app.state::<AppState>().settings.lock().unwrap().focus_on_open;
-    if !should_focus {
+    if !should_focus || !main_is_open(app) {
         return;
     }
     let my_gen = FOCUS_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1014,44 +1028,173 @@ fn schedule_bounds_save(app: &AppHandle, resized: bool) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let state = app.state::<AppState>();
-        let mark_custom_mode = loop {
-            let result = lock(&state.runtime).bounds_save.poll();
-            match result {
-                Ok(manual) => break manual,
-                Err(until) => tokio::time::sleep_until(until).await,
+        loop {
+            let deadline = lock(&app.state::<AppState>().runtime).bounds_save.deadline;
+            let Some(deadline) = deadline else { return };
+            tokio::time::sleep_until(deadline).await;
+            // Do not consume manual_resize on the worker. Hide/quit may need
+            // to settle it before this callback runs on the window thread.
+            let ui = app.clone();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            if app.run_on_main_thread(move || {
+                let _ = tx.send(settle_bounds(&ui, false));
+            }).is_err() {
+                return;
             }
-        };
-        let Some(w) = app.get_window("main") else { return };
-        if !w.is_visible().unwrap_or(false) {
-            return;
-        }
-        if let Some(bounds) = placement::capture_bounds(&w) {
-            let mut mode_changed = false;
-            {
-                let mut s = lock(&state.settings);
-                let mut dirty = false;
-                if s.bounds != Some(bounds) {
-                    s.bounds = Some(bounds);
-                    dirty = true;
-                }
-                if mark_custom_mode
-                    && PROGRAMMATIC_RESIZE_GEN.load(Ordering::SeqCst) == 0
-                    && s.window_mode != "custom"
-                {
-                    s.window_mode = "custom".into();
-                    dirty = true;
-                    mode_changed = true;
-                }
-                if dirty {
-                    save_settings(&app, &s);
-                }
-            }
-            if mode_changed {
-                let _ = app.emit_to("settings", "window-mode-changed", "custom");
+            if !matches!(rx.await, Ok(false)) {
+                return;
             }
         }
     });
+}
+
+fn flush_pending_bounds_save(app: &AppHandle) {
+    settle_bounds(app, true);
+}
+
+fn settle_bounds(app: &AppHandle, force: bool) -> bool {
+    let Some(state) = app.try_state::<AppState>() else { return true };
+    let manual = {
+        let mut rt = lock(&state.runtime);
+        let pending = &mut rt.bounds_save;
+        if pending.deadline.is_none() {
+            return true;
+        }
+        if force {
+            pending.deadline = None;
+        }
+        match pending.poll() {
+            Ok(value) => value,
+            Err(_) => return false,
+        }
+    };
+    let Some(window) = app.get_window("main") else { return true };
+    if !window.is_visible().unwrap_or(false) {
+        return true;
+    }
+    if let Some(bounds) = placement::capture_bounds(&window) {
+        let changed = {
+            let mut s = lock(&state.settings);
+            let changed = manual && PROGRAMMATIC_RESIZE_GEN.load(Ordering::SeqCst) == 0
+                && s.window_mode != "custom";
+            if changed || s.bounds != Some(bounds) {
+                s.bounds = Some(bounds);
+                if changed {
+                    s.window_mode = "custom".into();
+                }
+                save_settings(app, &s);
+            }
+            changed
+        };
+        if changed {
+            let _ = app.emit_to("settings", "window-mode-changed", "custom");
+        }
+    }
+    true
+}
+
+// WebView2 creation pumps native events. A synchronous lock around add_child
+// deadlocks on re-entry. Nested commands only enqueue and return to the pump.
+type WindowTask = Box<dyn FnOnce(&AppHandle) + Send>;
+
+#[derive(Default)]
+struct WindowTasks {
+    active: bool,
+    pending: std::collections::VecDeque<WindowTask>,
+}
+
+fn drain_window_tasks(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    loop {
+        let next = {
+            let mut tasks = lock(&state.window_tasks);
+            match tasks.pending.pop_front() {
+                Some(task) => task,
+                None => {
+                    tasks.active = false;
+                    return;
+                }
+            }
+        };
+        next(app);
+    }
+}
+
+fn post_window_task(app: &AppHandle, task: WindowTask) -> Result<(), String> {
+    let owner = app.clone();
+    app.run_on_main_thread(move || {
+        let state = owner.state::<AppState>();
+        {
+            let mut tasks = lock(&state.window_tasks);
+            tasks.pending.push_back(task);
+            if tasks.active {
+                return;
+            }
+            tasks.active = true;
+        }
+        drain_window_tasks(&owner);
+    }).map_err(|_| "窗口线程已关闭".to_owned())
+}
+
+async fn on_window_thread<T: Send + 'static>(
+    app: &AppHandle,
+    task: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    post_window_task(app, Box::new(move |owner| {
+        if !tx.is_closed() {
+            let _ = tx.send(task(owner));
+        }
+    }))?;
+    rx.await.map_err(|_| "窗口操作已取消".to_owned())?
+}
+
+fn reconcile_view(app: &AppHandle, window: &Window, id: &str, sidecar: bool) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let current = lock(&state.settings).client == id;
+    let visible = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+    if !current || !visible {
+        let label = if sidecar { format!("sidecar-{id}") } else { format!("site-{id}") };
+        if let Some(view) = app.get_webview(&label) {
+            view.hide().map_err(|e| e.to_string())?;
+        }
+        let mut rt = lock(&state.runtime);
+        let slots = if sidecar { &mut rt.sidecars } else { &mut rt.clients };
+        slots[client_index(id)].visible = false;
+    }
+    if current { Ok(()) } else { Err("客户端已切换".into()) }
+}
+
+// All changes to settings.client, visibility and the selected tab share the
+// same UI task. Roll back the selection if construction failed.
+fn activate_client(app: &AppHandle, id: &str, sidecar: bool, fresh: bool, url: Option<&str>) -> Result<(), String> {
+    clients::find(id).ok_or("未知客户端")?;
+    let w = app.get_window("main").ok_or("main window missing")?;
+    let state = app.state::<AppState>();
+    let previous = std::mem::replace(&mut lock(&state.settings).client, id.to_owned());
+    let result = if sidecar {
+        show_sidecar(app, &w, id, fresh, url)
+    } else {
+        show_client(app, &w, id)
+    };
+    if let Err(error) = result {
+        let mut settings = lock(&state.settings);
+        if settings.client == id {
+            settings.client = previous.clone();
+            save_settings(app, &settings);
+            drop(settings);
+            let _ = app.emit_to("ui", "client-changed", &previous);
+            if let Err(restore) = show_client(app, &w, &previous) {
+                return Err(format!("{error}，恢复原客户端失败：{restore}"));
+            }
+        }
+        return Err(error);
+    }
+    if previous != id {
+        save_settings(app, &lock(&state.settings));
+    }
+    let _ = app.emit_to("ui", "client-changed", id);
+    Ok(())
 }
 
 /// Each client gets its own webview, created lazily and kept alive, so
@@ -1208,7 +1351,7 @@ fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<(), String>
             }
         }
     }
-    Ok(())
+    reconcile_view(app, window, id, false)
 }
 
 fn hide_all_sidecars(app: &AppHandle) {
@@ -1386,7 +1529,7 @@ fn show_sidecar(
             let _ = v.show();
         }
     }
-    Ok(())
+    reconcile_view(app, window, id, true)
 }
 
 // --------------------------------------------------- selection & actionbar
@@ -1426,7 +1569,7 @@ fn emit_selection_ui(
     let _ = app.emit_to("ui", "selection-state", payload);
 }
 
-fn close_actionbar_internal(app: &AppHandle) {
+fn close_actionbar_internal(app: &AppHandle, restore_client: bool) -> Result<(), String> {
     let was_open = ACTION_BAR_OPEN.swap(false, Ordering::SeqCst);
     let was_sidecar = ACTIVE_SIDECAR.swap(false, Ordering::SeqCst);
     {
@@ -1443,11 +1586,11 @@ fn close_actionbar_internal(app: &AppHandle) {
         sel.last_owned_prompt = None;
         sel.last_prefix_instruction = None;
     }
-    if was_sidecar
+    if was_sidecar && restore_client
         && let Some(w) = app.get_window("main")
     {
         let active_id = lock(&app.state::<AppState>().settings).client.clone();
-        let _ = show_client(app, &w, &active_id);
+        show_client(app, &w, &active_id)?;
     }
     if (was_open || was_sidecar)
         && let Some(w) = app.get_window("main")
@@ -1455,6 +1598,7 @@ fn close_actionbar_internal(app: &AppHandle) {
         layout(app, &w);
     }
     emit_selection_ui(app, false, "", false, false, false);
+    Ok(())
 }
 
 fn trigger_capture_selection(app: &AppHandle) {
@@ -1489,8 +1633,17 @@ async fn present_selection(
         sel.version
     };
 
-    ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
-    show_main(&app, cursor_mon);
+    if let Err(error) = on_window_thread(&app, move |owner| {
+        if lock(&owner.state::<AppState>().selection).version != version {
+            return Err("取词请求已被取代".into());
+        }
+        ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
+        show_main_now(owner, cursor_mon);
+        Ok(())
+    }).await {
+        eprintln!("pocketAI: {error}");
+        return;
+    }
 
     match outcome.text {
         Some(text) => {
@@ -1743,6 +1896,14 @@ async fn apply_selection_action_inner(app: AppHandle, expected_version: u64) {
 // ----------------------------------------------------------------- windows
 
 fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
+    if let Err(error) = post_window_task(app, Box::new(move |owner| {
+        show_main_now(owner, target_monitor);
+    })) {
+        eprintln!("pocketAI: {error}");
+    }
+}
+
+fn show_main_now(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
     VISIBILITY_GEN.fetch_add(1, Ordering::SeqCst);
     if let Some(w) = app.get_window("main") {
         let state = app.state::<AppState>();
@@ -1824,14 +1985,6 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
     let fresh_sidecar = req.session_mode == "new";
     let include_context = req.include_context && req.context.is_some();
 
-    {
-        let mut s = lock(&state.settings);
-        if s.client != target_client_id {
-            s.client = target_client_id.clone();
-            save_settings(&app, &s);
-        }
-    }
-
     let version = {
         let mut sel = lock(&state.selection);
         sel.version += 1;
@@ -1852,31 +2005,18 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
         sel.version
     };
 
-    ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
     let cursor_mon = placement::cursor_monitor(&app);
-    let app_ui = app.clone();
-    let cid_ui = target_client_id.clone();
-    let open_url_ui = open_url.clone();
-    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
-    let _ = app.run_on_main_thread(move || {
-        let res = (|| -> Result<(), String> {
-            let w = app_ui.get_window("main").ok_or("main window missing")?;
-            if use_sidecar {
-                show_sidecar(&app_ui, &w, &cid_ui, fresh_sidecar, open_url_ui.as_deref())?;
-            } else {
-                show_client(&app_ui, &w, &cid_ui)?;
-            }
-            let _ = app_ui.emit_to("ui", "client-changed", &cid_ui);
-            show_main(&app_ui, cursor_mon);
-            Ok(())
-        })();
-        let _ = tx.send(res);
-    });
-    match rx.await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return Err(e),
-        Err(_) => return Err("主线程切换窗口失败".into()),
-    }
+    let cid = target_client_id.clone();
+    let url = open_url.clone();
+    on_window_thread(&app, move |owner| {
+        if lock(&owner.state::<AppState>().selection).version != version {
+            return Err("请求已被新操作取消".into());
+        }
+        ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
+        activate_client(owner, &cid, use_sidecar, fresh_sidecar, url.as_deref())?;
+        show_main_now(owner, cursor_mon);
+        Ok(())
+    }).await?;
 
     if let Some(url_opened) = open_url {
         emit_selection_ui(&app, true, "已打开对话，可继续追问", false, false, false);
@@ -1916,12 +2056,15 @@ async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Res
     }))
 }
 
-fn open_predict_window_inner(
+async fn open_predict_window_inner(
     app: &AppHandle,
     client_id: &str,
     visible: bool,
 ) -> Result<(String, bool), String> {
     let target = clients::find_or_default(client_id);
+    let state = app.state::<AppState>();
+    // Only async callers acquire this gate. No UI thread waits on a lock.
+    let _creation = state.prediction_creation[client_index(target.id)].lock().await;
     let label = format!("bridge-predict-{}", target.id);
     if let Some(w) = app.get_webview_window(&label) {
         if visible {
@@ -1959,7 +2102,7 @@ async fn run_web_query(
     if is_stale() {
         return Err("请求已被新操作取消".into());
     }
-    let (label, freshly_created) = open_predict_window_inner(&app, target.id, false)?;
+    let (label, freshly_created) = open_predict_window_inner(&app, target.id, false).await?;
     let Some(webview) = app.get_webview(&label) else {
         return Err("网页算力窗口不可用".into());
     };
@@ -2164,7 +2307,9 @@ async fn run_web_query(
 fn dispatch_bridge_uri(app: AppHandle, uri: String) {
     if let Ok(req) = bridge::parse_bridge_uri(&uri) {
         tauri::async_runtime::spawn(async move {
-            let _ = handle_bridge_ask(app, req).await;
+            if handle_bridge_ask(app, req).await.is_err() {
+                eprintln!("pocketAI: 无法处理桥接请求");
+            }
         });
     }
 }
@@ -2229,7 +2374,9 @@ impl bridge::BridgeHandler for TauriBridgeHandler {
     fn open_predict_window(&self, client: String) -> Result<(), String> {
         let app = self.app.clone();
         tauri::async_runtime::spawn(async move {
-            let _ = open_predict_window_inner(&app, &client, true);
+            if let Err(error) = open_predict_window_inner(&app, &client, true).await {
+                eprintln!("pocketAI: {error}");
+            }
         });
         Ok(())
     }
@@ -2651,6 +2798,7 @@ fn is_any_app_window_foreground(app: &AppHandle) -> bool {
 }
 
 fn hide_main(app: &AppHandle) {
+    flush_pending_bounds_save(app);
     FOCUS_GEN.fetch_add(1, Ordering::SeqCst);
     dismiss_companion_windows(app);
     let hide_to_tray = app.state::<AppState>().settings.lock().unwrap().hide_to_tray;
@@ -2818,29 +2966,32 @@ fn open_feedback(app: &AppHandle) {
 
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> SettingsView {
-    let actions = state.actions.lock().unwrap();
+    let (actions, actions_error) = {
+        let catalog = lock(&state.actions);
+        (catalog.list(), catalog.load_error.clone())
+    };
+    let settings = lock(&state.settings).clone();
+    let hotkey_error = lock(&state.startup_hotkey_error).clone();
+    let capture_hotkey_error = lock(&state.startup_capture_error).clone();
     SettingsView {
-        settings: state.settings.lock().unwrap().clone(),
-        hotkey_error: state.startup_hotkey_error.lock().unwrap().clone(),
-        capture_hotkey_error: state.startup_capture_error.lock().unwrap().clone(),
+        settings,
+        hotkey_error,
+        capture_hotkey_error,
         launch_at_startup: startup::is_enabled(),
-        actions: actions.list(),
-        actions_error: actions.load_error.clone(),
+        actions,
+        actions_error,
     }
 }
 
 #[tauri::command]
-async fn set_client(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let window = app.get_window("main").ok_or("main window missing")?;
-    close_actionbar_internal(&app);
-    show_client(&app, &window, &id)?;
-    {
-        let mut s = state.settings.lock().unwrap();
-        s.client = id.clone();
-        save_settings(&app, &s);
-    }
-    schedule_focus_composer(&app, id);
-    Ok(())
+async fn set_client(app: AppHandle, id: String) -> Result<(), String> {
+    on_window_thread(&app, move |owner| {
+        clients::find(&id).ok_or("未知客户端")?;
+        close_actionbar_internal(owner, false)?;
+        activate_client(owner, &id, false, false, None)?;
+        schedule_focus_composer(owner, id);
+        Ok(())
+    }).await
 }
 
 #[tauri::command]
@@ -2913,6 +3064,7 @@ fn set_opacity_percent(app: AppHandle, state: State<AppState>, percent: u8) -> u
 
 #[tauri::command]
 fn set_window_mode(app: AppHandle, state: State<AppState>, mode: String) -> String {
+    lock(&state.runtime).bounds_save.manual_resize = false;
     let norm = match mode.as_str() {
         "compact" | "reading" => mode,
         _ => "custom".to_string(),
@@ -3484,7 +3636,7 @@ async fn quickbar_open_sidecar(
 #[tauri::command]
 async fn quickbar_open_login(app: AppHandle, client: Option<String>) -> Result<(), String> {
     let id = client.unwrap_or_else(|| "deepseek".into());
-    open_predict_window_inner(&app, &id, true).map(|_| ())
+    open_predict_window_inner(&app, &id, true).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -3686,7 +3838,11 @@ async fn toggle_selection_context(app: AppHandle, state: State<'_, AppState>) ->
 }
 
 #[tauri::command]
-fn exit_sidecar_mode(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+async fn exit_sidecar_mode(app: AppHandle) -> Result<(), String> {
+    on_window_thread(&app, |owner| exit_sidecar_mode_now(owner.clone(), owner.state::<AppState>())).await
+}
+
+fn exit_sidecar_mode_now(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     ACTIVE_SIDECAR.store(false, Ordering::SeqCst);
     {
         let mut sel = lock(&state.selection);
@@ -3702,7 +3858,11 @@ fn exit_sidecar_mode(app: AppHandle, state: State<AppState>) -> Result<(), Strin
 }
 
 #[tauri::command]
-fn reset_sidecar_session(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+async fn reset_sidecar_session(app: AppHandle) -> Result<(), String> {
+    on_window_thread(&app, |owner| reset_sidecar_session_now(owner.clone(), owner.state::<AppState>())).await
+}
+
+fn reset_sidecar_session_now(app: AppHandle, state: State<AppState>) -> Result<(), String> {
     let active_id = lock(&state.settings).client.clone();
     if let Some(w) = app.get_window("main") {
         show_sidecar(&app, &w, &active_id, true, None)?;
@@ -3717,38 +3877,21 @@ fn get_bridge_status(state: State<AppState>) -> bridge::BridgeStatusView {
 }
 
 #[tauri::command]
-fn set_bridge_enabled(app: AppHandle, state: State<AppState>, enabled: bool) -> bridge::BridgeStatusView {
-    let cfg = {
-        let mut c = lock(&state.bridge.config);
-        c.enabled = enabled;
-        c.clone()
-    };
-    state.bridge.save_config(&cfg);
-    state.bridge.write_runtime_state(&app.package_info().version.to_string());
-    state.bridge.status_view()
+fn set_bridge_enabled(app: AppHandle, state: State<AppState>, enabled: bool) -> Result<bridge::BridgeStatusView, String> {
+    state.bridge.update_config(Some(&app.package_info().version.to_string()), |c| c.enabled = enabled)?;
+    Ok(state.bridge.status_view())
 }
 
 #[tauri::command]
-fn reset_bridge_token(app: AppHandle, state: State<AppState>) -> bridge::BridgeStatusView {
-    let cfg = {
-        let mut c = lock(&state.bridge.config);
-        c.token = bridge::generate_token();
-        c.clone()
-    };
-    state.bridge.save_config(&cfg);
-    state.bridge.write_runtime_state(&app.package_info().version.to_string());
-    state.bridge.status_view()
+fn reset_bridge_token(app: AppHandle, state: State<AppState>) -> Result<bridge::BridgeStatusView, String> {
+    state.bridge.update_config(Some(&app.package_info().version.to_string()), |c| c.token = bridge::generate_token())?;
+    Ok(state.bridge.status_view())
 }
 
 #[tauri::command]
-fn set_bridge_silent_complete(state: State<AppState>, enabled: bool) -> bridge::BridgeStatusView {
-    let cfg = {
-        let mut c = lock(&state.bridge.config);
-        c.allow_silent_complete = enabled;
-        c.clone()
-    };
-    state.bridge.save_config(&cfg);
-    state.bridge.status_view()
+fn set_bridge_silent_complete(state: State<AppState>, enabled: bool) -> Result<bridge::BridgeStatusView, String> {
+    state.bridge.update_config(None, |c| c.allow_silent_complete = enabled)?;
+    Ok(state.bridge.status_view())
 }
 
 #[tauri::command]
@@ -3764,13 +3907,10 @@ fn set_bridge_ollama(
         url.trim().trim_end_matches('/').to_string()
     };
     let clean_model = model.trim().chars().take(128).collect::<String>();
-    let cfg = {
-        let mut c = lock(&state.bridge.config);
+    state.bridge.update_config(None, |c| {
         c.ollama_url = clean_url;
         c.ollama_model = clean_model;
-        c.clone()
-    };
-    state.bridge.save_config(&cfg);
+    })?;
     Ok(state.bridge.status_view())
 }
 
@@ -3787,14 +3927,18 @@ async fn probe_ollama(url: String) -> Result<Vec<String>, String> {
 #[tauri::command]
 async fn open_predict_window(app: AppHandle, client: Option<String>) -> Result<(), String> {
     let id = client.unwrap_or_else(|| "deepseek".into());
-    open_predict_window_inner(&app, &id, true).map(|_| ())
+    open_predict_window_inner(&app, &id, true).await.map(|_| ())
 }
 
 #[tauri::command]
-fn toggle_actionbar(app: AppHandle, state: State<AppState>) -> bool {
+async fn toggle_actionbar(app: AppHandle) -> Result<bool, String> {
+    on_window_thread(&app, |owner| toggle_actionbar_now(owner.clone(), owner.state::<AppState>())).await
+}
+
+fn toggle_actionbar_now(app: AppHandle, state: State<AppState>) -> Result<bool, String> {
     if ACTION_BAR_OPEN.load(Ordering::SeqCst) {
-        close_actionbar_internal(&app);
-        return false;
+        close_actionbar_internal(&app, true)?;
+        return Ok(false);
     }
     ACTION_BAR_OPEN.store(true, Ordering::SeqCst);
     let default_action = state.settings.lock().unwrap().default_action.clone();
@@ -3808,12 +3952,12 @@ fn toggle_actionbar(app: AppHandle, state: State<AppState>) -> bool {
         layout(&app, &w);
     }
     emit_selection_ui(&app, true, "", false, false, true);
-    true
+    Ok(true)
 }
 
 #[tauri::command]
-fn dismiss_actionbar(app: AppHandle) {
-    close_actionbar_internal(&app);
+async fn dismiss_actionbar(app: AppHandle) -> Result<(), String> {
+    on_window_thread(&app, |owner| close_actionbar_internal(owner, true)).await
 }
 
 #[tauri::command]
@@ -3957,7 +4101,11 @@ fn list_running_apps() -> Vec<selection::RunningAppEntry> {
 /// Reset all application preferences & custom actions back to factory defaults
 /// while preserving all website cookies / login sessions inside WebView2/WKWebView.
 #[tauri::command]
-fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
+async fn reset_all_settings(app: AppHandle) -> Result<SettingsView, String> {
+    on_window_thread(&app, |owner| reset_all_settings_now(owner.clone(), owner.state::<AppState>())).await
+}
+
+fn reset_all_settings_now(app: AppHandle, state: State<AppState>) -> Result<SettingsView, String> {
     #[cfg(windows)]
     keycap::cancel();
     unregister_all_hotkeys(&app);
@@ -3969,13 +4117,15 @@ fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
         save_settings(&app, &s);
     }
 
-    let fresh_actions = {
+    let (fresh_actions, actions_error) = {
         let mut cat = lock(&state.actions);
         cat.reset_all();
-        if let Some(p) = actions_path(&app) {
-            let _ = cat.save(&p);
+        if let Some(p) = actions_path(&app)
+            && let Err(error) = cat.save(&p)
+        {
+            cat.load_error = Some(error);
         }
-        cat.list()
+        (cat.list(), cat.load_error.clone())
     };
 
     state.hotkey_paused.store(false, Ordering::SeqCst);
@@ -3989,9 +4139,9 @@ fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
             let _ = w.set_always_on_top(defaults.pinned);
             placement::apply_opacity(&w, defaults.opacity_percent);
             if ACTIVE_SIDECAR.load(Ordering::SeqCst) {
-                close_actionbar_internal(&app);
+                close_actionbar_internal(&app, false)?;
             }
-            let _ = show_client(&app, &w, &defaults.client);
+            show_client(&app, &w, &defaults.client)?;
             layout(&app, &w);
         }
     }
@@ -4033,14 +4183,16 @@ fn reset_all_settings(app: AppHandle, state: State<AppState>) -> SettingsView {
     );
     sync_floating_orb_runtime(&app, defaults.floating_orb_enabled);
 
-    SettingsView {
+    let hotkey_error = lock(&state.startup_hotkey_error).clone();
+    let capture_hotkey_error = lock(&state.startup_capture_error).clone();
+    Ok(SettingsView {
         settings: defaults,
-        hotkey_error: lock(&state.startup_hotkey_error).clone(),
-        capture_hotkey_error: lock(&state.startup_capture_error).clone(),
+        hotkey_error,
+        capture_hotkey_error,
         launch_at_startup: startup::is_enabled(),
         actions: fresh_actions,
-        actions_error: None,
-    }
+        actions_error,
+    })
 }
 
 #[tauri::command]
@@ -4060,6 +4212,7 @@ fn toggle_pin(app: AppHandle, state: State<AppState>) -> bool {
 #[tauri::command]
 fn win_minimize(app: AppHandle, window: Window) {
     if window.label() == "main" {
+        flush_pending_bounds_save(&app);
         dismiss_companion_windows(&app);
     }
     let _ = window.minimize();
@@ -4314,10 +4467,10 @@ async fn download_and_install_update(
         let app_exit = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(600)).await;
-            app_exit.state::<AppState>().bridge.remove_runtime_state();
-            selbar::shutdown();
-            keycap::shutdown();
-            app_exit.exit(0);
+            let owner = app_exit.clone();
+            if app_exit.run_on_main_thread(move || app_quit(owner)).is_err() {
+                eprintln!("pocketAI: 无法调度更新退出");
+            }
         });
     }
 
@@ -4351,6 +4504,7 @@ fn get_diagnostics_text(app: AppHandle, state: State<AppState>) -> String {
 
 #[tauri::command]
 fn app_quit(app: AppHandle) {
+    flush_pending_bounds_save(&app);
     app.state::<AppState>().bridge.remove_runtime_state();
     selbar::shutdown();
     #[cfg(windows)]
@@ -4508,6 +4662,8 @@ pub fn run() {
             let startup_uri = std::env::args().find(|a| a.starts_with("pocketai://"));
 
             app.manage(AppState {
+                window_tasks: Mutex::new(WindowTasks { active: true, ..Default::default() }),
+                prediction_creation: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
                 settings_writer: Arc::new(SettingsWriter::new(settings_path(&handle))),
                 settings: Mutex::new(settings.clone()),
                 actions: Mutex::new(catalog),
@@ -4535,7 +4691,9 @@ pub fn run() {
                     app: handle.clone(),
                 });
                 tauri::async_runtime::spawn(async move {
-                    let _ = bridge::start_server(shared, handler).await;
+                    if let Err(error) = bridge::start_server(shared, handler).await {
+                        eprintln!("pocketAI: {error}");
+                    }
                 });
             }
 
@@ -4671,6 +4829,7 @@ pub fn run() {
                 _ => {}
             });
 
+            drain_window_tasks(&handle);
             register_all_hotkeys(&handle);
 
             {
@@ -4823,11 +4982,7 @@ pub fn run() {
                     "settings" => open_settings(app, None),
                     "feedback" => open_feedback(app),
                     "quit" => {
-                        app.state::<AppState>().bridge.remove_runtime_state();
-                        selbar::shutdown();
-                        #[cfg(windows)]
-                        keycap::shutdown();
-                        app.exit(0);
+                        app_quit(app.clone());
                     }
                     _ => {}
                 })
@@ -4864,6 +5019,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building pocketAI")
         .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => flush_pending_bounds_save(app),
             tauri::RunEvent::Exit => {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.settings_writer.flush();
@@ -4924,7 +5080,7 @@ mod tests {
             feedback_contact: "test@example.com".into(),
             ..Default::default()
         };
-        save_settings_to_path(&path, &s);
+        save_settings_to_path(&path, &s).unwrap();
 
         let loaded = load_settings_from_path(&path);
         assert_eq!(loaded.theme, "dark");

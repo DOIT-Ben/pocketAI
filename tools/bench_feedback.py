@@ -158,5 +158,5 @@ def run(folder, count):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(dir=".") as tmp:
+    with tempfile.TemporaryDirectory(prefix="pocketai-feedback-") as tmp:
         run(Path(tmp), 5000)

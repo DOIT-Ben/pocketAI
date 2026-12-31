@@ -14,7 +14,11 @@ $env:POCKETAI_BENCH = '1'
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-gpu --disable-gpu-compositing --disable-background-networking'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
-$target = Join-Path $root 'src-tauri\target'
+$target = if ($env:CARGO_TARGET_DIR) {
+    [System.IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $root)
+} else {
+    Join-Path $root 'src-tauri\target'
+}
 $env:CARGO_TARGET_DIR = $target
 $binary = Join-Path $target 'release\pocketai-v2.exe'
 
@@ -30,4 +34,5 @@ Invoke-PocketCheck { cargo test --locked --manifest-path src-tauri/Cargo.toml --
 Invoke-PocketCheck { node tools/bench_quickbar.mjs }
 Invoke-PocketCheck { python -B tools/bench_dom.py --check }
 Invoke-PocketCheck { python -B tools/bench_feedback.py --check }
+Invoke-PocketCheck { python -B tools/bench_windows.py $binary 1 --audit --check }
 Invoke-PocketCheck { python -B tools/bench_windows.py $binary $Starts --check }

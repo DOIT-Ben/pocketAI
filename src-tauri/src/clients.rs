@@ -103,7 +103,7 @@ return els.length?els.map(txt).join('\n'):txt(e);}"#;
 const NON_TEXT_ATTACHMENT_JS: &str = r#"e=>{
 const att='img,video,audio,[data-slate-void],[data-attachment-id],[data-file-id],[contenteditable=false]';
 return Array.from(e.querySelectorAll(att)).some(n=>!n.closest('[data-slate-placeholder],[data-slate-zero-width]'))
- || !!(e.closest('form')||e.parentElement)?.querySelector('input[type=file]')?.files?.length;}"#;
+ || Array.from((e.closest('form')||e.parentElement)?.querySelectorAll('input[type=file]')||[]).some(f=>f.files?.length);}"#;
 
 /// Focus the client's unique visible composer if focus is not already on another editable field.
 /// Returns one of: "focused" | "occupied" | "no-editor" | "wrong-host" | "not-focused".
@@ -150,11 +150,12 @@ const editors={editors};
 if(!editors.length)return 'no-editor';
 if(editors.length!==1)return 'ambiguous';
 const read={READ_TEXT_JS};
-const hasDraft=e=>({has_draft})(e)||({NON_TEXT_ATTACHMENT_JS})(e);
+const hasDraft=e=>({has_draft})(e);
 const e=editors[0],old=read(e);
 const owned=window.__pocketDraft;
-const isOwned=!!(owned&&owned.element===e&&owned.url===location.href&&owned.actual===old&&owned.valid&&((previous!==null&&owned.prompt===previous)||replaceAny));
-if(hasDraft(e)&&!isOwned)return 'draft';
+const attachments=({NON_TEXT_ATTACHMENT_JS})(e);
+const isOwned=!!(!attachments&&owned&&owned.element?.deref?.()===e&&owned.url===location.href&&owned.actual===old&&owned.valid&&((previous!==null&&owned.prompt===previous)||replaceAny));
+if(attachments||(hasDraft(e)&&!isOwned))return 'draft';
 if(owned){{owned.valid=false;if(owned.revoke)owned.revoke();}}
 e.focus({{preventScroll:true}});
 if(e.tagName==='TEXTAREA'){{
@@ -169,14 +170,25 @@ if(e.tagName==='TEXTAREA'){{
 const current=read(e);
 const norm=s=>s.replace(/\r\n?/g,'\n').replace(/\n{{3,}}/g,'\n\n');
 if(current===text||(e.tagName!=='TEXTAREA'&&norm(current)===norm(text))){{
- const marker={{element:e,prompt:text,actual:current,url:location.href,valid:true}};
- window.__pocketDraft=marker;
- const onKey=ev=>{{if(ev.key==='Enter'&&!ev.shiftKey)revoke();}};
- const revoke=()=>{{marker.valid=false;if(window.__pocketDraft===marker)delete window.__pocketDraft;e.removeEventListener('input',revoke);e.removeEventListener('change',revoke);e.removeEventListener('keydown',onKey);}};
- marker.revoke=revoke;
- e.addEventListener('input',revoke);
- e.addEventListener('change',revoke);
- e.addEventListener('keydown',onKey);
+ // Without WeakRef, leave the text unowned: never retain an editor or
+ // replace an occupied field if its identity cannot be verified.
+ if(typeof WeakRef==='function'){{
+  const marker={{
+   element:new WeakRef(e),prompt:text,actual:current,url:location.href,valid:true,
+   events:['input','change','keydown','paste','drop','compositionstart'],
+   handleEvent(ev){{
+    if(ev.type!=='keydown'||(ev.key==='Enter'&&!ev.shiftKey))this.revoke();
+   }},
+   revoke(){{
+    this.valid=false;
+    if(window.__pocketDraft===this)delete window.__pocketDraft;
+    const editor=this.element.deref();
+    if(editor)for(const type of this.events)editor.removeEventListener(type,this,true);
+   }}
+  }};
+  window.__pocketDraft=marker;
+  for(const type of marker.events)e.addEventListener(type,marker,{{capture:true}});
+ }}
  return 'filled';
 }}
 return 'failed';
@@ -205,11 +217,12 @@ if(!editors.length)return 'no-editor';
 if(editors.length!==1)return 'ambiguous';
 const read={READ_TEXT_JS};
 const e=editors[0];
+if(({NON_TEXT_ATTACHMENT_JS})(e))return 'draft';
 const old=read(e);
 const prefix=inst+'\n\n';
 let body=old;
 const marker=window.__pocketPrefix;
-if(marker&&prevInst&&marker.element===e&&marker.url===location.href&&marker.prefix===prevInst+'\n\n'){{
+if(marker&&prevInst&&marker.element?.deref?.()===e&&marker.url===location.href&&marker.prefix===prevInst+'\n\n'){{
  const oldPre=marker.prefix;
  if(old.startsWith(oldPre))body=old.slice(oldPre.length);
  else if(old.startsWith(prevInst))body=old.slice(prevInst.length).replace(/^\r?\n+/,'');
@@ -231,7 +244,7 @@ if(e.tagName==='TEXTAREA'){{
  if(!document.execCommand('insertText',false,nextText))return 'failed';
  e.dispatchEvent(new Event('input',{{bubbles:true}}));
 }}
-window.__pocketPrefix={{element:e,prefix,url:location.href}};
+window.__pocketPrefix=typeof WeakRef==='function'?{{element:new WeakRef(e),prefix,url:location.href}}:null;
 return 'filled';
 }})()"#
     )
@@ -294,30 +307,72 @@ const WEB_EXTRACT_ANSWERS_JS: &str = r#"()=>{
 const sel='.ds-markdown,[data-testid="message_text_content"],[data-message-author-role="assistant"],.flow-markdown-body,[class*="markdown" i],[class*="message-content" i]';
 const thinkSel='.ds-think-content,[class*="think" i],[class*="reason" i],[class*="thought" i]';
 const userSel='[data-testid="send_message"],[data-message-author-role="user"],[class*="user-message" i],[class*="send-message" i]';
-// querySelectorAll returns document order: a top-level candidate's subtree
-// is contiguous. Only that last root can contain the next candidate.
-const omit=thinkSel+',[class*="search-view" i],[class*="citation" i],button';
+// All visibility information is scoped to one poll, including ancestors.
+// A background WebView can lack layout boxes for perfectly valid text.
+const hidden='[hidden],[aria-hidden="true" i]';
+const omit='button,style,script,svg,.citation,.citation-ref,.citation-marker,[data-citation-id],[role="button" i],'+hidden+','+thinkSel+','+userSel+',[class*="search-view" i]';
+const visibility=new WeakMap();
+function included(el){
+ if(el.matches(omit))return false;
+ const css=getComputedStyle(el);
+ return css.display!=='none'&&css.visibility!=='hidden';
+}
+function visible(el){
+ // Share ancestor and exclusion checks across candidate roots.
+ // Walk back down from the first known ancestor so an omitted branch
+ // (e.g. a user message) needs no style reads for any of its descendants.
+ const chain=[];
+ let ok=true;
+ for(let cur=el;cur;cur=cur.parentElement){
+  const known=visibility.get(cur);
+  if(known!==undefined){ok=known;break;}
+  chain.push(cur);
+ }
+ for(let i=chain.length-1;i>=0;i--){
+  const cur=chain[i];
+  if(ok)ok=included(cur);
+  visibility.set(cur,ok);
+ }
+ return ok;
+}
+const block=/^(DIV|P|PRE|LI|UL|OL|H[1-6]|SECTION|ARTICLE|BLOCKQUOTE|TABLE|TR|DL|DT|DD|FIGURE|FIGCAPTION)$/;
+function extract(root){
+ if(!root.firstElementChild)return root.textContent.trim();
+ let out='',sep='';
+ const newline=()=>{if(out)sep='\n';};
+ // Descend only through included nodes. Ancestors need no recheck here.
+ let node=root.firstChild;
+ while(node){
+  if(node.nodeType===3){
+   const text=node.data;
+   if(text && (!sep||text.trim())){
+    out+=sep+text;
+    sep='';
+   }
+  }else if(node.nodeType===1&&included(node)){
+   if(node.tagName==='BR'){out+='\n';sep='';}
+   else if(block.test(node.tagName)&&sep!=='\t')newline();
+   if(node.firstChild){node=node.firstChild;continue;}
+  }
+  while(node!==root&&!node.nextSibling){
+   node=node.parentNode;
+   if(node===root)return out.trim();
+   if(block.test(node.tagName))newline();
+   else if(node.tagName==='TD'||node.tagName==='TH')sep='\t';
+  }
+  node=node.nextSibling;
+ }
+ return out.trim();
+}
+// Only a previously accepted outermost root can swallow a later candidate.
+// A conversation wrapper spanning user and assistant messages is not an answer.
 let root=null,count=0,last='';
 for(const n of document.querySelectorAll(sel)){
  if(root&&root.contains(n))continue;
+ if(!visible(n))continue;
+ if(n.querySelector(userSel)&&n.querySelector(sel))continue;
  root=n;
- if(n.closest(thinkSel)||n.closest(userSel))continue;
- let text;
- if(!n.querySelector(omit)){
-  text=n.textContent;
- }else{
-  // Read only; don't clone custom elements or touch the live conversation.
-  const parts=[];
-  const walker=document.createTreeWalker(n,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
-   acceptNode(x){
-    if(x.nodeType===Node.TEXT_NODE)return NodeFilter.FILTER_ACCEPT;
-    return x.matches(omit)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP;
-   }
-  });
-  while(walker.nextNode())parts.push(walker.currentNode.data);
-  text=parts.join('');
- }
- const t=(text||'').trim();
+ const t=extract(n);
  if(t){count++;last=t;}
 }
 return {count,last};

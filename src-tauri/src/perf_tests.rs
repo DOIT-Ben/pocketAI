@@ -29,7 +29,20 @@ fn local_perf_probes() {
         assert_ne!(previous, restored.client);
         return;
     }
-    let root = Path::new("target").join("bench.local");
+    // Cargo runs a unit test from the package directory, which may differ
+    // from the invocation directory for a relative --manifest-path.
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target"));
+    let exe = std::env::current_exe().unwrap();
+    let target = if target.is_absolute() {
+        target.as_path()
+    } else {
+        exe.ancestors()
+            .find(|p| p.ends_with(&target))
+            .unwrap_or(&target)
+    };
+    let root = target.join("bench.local");
     fs::create_dir_all(&root).unwrap();
     let client = clients::ClientDef {
         origin: "null",
@@ -39,7 +52,13 @@ fn local_perf_probes() {
     fs::write(root.join("corner.js"), site_corner_clip_script(12)).unwrap();
     let payload = json!({
         "poll": clients::web_query_poll_script(&client, 0, ""),
+        "http://tauri.localhost": clients::web_query_poll_script(
+            &clients::ClientDef { origin: "http://tauri.localhost", ..client }, 0, ""),
+        "https://tauri.localhost": clients::web_query_poll_script(
+            &clients::ClientDef { origin: "https://tauri.localhost", ..client }, 0, ""),
+        "replace": clients::insert_prompt_script(&client, "different", Some("sample"), false),
         "insert": clients::insert_prompt_script(&client, "sample", None, true),
+        "prefix": clients::apply_action_prefix_script(&client, "instruction", None),
         "hotkey": "Ctrl+Shift+F11".parse::<Shortcut>().unwrap().id(),
     });
     fs::write(root.join("scripts.json"), payload.to_string()).unwrap();
@@ -65,7 +84,7 @@ fn local_perf_probes() {
     };
     let path = root.join("settings.json");
     sample("save settings", 5, || {
-        save_settings_to_path(&path, &settings)
+        save_settings_to_path(&path, &settings).unwrap()
     });
     assert!(path.is_file());
     assert_eq!(load_settings_from_path(&path).client, settings.client);
@@ -167,6 +186,106 @@ fn settings_writer_flushes_the_latest_snapshot_across_threads() {
     }
     writer.flush();
     assert_eq!(load_settings_from_path(&path).zoom_percent, 140);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn locked_file_retains_latest_dirty_snapshot_for_exit() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("pocketai-winlock-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let writer = Arc::new(SettingsWriter::new(Some(path.clone())));
+    let mut settings = Settings::default();
+    actions::atomic_write_bytes(&path, b"{}").unwrap();
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    settings.client = "kimi".into();
+    *lock(&writer.pending) = Some(settings);
+    writer.flush();
+    assert_eq!(load_settings_from_path(&path).client, "deepseek");
+    drop(reader);
+    writer.flush();
+    let actual = load_settings_from_path(&path).client;
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+    assert_eq!(
+        actual, "kimi",
+        "retry after sharing violation lost the dirty settings"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn transient_rename_contention_recovers_without_another_save() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let path = std::env::temp_dir().join(format!("pocketai-rename-{}.json", std::process::id()));
+    fs::write(&path, b"old").unwrap();
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(25));
+        drop(reader);
+    });
+    let result = actions::atomic_write_bytes(&path, b"new");
+    release.join().unwrap();
+    let actual = fs::read(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    result.unwrap();
+    assert_eq!(actual, b"new");
+}
+
+#[cfg(windows)]
+#[test]
+fn failed_writer_preserves_newer_snapshot_and_restarts_on_enqueue() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("pocketai-dirty-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let writer = Arc::new(SettingsWriter::new(Some(path.clone())));
+    actions::atomic_write_bytes(&path, b"{}").unwrap();
+    let reader = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    *lock(&writer.pending) = Some(Settings::default());
+    std::thread::scope(|scope| {
+        scope.spawn(|| writer.flush());
+        let limit = std::time::Instant::now() + Duration::from_secs(2);
+        while lock(&writer.pending).is_some() {
+            assert!(std::time::Instant::now() < limit);
+            std::thread::yield_now();
+        }
+        *lock(&writer.pending) = Some(Settings {
+            client: "kimi".into(),
+            ..Default::default()
+        });
+    });
+    assert_eq!(lock(&writer.pending).as_ref().unwrap().client, "kimi");
+    drop(reader);
+    let latest = Mutex::new(Settings {
+        client: "qianwen".into(),
+        ..Default::default()
+    });
+    writer.enqueue(&lock(&latest));
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while load_settings_from_path(&path).client != "qianwen" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no worker picked up replacement"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    writer.flush();
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }

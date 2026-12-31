@@ -2,6 +2,7 @@
 // Executed once, at the end of an isolated WebView2 session. No provider calls.
 import {build} from "vite";
 import {writeFileSync} from "node:fs";
+import {join} from "node:path";
 
 const probe = String.raw`
 window.runCardProbe=()=>{
@@ -36,4 +37,4 @@ const result=await build({configFile:false,logLevel:"error",
   }}],
   build:{write:false,target:"es2022",lib:{entry:process.argv[2] || "src/quickbar.ts",name:"CardProbe",formats:["iife"]}}
 });
-writeFileSync("src-tauri/target/card.local", [result].flat()[0].output.find(x=>x.type==="chunk").code);
+writeFileSync(join(process.env.CARGO_TARGET_DIR || "src-tauri/target", "card.local"), [result].flat()[0].output.find(x=>x.type==="chunk").code);

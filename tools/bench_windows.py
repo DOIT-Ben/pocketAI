@@ -8,6 +8,7 @@ import socket
 import statistics
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -20,6 +21,11 @@ import win32job as jobs
 import win32process as wp
 import win32service as ws
 from playwright.sync_api import sync_playwright
+
+
+BENCH_DIR = (
+    Path(os.environ.get("CARGO_TARGET_DIR") or "src-tauri/target") / "bench.local"
+)
 
 
 def port():
@@ -139,6 +145,15 @@ def run(pw, root, exe, full, background):
             win32api.TerminateProcess(process, 1)
             raise
         wp.ResumeThread(thread)
+        if "--audit" in sys.argv:
+            # Bound a native deadlock even when the renderer cannot answer CDP.
+            def timeout_audit():
+                if wp.GetExitCodeProcess(process) == 259:
+                    print("private desktop watchdog expired", flush=True)
+                    win32api.TerminateProcess(process, 1)
+
+            watchdog = threading.Timer(20, timeout_audit)
+            watchdog.start()
 
         def find(cls=None, title=None):
             if not proc.is_running() or wp.GetExitCodeProcess(process) != 259:
@@ -209,15 +224,212 @@ def run(pw, root, exe, full, background):
 
         time.sleep(0.7)
         footprint("background" if background else "one")
+        if "--audit" in sys.argv:
+            key = wait(lambda: find(cls="global_hotkey_app"))
+            key_id = json.loads(
+                (BENCH_DIR / "scripts.json").read_text(encoding="utf8")
+            )["hotkey"]
+
+            def wake():
+                gui.PostMessage(key, wc.WM_HOTKEY, key_id, (wc.VK_F11 << 16) | 6)
+                wait(lambda: gui.IsWindowVisible(hwnd))
+
+            def settings():
+                return json.loads((root / "settings.json").read_text(encoding="utf8"))
+
+            def resize():
+                x, y, r, b = gui.GetWindowRect(hwnd)
+                gui.SetWindowPos(
+                    hwnd,
+                    0,
+                    x + 8,
+                    y + 5,
+                    r - x + 44,
+                    b - y + 28,
+                    wc.SWP_NOACTIVATE | wc.SWP_NOZORDER,
+                )
+                time.sleep(0.06)
+
+            if background:
+                assert not gui.IsWindowVisible(hwnd)
+                probe = json.loads(
+                    (BENCH_DIR / "scripts.json").read_text(encoding="utf8")
+                )
+                origin = page.evaluate("location.origin")
+                if origin in probe:
+                    # Real hidden WebView2, local fixture only. Do not change the
+                    # document visibility API or allow any provider navigation.
+                    page.evaluate(
+                        """()=>{const n=document.createElement('div');
+                      n.id='answer-fixture';n.className='ds-markdown';n.style.display='contents';
+                      n.textContent='hidden-window answer';document.body.append(n)}"""
+                    )
+                    try:
+                        result = json.loads(page.evaluate(probe[origin]))
+                        assert result[
+                            "text"
+                        ] == "hidden-window answer" and not gui.IsWindowVisible(hwnd)
+                        print("hidden WebView2 extraction OK", flush=True)
+                    finally:
+                        page.evaluate(
+                            "document.querySelector('#answer-fixture').remove()"
+                        )
+                elif "--check" in sys.argv:
+                    raise AssertionError("missing hidden-window fixture")
+                gui.PostMessage(key, wc.WM_HOTKEY, key_id, (wc.VK_F11 << 16) | 6)
+                results = page.evaluate(
+                    """async()=>{
+                  const invoke=window.__TAURI_INTERNALS__.invoke;
+                  const ids=['deepseek','doubao','doubao','kimi','qianwen','kimi','deepseek','doubao'];
+                  const work=ids.map(id=>invoke('set_client',{id}));
+                  const responses=await Promise.allSettled(work);
+                  const fail=responses.filter(v=>v.status==='rejected').length;
+                  await invoke('set_client',{id:'kimi'});
+                  const logins=await Promise.allSettled(Array.from({length:5},()=>invoke('open_predict_window',{client:'kimi'})));
+                  return [fail,logins.filter(v=>v.status==='rejected').length,(await invoke('get_settings')).client];
+                }"""
+                )
+                time.sleep(0.55)
+                active = page.evaluate(
+                    "document.querySelector('#seg [aria-current=true]')?.dataset.id"
+                )
+                count = len(session.send("Target.getTargets")["targetInfos"])
+                print(
+                    "client race",
+                    results,
+                    "selected",
+                    active,
+                    "targets",
+                    count,
+                    flush=True,
+                )
+                assert results == [0, 0, "kimi"] and active == "kimi" and count == 6
+                assert settings()["client"] == "kimi"
+
+                # Error documents on offline providers all report "visible"
+                # in CDP. Read the real child HWND visibility instead.
+                def child_views():
+                    result = set()
+
+                    def inspect(child, _):
+                        if gui.GetClassName(
+                            child
+                        ) == "WRY_WEBVIEW" and gui.IsWindowVisible(child):
+                            result.add(child)
+                        return True
+
+                    gui.EnumChildWindows(hwnd, inspect, None)
+                    return result
+
+                kimi = child_views()
+                assert len(kimi) == 2
+                page.evaluate(
+                    "window.__TAURI_INTERNALS__.invoke('set_client',{id:'doubao'})"
+                )
+                doubao = child_views()
+                assert len(doubao) == 2 and len(kimi & doubao) == 1
+                page.evaluate(
+                    "window.__TAURI_INTERNALS__.invoke('set_client',{id:'kimi'})"
+                )
+                assert child_views() == kimi
+                # A detached sibling must not intercept tab changes, even
+                # after several requests for the same independent session.
+                sidecar = page.evaluate(
+                    """async()=>{
+                  const call=window.__TAURI_INTERNALS__.invoke;
+                  const attempts=await Promise.allSettled(Array.from({length:3},()=>call('reset_sidecar_session')));
+                  return attempts.filter(v=>v.status==='rejected').length
+                }"""
+                )
+                assert sidecar == 0
+                time.sleep(0.35)
+                assert len(session.send("Target.getTargets")["targetInfos"]) == 7
+                side = child_views()
+                assert len(side) == 2 and len(side & kimi) == 1 and side != doubao
+                page.evaluate("window.__TAURI_INTERNALS__.invoke('exit_sidecar_mode')")
+                assert child_views() == kimi
+                print("native UI + one active child, sidecar reuse OK", flush=True)
+                # A late switch must not reopen a just-hidden parent.
+                gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
+                wait(lambda: not gui.IsWindowVisible(hwnd))
+                page.evaluate(
+                    "window.__TAURI_INTERNALS__.invoke('set_client',{id:'doubao'})"
+                )
+                assert not gui.IsWindowVisible(hwnd)
+                wake()
+                wait(lambda: settings()["client"] == "doubao")
+                page.wait_for_function(
+                    "document.querySelector('#seg [aria-current=true]')?.dataset.id==='doubao'",
+                    timeout=2000,
+                )
+                assert child_views() == doubao
+                print("hidden switch and wake OK", flush=True)
+                return
+            page.evaluate(
+                "window.__TAURI_INTERNALS__.invoke('set_window_mode',{mode:'compact'})"
+            )
+            time.sleep(0.8)
+            initial = settings()["bounds"]
+            # Resize away and back so applying compact leaves the current size
+            # unchanged. A later move must not revive the old resize intent.
+            pos = gui.GetWindowRect(hwnd)
+            resize()
+            x, y, r, b = pos
+            flags = wc.SWP_NOACTIVATE | wc.SWP_NOZORDER
+            gui.SetWindowPos(hwnd, 0, x, y, r - x, b - y, flags)
+            time.sleep(0.05)
+            page.evaluate(
+                "window.__TAURI_INTERNALS__.invoke('set_window_mode',{mode:'compact'})"
+            )
+            time.sleep(0.29)
+            gui.SetWindowPos(hwnd, 0, x + 4, y, r - x, b - y, flags | wc.SWP_NOSIZE)
+            time.sleep(0.55)
+            preset = settings()["window_mode"]
+            print("reselected preset", preset, flush=True)
+            page.evaluate(
+                "window.__TAURI_INTERNALS__.invoke('set_window_mode',{mode:'compact'})"
+            )
+            time.sleep(0.8)
+            resize()
+            gui.PostMessage(hwnd, wc.WM_CLOSE, 0, 0)
+            wait(lambda: not gui.IsWindowVisible(hwnd))
+            time.sleep(0.65)
+            first = settings()
+            hidden_ok = (
+                first["window_mode"] == "custom"
+                and first["bounds"]["width"] > initial["width"]
+            )
+            print(
+                "quick hide",
+                hidden_ok,
+                initial["width"],
+                first["bounds"]["width"],
+                flush=True,
+            )
+            wake()
+            time.sleep(0.7)
+            resize()
+            page.evaluate(
+                "()=>{setTimeout(()=>window.__TAURI_INTERNALS__.invoke('app_quit'),20)}"
+            )
+            wait(lambda: wp.GetExitCodeProcess(process) != 259)
+            last = settings()
+            exit_ok = last["bounds"]["width"] > first["bounds"]["width"]
+            print("quick exit", exit_ok, last["bounds"]["width"], flush=True)
+            assert (
+                preset == "compact"
+                and hidden_ok
+                and exit_ok
+                and wp.GetExitCodeProcess(process) == 0
+            )
+            return
         if background:
             assert not gui.IsWindowVisible(hwnd)
             initial_views = len(session.send("Target.getTargets")["targetInfos"])
             print("background views", initial_views, flush=True)
             key = wait(lambda: find(cls="global_hotkey_app"))
             key_id = json.loads(
-                Path("src-tauri/target/bench.local/scripts.json").read_text(
-                    encoding="utf8"
-                )
+                (BENCH_DIR / "scripts.json").read_text(encoding="utf8")
             )["hotkey"]
             t = time.perf_counter()
             gui.PostMessage(key, wc.WM_HOTKEY, key_id, (wc.VK_F11 << 16) | 6)
@@ -302,9 +514,9 @@ def run(pw, root, exe, full, background):
         time.sleep(1)
         footprint("four")
         key = wait(lambda: find(cls="global_hotkey_app"))
-        key_id = json.loads(
-            Path("src-tauri/target/bench.local/scripts.json").read_text(encoding="utf8")
-        )["hotkey"]
+        key_id = json.loads((BENCH_DIR / "scripts.json").read_text(encoding="utf8"))[
+            "hotkey"
+        ]
         show, hide = [], []
         for _ in range(40 if "--wake-only" in sys.argv else 20):
             for mode, values in ((False, hide), (True, show)):
@@ -418,7 +630,7 @@ def run(pw, root, exe, full, background):
             if p.url.endswith("/quickbar.html")
         )
         quick.add_script_tag(
-            content=Path("src-tauri/target/card.local").read_text(encoding="utf8")
+            content=(BENCH_DIR.parent / "card.local").read_text(encoding="utf8")
         )
         probe = quick.evaluate("runCardProbe()")
         print(
@@ -453,6 +665,9 @@ def run(pw, root, exe, full, background):
             assert saved_mode == "custom", saved_mode
             assert probe["stable"] and summary(probe["times"])[0] < 30
     finally:
+        if "--audit" in sys.argv and "watchdog" in locals():
+            watchdog.cancel()
+            watchdog.join()
         win32api.CloseHandle(job)
         thread.Close()
         process.Close()
@@ -472,4 +687,12 @@ if __name__ == "__main__":
             int(sys.argv[2]),
         ):
             with tempfile.TemporaryDirectory(dir=exe.parent) as directory:
+                if "--audit" in sys.argv:
+                    if (
+                        i < 0
+                        and "--geometry" in sys.argv
+                        or i >= 0
+                        and "--race" in sys.argv
+                    ):
+                        continue
                 run(pw, Path(directory), exe, i == 0, i < 0)

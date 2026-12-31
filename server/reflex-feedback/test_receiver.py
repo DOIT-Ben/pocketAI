@@ -152,6 +152,49 @@ class ReceiverTests(unittest.TestCase):
         )
         self.assertEqual(code4, 400)
 
+    def test_damaged_jsonl_line_keeps_other_feedback_available(self):
+        with open(receiver.STORE, "ab") as out:
+            out.write(b'{"time":2,"text":"\xb2\xe2\xca\xd4"}\n')
+            out.write(b'{"time":3,"text":"after"}\n')
+        status, raw, _ = self._req("/admin/api/items", headers=self._auth_header())
+        self.assertEqual(status, 200)
+        texts = [row["text"] for row in json.loads(raw)["items"]]
+        self.assertIn("legacy", texts)
+        self.assertIn("after", texts)
+
+    def test_bom_in_store_and_status(self):
+        with open(receiver.STORE, "w", encoding="utf-8-sig") as out:
+            out.write('{"time":10,"text":"first"}\n')
+        with open(receiver.STATUS_STORE, "w", encoding="utf-8-sig") as out:
+            json.dump({"LEGACY-001": "resolved"}, out)
+        status, raw, _ = self._req("/admin/api/items", headers=self._auth_header())
+        self.assertEqual(status, 200)
+        rows = json.loads(raw)["items"]
+        self.assertEqual([(x["text"], x["status"]) for x in rows], [("first", "resolved")])
+
+    def test_in_place_upload_edits_do_not_bypass_quota(self):
+        os.makedirs(receiver.UPLOAD_DIR, exist_ok=True)
+        path = os.path.join(receiver.UPLOAD_DIR, "same.png")
+        with open(path, "wb") as out:
+            out.write(b"a"*100)
+        before = os.stat(receiver.UPLOAD_DIR)
+        self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), 100)
+        for size in (512, 0):
+            with open(path, "r+b") as out:
+                out.truncate(size)
+            os.utime(receiver.UPLOAD_DIR, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertEqual(receiver.dir_size_bytes(receiver.UPLOAD_DIR), size)
+
+    def test_public_items_are_detached_from_cached_nested_values(self):
+        items = receiver.load_all_items()
+        items[0]["tags"].append("corrupt")
+        items[0]["text"] = "overwritten"
+        items.clear()
+        fresh = receiver.load_all_items()
+        self.assertEqual(len(fresh), 1)
+        self.assertEqual(fresh[0]["text"], "legacy")
+        self.assertEqual(fresh[0]["tags"], [])
+
     def test_status_cache_reuse_external_edit_and_removal(self):
         headers = self._auth_header()
         def get():

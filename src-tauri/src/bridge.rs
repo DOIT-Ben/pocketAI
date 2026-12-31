@@ -16,7 +16,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -179,8 +179,9 @@ pub trait BridgeHandler: Send + Sync + 'static {
 }
 
 pub struct BridgeShared {
-    pub config: std::sync::Mutex<BridgeConfig>,
+    config: std::sync::Mutex<BridgeConfig>,
     pub bound_port: AtomicU16,
+    stopped: AtomicBool,
     pub config_dir: Option<PathBuf>,
     pub web_gates: [AsyncMutex<Option<Instant>>; 4],
     pub web_gens: [AtomicU64; 4],
@@ -191,6 +192,7 @@ impl BridgeShared {
         Self {
             config: std::sync::Mutex::new(config),
             bound_port: AtomicU16::new(0),
+            stopped: AtomicBool::new(false),
             config_dir,
             web_gates: [
                 AsyncMutex::new(None),
@@ -229,39 +231,69 @@ impl BridgeShared {
             .clone()
     }
 
-    pub fn save_config(&self, cfg: &BridgeConfig) {
-        if let Some(dir) = &self.config_dir {
-            save_bridge_config(&dir.join("bridge.json"), cfg);
+    // One serialization point for both the in-memory state and the files.
+    // No caller can pass a detached snapshot or hold this lock across await.
+    pub fn update_config(
+        &self,
+        version: Option<&str>,
+        edit: impl FnOnce(&mut BridgeConfig),
+    ) -> Result<(), String> {
+        let mut current = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err("桥接已停止".into());
         }
+        let mut next = current.clone();
+        edit(&mut next);
+        if let Some(dir) = &self.config_dir {
+            save_bridge_config(&dir.join("bridge.json"), &next)?;
+        }
+        *current = next;
+        if let Some(version) = version {
+            self.write_runtime_locked(&current, version)?;
+        }
+        Ok(())
     }
 
-    pub fn write_runtime_state(&self, version: &str) {
-        let Some(dir) = &self.config_dir else {
-            return;
-        };
-        let cfg = self.snapshot_config();
+    fn publish_runtime(&self, port: u16, version: &str) -> Result<(), String> {
+        let current = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err("桥接已停止".into());
+        }
+        self.bound_port.store(port, Ordering::SeqCst);
+        if let Err(error) = self.write_runtime_locked(&current, version) {
+            self.bound_port.store(0, Ordering::SeqCst);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn write_runtime_locked(&self, cfg: &BridgeConfig, version: &str) -> Result<(), String> {
+        let Some(dir) = &self.config_dir else { return Ok(()) };
         let port = self.bound_port.load(Ordering::SeqCst);
         let state_path = dir.join("bridge-state.json");
         if port == 0 || !cfg.enabled {
-            let _ = std::fs::remove_file(&state_path);
-            return;
+            return remove_state_file(&state_path);
         }
         let state = BridgeRuntimeState {
             url: format!("http://127.0.0.1:{port}"),
             port,
-            token: cfg.token,
+            token: cfg.token.clone(),
             pid: std::process::id(),
             version: version.to_string(),
             enabled: cfg.enabled,
         };
-        if let Ok(json_text) = serde_json::to_string_pretty(&state) {
-            let _ = actions::atomic_write_bytes(&state_path, json_text.as_bytes());
-        }
+        let data = serde_json::to_vec_pretty(&state).map_err(|_| "序列化桥接状态失败")?;
+        actions::atomic_write_bytes(&state_path, &data)
     }
 
     pub fn remove_runtime_state(&self) {
-        if let Some(dir) = &self.config_dir {
-            let _ = std::fs::remove_file(dir.join("bridge-state.json"));
+        let _current = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        self.stopped.store(true, Ordering::SeqCst);
+        self.bound_port.store(0, Ordering::SeqCst);
+        if let Some(dir) = &self.config_dir
+            && let Err(error) = remove_state_file(&dir.join("bridge-state.json"))
+        {
+            eprintln!("pocketAI: {error}");
         }
     }
 
@@ -301,19 +333,25 @@ pub fn load_bridge_config(path: &Path) -> BridgeConfig {
         cfg.ollama_url = DEFAULT_OLLAMA_URL.to_string();
         dirty = true;
     }
-    if dirty {
-        save_bridge_config(path, &cfg);
+    if dirty && let Err(error) = save_bridge_config(path, &cfg) {
+        eprintln!("pocketAI: {error}");
     }
     cfg
 }
 
-pub fn save_bridge_config(path: &Path, cfg: &BridgeConfig) {
-    if let Ok(t) = serde_json::to_string_pretty(cfg) {
-        let _ = actions::atomic_write_bytes(path, t.as_bytes());
+fn remove_state_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("清理桥接状态失败".into()),
     }
 }
 
-/// Generate a 32-character lowercase hex token using OS CSPRNG (`CoCreateGuid` on Windows).
+fn save_bridge_config(path: &Path, cfg: &BridgeConfig) -> Result<(), String> {
+    let data = serde_json::to_vec_pretty(cfg).map_err(|_| "序列化桥接配置失败")?;
+    actions::atomic_write_bytes(path, &data)
+}
+
 pub fn generate_token() -> String {
     #[cfg(windows)]
     {
@@ -915,16 +953,19 @@ struct ParsedHttpRequest {
 }
 
 async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, (u16, &'static str)> {
+    tokio::time::timeout(Duration::from_secs(5), read_http_frame(stream))
+        .await
+        .map_err(|_| (408, "request_timeout"))?
+}
+
+async fn read_http_frame(stream: &mut TcpStream) -> Result<ParsedHttpRequest, (u16, &'static str)> {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
         if buf.len() >= 32 * 1024 {
             return Err((431, "headers_too_large"));
         }
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
-            .await
-            .map_err(|_| (408, "request_timeout"))?
-            .map_err(|_| (400, "read_error"))?;
+        let n = stream.read(&mut chunk).await.map_err(|_| (400, "read_error"))?;
         if n == 0 {
             return Err((400, "empty_request"));
         }
@@ -949,16 +990,30 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, 
     let path = raw_target.split('?').next().unwrap_or(raw_target).to_string();
 
     let mut headers = HashMap::new();
+    let mut content_len = 0;
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        let (name, value) = line.split_once(':').ok_or((400, "bad_header"))?;
+        if name.is_empty() || name.trim() != name {
+            return Err((400, "bad_header"));
         }
+        let name = name.to_ascii_lowercase();
+        if name == "transfer-encoding"
+            || (matches!(name.as_str(), "host" | "content-length") && headers.contains_key(&name))
+        {
+            return Err((400, "ambiguous_header"));
+        }
+        if name == "content-length" {
+            // Allow the normal single separator after ':', never trim a signed
+            // or whitespace-padded value into a different framing decision.
+            let digits = value.strip_prefix(' ').unwrap_or(value);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err((400, "bad_content_length"));
+            }
+            content_len = digits.parse::<usize>().map_err(|_| (400, "bad_content_length"))?;
+        }
+        headers.insert(name, value.trim().to_string());
     }
 
-    let content_len = match headers.get("content-length") {
-        Some(value) => value.parse::<usize>().map_err(|_| (400, "bad_content_length"))?,
-        None => 0,
-    };
     if content_len > MAX_BODY_BYTES {
         return Err((413, "payload_too_large"));
     }
@@ -969,10 +1024,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpRequest, 
     body.extend_from_slice(&initial[..received]);
     if received < content_len {
         body.resize(content_len, 0);
-        tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut body[received..]))
-            .await
-            .map_err(|_| (408, "body_timeout"))?
-            .map_err(|_| (400, "body_read_error"))?;
+        stream.read_exact(&mut body[received..]).await.map_err(|_| (400, "body_read_error"))?;
     }
 
     Ok(ParsedHttpRequest {
@@ -1750,8 +1802,7 @@ pub async fn start_server(
         .local_addr()
         .map_err(|e| e.to_string())?
         .port();
-    shared.bound_port.store(port, Ordering::SeqCst);
-    shared.write_runtime_state(&handler.version());
+    shared.publish_runtime(port, &handler.version())?;
 
     let sem = Arc::new(Semaphore::new(16));
     tokio::spawn(async move {
@@ -1930,6 +1981,96 @@ mod tests {
         );
         assert_eq!(en_code.len(), 3);
         assert!(en_code[0].contains("unit tests"));
+    }
+
+    #[test]
+    fn late_bridge_write_never_reverts_a_newer_value() {
+        let dir = std::env::temp_dir().join(format!("pocketai-stale-{}", std::process::id()));
+        let shared = BridgeShared::new(BridgeConfig::default(), Some(dir.clone()));
+        shared.publish_runtime(12345, "fixture").unwrap();
+        assert!(dir.join("bridge-state.json").exists());
+        let old = shared.snapshot_config();
+        shared.update_config(Some("fixture"), |c| c.enabled = !old.enabled).unwrap();
+        assert!(!dir.join("bridge-state.json").exists());
+        // A later writer can only edit the current value; the stale snapshot
+        // the caller acquired before the update is not accepted as input.
+        shared.update_config(None, |c| c.allow_silent_complete = !old.allow_silent_complete).unwrap();
+        let path = dir.join("bridge.json");
+        let persisted = load_bridge_config(&path);
+        assert_eq!(persisted.enabled, !old.enabled);
+        assert_eq!(persisted.allow_silent_complete, !old.allow_silent_complete);
+        std::thread::scope(|scope| {
+            for i in 0..12 {
+                let shared = &shared;
+                scope.spawn(move || shared.update_config(Some("test"), |c| {
+                    c.ollama_model = format!("fixture-{i}");
+                }).unwrap());
+            }
+        });
+        assert_eq!(load_bridge_config(&path).ollama_model, shared.snapshot_config().ollama_model);
+        shared.remove_runtime_state();
+        assert!(shared.publish_runtime(12345, "fixture").is_err());
+        assert!(shared.update_config(Some("fixture"), |cfg| cfg.enabled = true).is_err());
+        assert!(!dir.join("bridge-state.json").exists());
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    async fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        (client, server)
+    }
+
+    #[test]
+    fn slow_headers_and_body_share_one_deadline() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let mut readers = vec![];
+            for header_only in [true, false] {
+                let (mut client, mut server) = tcp_pair().await;
+                tokio::spawn(async move {
+                    if header_only {
+                        for byte in b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n" {
+                            if client.write_all(&[*byte]).await.is_err() { break; }
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                        }
+                    } else {
+                        client.write_all(b"POST / HTTP/1.1\r\n").await.unwrap();
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        client.write_all(b"Content-Length: 3\r\n\r\nab").await.unwrap();
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        let _ = client.write_all(b"c").await;
+                    }
+                });
+                readers.push(tokio::spawn(async move {
+                    tokio::time::timeout(Duration::from_millis(5700), read_http_request(&mut server)).await
+                }));
+            }
+            for reader in readers {
+                assert!(matches!(reader.await.unwrap(), Ok(Err((408, _)))), "exceeded shared read deadline");
+            }
+        });
+    }
+
+    #[test]
+    fn rejects_ambiguous_loopback_framing() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            for headers in [
+                "Content-Length: +0", "Content-Length: -0", "Content-Length: ０",
+                "Content-Length: 0 0", "Content-Length: 0 ", "Content-Length:  0",
+                "Content-Length: 0\r\ncontent-length: 0",
+                "Host: localhost\r\nHOST: localhost", "Transfer-Encoding: identity",
+                "Content-Length: 0\r\nTransfer-Encoding: chunked",
+            ] {
+                let (mut client, mut server) = tcp_pair().await;
+                client.write_all(format!("POST / HTTP/1.1\r\n{headers}\r\n\r\n").as_bytes()).await.unwrap();
+                client.shutdown().await.unwrap();
+                assert!(matches!(read_http_request(&mut server).await, Err((400, _))), "accepted {headers}");
+            }
+        });
     }
 
     #[test]
