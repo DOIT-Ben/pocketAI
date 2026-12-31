@@ -4885,3 +4885,6 @@ mod tests {
         assert!(js.contains("clip-path:inset(0px round 0px 0px "));
     }
 }
+
+#[cfg(test)]
+mod perf_tests;

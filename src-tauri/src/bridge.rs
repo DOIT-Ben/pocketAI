@@ -1927,6 +1927,43 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_http_frames_and_early_eof() {
+        async fn parse(parts: Vec<Vec<u8>>) -> Result<ParsedHttpRequest, (u16, &'static str)> {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let sender = tokio::spawn(async move {
+                let mut socket = TcpStream::connect(addr).await.unwrap();
+                for part in parts {
+                    socket.write_all(&part).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                socket.shutdown().await.unwrap();
+            });
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let result = read_http_request(&mut stream).await;
+            sender.await.unwrap();
+            result
+        }
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let head = b"POST /v1/bridge/ask HTTP/1.1\r\nContent-Length: 6\r\n\r\n";
+            for split in 1..=4 {
+                let req = parse(vec![
+                    head[..head.len() - split].to_vec(),
+                    head[head.len() - split..].to_vec(),
+                    b"abc".to_vec(),
+                    b"def".to_vec(),
+                ]).await.unwrap();
+                assert_eq!(req.body, b"abcdef");
+            }
+            let result = parse(vec![head.to_vec(), b"abc".to_vec()]).await;
+            assert!(matches!(result, Err((400, _))), "truncated body accepted");
+            let oversized = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "x".repeat(32768));
+            assert!(matches!(parse(vec![oversized.into_bytes()]).await, Err((431, _))));
+        });
+    }
+
+    #[test]
     fn live_loopback_bridge_auth_cors_dns_rebinding_and_ollama_routing() {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
