@@ -1121,19 +1121,38 @@ fn drain_window_tasks(app: &AppHandle) {
 }
 
 fn post_window_task(app: &AppHandle, task: WindowTask) -> Result<(), String> {
-    let owner = app.clone();
-    app.run_on_main_thread(move || {
-        let state = owner.state::<AppState>();
-        {
-            let mut tasks = lock(&state.window_tasks);
-            tasks.pending.push_back(task);
-            if tasks.active {
-                return;
-            }
+    // Never invoke `drain_window_tasks` inline on the caller's main-thread stack:
+    // `tauri-runtime-wry`'s `run_on_main_thread` executes synchronously when already
+    // on the main thread, which deadlocks WebView2 if called inside `WebMessageReceived`
+    // and `add_child` pumps `CreateCoreWebView2Controller`. Hopping through Tokio
+    // guarantees `run_on_main_thread` always posts asynchronously via the event loop.
+    let should_dispatch = {
+        let state = app.state::<AppState>();
+        let mut tasks = lock(&state.window_tasks);
+        tasks.pending.push_back(task);
+        if tasks.active {
+            false
+        } else {
             tasks.active = true;
+            true
         }
-        drain_window_tasks(&owner);
-    }).map_err(|_| "窗口线程已关闭".to_owned())
+    };
+    if should_dispatch {
+        let owner = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let ui_owner = owner.clone();
+            if owner
+                .run_on_main_thread(move || drain_window_tasks(&ui_owner))
+                .is_err()
+            {
+                let state = owner.state::<AppState>();
+                let mut tasks = lock(&state.window_tasks);
+                tasks.pending.clear();
+                tasks.active = false;
+            }
+        });
+    }
+    Ok(())
 }
 
 async fn on_window_thread<T: Send + 'static>(
@@ -3234,7 +3253,7 @@ fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
 }
 
 #[tauri::command]
-fn orb_set_mode(app: AppHandle, mode: String) {
+async fn orb_set_mode(app: AppHandle, mode: String) {
     if ORB_DRAGGING.load(Ordering::SeqCst) {
         return;
     }
@@ -3257,7 +3276,7 @@ fn orb_set_mode(app: AppHandle, mode: String) {
 }
 
 #[tauri::command]
-fn orb_toggle_main(app: AppHandle) {
+async fn orb_toggle_main(app: AppHandle) {
     let app_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
         toggle_main(&app_ui, false);
@@ -3265,7 +3284,7 @@ fn orb_toggle_main(app: AppHandle) {
 }
 
 #[tauri::command]
-fn orb_start_drag(app: AppHandle) {
+async fn orb_start_drag(app: AppHandle) {
     if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
         return;
     }
