@@ -8,46 +8,46 @@ body {
 }
 
 :root {
-  --orb-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 1.5px 4px rgba(0, 0, 0, 0.08);
-  --orb-menu-shadow: 0 10px 26px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --orb-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.075), 0 0.5px 1.5px rgba(0, 0, 0, 0.04);
+  --orb-menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
   --orb-tab-bg: rgba(255, 255, 255, 0.86);
   --orb-tab-bg-active: rgba(255, 255, 255, 0.95);
   --orb-tab-border: rgba(24, 24, 27, 0.11);
   --orb-tab-highlight: rgba(255, 255, 255, 0.72);
   --orb-tab-fg: rgba(24, 24, 27, 0.58);
   --orb-tab-fg-active: #18181b;
-  --orb-tab-shadow-r: -1.5px 1.5px 7px rgba(0, 0, 0, 0.11), -1px 0 2px rgba(0, 0, 0, 0.06);
-  --orb-tab-shadow-l: 1.5px 1.5px 7px rgba(0, 0, 0, 0.11), 1px 0 2px rgba(0, 0, 0, 0.06);
+  --orb-tab-shadow-r: -1px 1px 4.5px rgba(0, 0, 0, 0.08), -0.5px 0 1.5px rgba(0, 0, 0, 0.04);
+  --orb-tab-shadow-l: 1px 1px 4.5px rgba(0, 0, 0, 0.08), 0.5px 0 1.5px rgba(0, 0, 0, 0.04);
   --orb-active-ring: rgba(24, 24, 27, 0.14);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
-    --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
+    --orb-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.34), 0 0.5px 1.5px rgba(0, 0, 0, 0.2);
+    --orb-menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.22);
     --orb-tab-bg: rgba(28, 28, 32, 0.84);
     --orb-tab-bg-active: rgba(38, 38, 44, 0.94);
     --orb-tab-border: rgba(255, 255, 255, 0.15);
     --orb-tab-highlight: rgba(255, 255, 255, 0.08);
     --orb-tab-fg: rgba(242, 242, 245, 0.64);
     --orb-tab-fg-active: #f2f2f5;
-    --orb-tab-shadow-r: -1.5px 1.5px 7px rgba(0, 0, 0, 0.42), -1px 0 2px rgba(0, 0, 0, 0.24);
-    --orb-tab-shadow-l: 1.5px 1.5px 7px rgba(0, 0, 0, 0.42), 1px 0 2px rgba(0, 0, 0, 0.24);
+    --orb-tab-shadow-r: -1px 1px 4.5px rgba(0, 0, 0, 0.32), -0.5px 0 1.5px rgba(0, 0, 0, 0.18);
+    --orb-tab-shadow-l: 1px 1px 4.5px rgba(0, 0, 0, 0.32), 0.5px 0 1.5px rgba(0, 0, 0, 0.18);
     --orb-active-ring: rgba(255, 255, 255, 0.22);
   }
 }
 
 :root[data-theme="dark"] {
-  --orb-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
-  --orb-menu-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.32);
+  --orb-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.34), 0 0.5px 1.5px rgba(0, 0, 0, 0.2);
+  --orb-menu-shadow: 0 4px 12px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.22);
   --orb-tab-bg: rgba(28, 28, 32, 0.84);
   --orb-tab-bg-active: rgba(38, 38, 44, 0.94);
   --orb-tab-border: rgba(255, 255, 255, 0.15);
   --orb-tab-highlight: rgba(255, 255, 255, 0.08);
   --orb-tab-fg: rgba(242, 242, 245, 0.64);
   --orb-tab-fg-active: #f2f2f5;
-  --orb-tab-shadow-r: -1.5px 1.5px 7px rgba(0, 0, 0, 0.42), -1px 0 2px rgba(0, 0, 0, 0.24);
-  --orb-tab-shadow-l: 1.5px 1.5px 7px rgba(0, 0, 0, 0.42), 1px 0 2px rgba(0, 0, 0, 0.24);
+  --orb-tab-shadow-r: -1px 1px 4.5px rgba(0, 0, 0, 0.32), -0.5px 0 1.5px rgba(0, 0, 0, 0.18);
+  --orb-tab-shadow-l: 1px 1px 4.5px rgba(0, 0, 0, 0.32), 0.5px 0 1.5px rgba(0, 0, 0, 0.18);
   --orb-active-ring: rgba(255, 255, 255, 0.22);
 }
 
