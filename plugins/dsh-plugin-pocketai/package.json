@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-pocketai",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "DeepSeek Harness (DSH) Cordis plugin bridging pocketAI local Web-LLM compute for zero-API sidecar Q&A and turn-end next-prompt prediction",
   "license": "LicenseRef-MITNC-1.0",
   "type": "module",

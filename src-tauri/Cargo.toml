@@ -1,6 +1,6 @@
 [package]
 name = "pocketai-v2"
-version = "2.2.1"
+version = "2.2.2"
 description = "pocketAI - a light, fast, beautiful AI chat window"
 authors = ["DOIT-Ben"]
 edition = "2024"
