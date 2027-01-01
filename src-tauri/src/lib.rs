@@ -380,6 +380,7 @@ fn compute_orb_rect(
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn clamp_grab_ratio(v: Option<f64>) -> f64 {
     v.filter(|x| x.is_finite()).unwrap_or(0.5).clamp(0.22, 0.78)
 }
