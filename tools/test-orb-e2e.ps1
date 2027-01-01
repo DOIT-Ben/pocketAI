@@ -67,21 +67,51 @@ public class OrbTest {
     Thread.Sleep(80);
   }
 
-  public static void DragLeft(int x1, int y1, int x2, int y2) {
-    SetCursorPos(x1, y1);
+  public struct DragStats {
+    public bool SetCursorOk;
+    public int MaxOffsetErr;
+    public int MaxStepAnomaly;
+    public bool SnapBackMidDrag;
+  }
+
+  public static DragStats DragLeftTrace(IntPtr orb, int x1, int y1, int x2, int y2, int rightEdgeX) {
+    var st = new DragStats { SetCursorOk = true };
+    if (!SetCursorPos(x1, y1)) { st.SetCursorOk = false; return st; }
     Thread.Sleep(60);
+    R r0; GetWindowRect(orb, out r0);
+    int initOffX = x1 - r0.L;
+    int initOffY = y1 - r0.T;
     mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
-    Thread.Sleep(50);
-    int steps = 18;
+    Thread.Sleep(45);
+    int steps = 22;
+    int prevL = r0.L, prevT = r0.T, prevX = x1, prevY = y1;
+    bool engaged = false;
     for (int i = 1; i <= steps; i++) {
       int x = x1 + (x2 - x1) * i / steps;
       int y = y1 + (y2 - y1) * i / steps;
-      SetCursorPos(x, y);
-      Thread.Sleep(16);
+      if (!SetCursorPos(x, y)) { st.SetCursorOk = false; break; }
+      Thread.Sleep(18);
+      R r; GetWindowRect(orb, out r);
+      int dL = r.L - prevL, dT = r.T - prevT;
+      int dX = x - prevX, dY = y - prevY;
+      if (i >= 4) {
+        if (!engaged && (r.L != r0.L || r.T != r0.T)) engaged = true;
+        if (engaged) {
+          int offErr = Math.Max(Math.Abs((x - r.L) - initOffX), Math.Abs((y - r.T) - initOffY));
+          if (offErr > st.MaxOffsetErr) st.MaxOffsetErr = offErr;
+          int anom = Math.Max(Math.Abs(dL - dX), Math.Abs(dT - dY));
+          if (anom > st.MaxStepAnomaly) st.MaxStepAnomaly = anom;
+          if (x < rightEdgeX - 240 && r.Rr >= rightEdgeX - 8) {
+            st.SnapBackMidDrag = true;
+          }
+        }
+      }
+      prevL = r.L; prevT = r.T; prevX = x; prevY = y;
     }
-    Thread.Sleep(60);
+    Thread.Sleep(50);
     mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-    Thread.Sleep(100);
+    Thread.Sleep(120);
+    return st;
   }
 
   public static void CaptureRegion(int x, int y, int w, int h, string path) {
@@ -227,7 +257,11 @@ try {
   $dragStartY = $rPreDrag.T + [int][Math]::Round(($rPreDrag.B - $rPreDrag.T) * 0.5)
   $dragEndX = $wa.Left + 260
   $dragEndY = $wa.Top + [int]($wa.Height * 0.45)
-  [OrbTest]::DragLeft($dragStartX, $dragStartY, $dragEndX, $dragEndY)
+  $dragStats = [OrbTest]::DragLeftTrace($orb, $dragStartX, $dragStartY, $dragEndX, $dragEndY, $wa.Right)
+  if (-not $dragStats.SetCursorOk) { throw "SetCursorPos failed during orb drag test (UIPI / elevated foreground window?)" }
+  "Test 5a (drag trajectory): maxOffsetErr=$($dragStats.MaxOffsetErr)px maxStepAnomaly=$($dragStats.MaxStepAnomaly)px snapBackMidDrag=$($dragStats.SnapBackMidDrag)"
+  if ($dragStats.SnapBackMidDrag) { throw "Orb snapped back to right edge mid-drag!" }
+  if ($dragStats.MaxOffsetErr -gt 45) { throw "Orb detached from cursor during drag (maxOffsetErr=$($dragStats.MaxOffsetErr)px > 45px)" }
 
   $snappedLeft = $false
   $rLeft = New-Object OrbTest+R

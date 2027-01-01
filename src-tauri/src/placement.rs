@@ -522,6 +522,7 @@ pub fn start_webview_window_drag(window: &tauri::WebviewWindow) {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 pub fn start_webview_window_drag(window: &tauri::WebviewWindow) {
     let _ = window.start_dragging();
 }

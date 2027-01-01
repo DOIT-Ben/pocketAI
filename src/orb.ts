@@ -25,6 +25,20 @@ let selectionPopupEnabled = true;
 let dragging = false;
 let dockTimer: number | null = null;
 let shrinkTimer: number | null = null;
+let activePointerId: number | null = null;
+let grabRx = 0.5;
+let grabRy = 0.5;
+let dragEndedAt = 0;
+
+function releaseActivePointer() {
+  if (activePointerId === null) return;
+  try {
+    handle.releasePointerCapture(activePointerId);
+  } catch {
+    // Ignore if capture was already released.
+  }
+  activePointerId = null;
+}
 
 function applyThemeAttr(mode: string) {
   if (mode === "light" || mode === "dark") {
@@ -71,14 +85,14 @@ function expandOrb() {
 
 function scheduleDock(delayMs = 1350) {
   clearTimers();
-  if (dragging || state === "menu") return;
+  if (dragging || mouseHeld || state === "menu") return;
   dockTimer = window.setTimeout(() => {
     dockTimer = null;
-    if (dragging || state === "menu") return;
+    if (dragging || mouseHeld || state === "menu") return;
     applyVisualState("docked");
     shrinkTimer = window.setTimeout(() => {
       shrinkTimer = null;
-      if (state === "docked" && !dragging) {
+      if (state === "docked" && !dragging && !mouseHeld) {
         void invoke("orb_set_mode", { mode: "docked" });
       }
     }, 170);
@@ -112,7 +126,7 @@ stage.addEventListener("mouseenter", () => {
 });
 
 stage.addEventListener("mouseleave", () => {
-  if (!dragging && state === "expanded") {
+  if (!dragging && !mouseHeld && state === "expanded") {
     scheduleDock(1350);
   }
 });
@@ -125,16 +139,27 @@ let suppressNextClick = false;
 let startX = 0;
 let startY = 0;
 
-handle.addEventListener("mousedown", (ev) => {
+handle.addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
   if (state === "menu") {
     closeMenu(false);
     suppressNextClick = true;
     return;
   }
+  ev.preventDefault();
   clearTimers();
-  if (state === "docked") {
-    expandOrb();
+  if (state === "expanded" && window.innerWidth >= 48 && window.innerHeight >= 48) {
+    grabRx = Math.min(0.78, Math.max(0.22, ev.clientX / window.innerWidth));
+    grabRy = Math.min(0.78, Math.max(0.22, ev.clientY / window.innerHeight));
+  } else {
+    grabRx = 0.5;
+    grabRy = 0.5;
+  }
+  try {
+    handle.setPointerCapture(ev.pointerId);
+    activePointerId = ev.pointerId;
+  } catch {
+    activePointerId = null;
   }
   mouseHeld = true;
   moved = false;
@@ -143,31 +168,39 @@ handle.addEventListener("mousedown", (ev) => {
   startY = ev.screenY;
 });
 
-window.addEventListener("mousemove", (ev) => {
+handle.addEventListener("pointermove", (ev) => {
   if (!mouseHeld) return;
   if ((ev.buttons & 1) === 0) {
     mouseHeld = false;
+    releaseActivePointer();
     return;
   }
   const dist = Math.hypot(ev.screenX - startX, ev.screenY - startY);
-  if (dist > 5) {
+  if (dist > 4) {
     moved = true;
     mouseHeld = false;
     suppressNextClick = true;
     dragging = true;
     clearTimers();
     applyVisualState("expanded");
-    void invoke("orb_start_drag");
+    void invoke("orb_start_drag", { grabRx, grabRy });
   }
 });
 
-window.addEventListener("mouseup", () => {
+handle.addEventListener("pointerup", () => {
   mouseHeld = false;
+  releaseActivePointer();
+});
+
+handle.addEventListener("pointercancel", () => {
+  mouseHeld = false;
+  releaseActivePointer();
 });
 
 handle.addEventListener("click", () => {
   mouseHeld = false;
-  if (suppressNextClick || moved || dragging) {
+  releaseActivePointer();
+  if (suppressNextClick || moved || dragging || performance.now() - dragEndedAt < 250) {
     suppressNextClick = false;
     moved = false;
     return;
@@ -248,6 +281,11 @@ void listen<{ side?: string }>("orb-drag-ended", (ev) => {
     side = ev.payload.side;
   }
   dragging = false;
+  mouseHeld = false;
+  moved = false;
+  suppressNextClick = false;
+  dragEndedAt = performance.now();
+  releaseActivePointer();
   applyVisualState("expanded");
   scheduleDock(1500);
 });
@@ -261,6 +299,8 @@ void listen<{ side?: string } | null>("orb-reset", (ev) => {
   moved = false;
   suppressNextClick = false;
   dragging = false;
+  dragEndedAt = 0;
+  releaseActivePointer();
   applyVisualState("docked");
 });
 

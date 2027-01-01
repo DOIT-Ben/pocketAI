@@ -246,6 +246,7 @@ static VISIBILITY_GEN: AtomicU64 = AtomicU64::new(0);
 static FOCUS_GEN: AtomicU64 = AtomicU64::new(0);
 static QUICKBAR_PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
 static ORB_DRAGGING: AtomicBool = AtomicBool::new(false);
+static ORB_DRAG_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -375,6 +376,63 @@ fn compute_orb_rect(
         y,
         width: w,
         height: h,
+    }
+}
+
+fn clamp_grab_ratio(v: Option<f64>) -> f64 {
+    v.filter(|x| x.is_finite()).unwrap_or(0.5).clamp(0.22, 0.78)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn compute_orb_drag_bounds(
+    cursor: (i32, i32),
+    grab: (f64, f64),
+    scale: f64,
+    work_y: (i32, i32),
+    virt_x: (i32, i32),
+) -> placement::SavedBounds {
+    let s = if scale.is_finite() && scale > 0.25 {
+        scale
+    } else {
+        1.0
+    };
+    let w = (ORB_EXPANDED_W * s).round().max(1.0) as u32;
+    let h = (ORB_EXPANDED_H * s).round().max(1.0) as u32;
+    let rx = grab.0.clamp(0.22, 0.78);
+    let ry = grab.1.clamp(0.22, 0.78);
+    let raw_x = cursor.0 - ((w as f64) * rx).round() as i32;
+    let raw_y = cursor.1 - ((h as f64) * ry).round() as i32;
+    let max_x = (virt_x.1 - w as i32).max(virt_x.0);
+    let max_y = (work_y.1 - h as i32).max(work_y.0);
+    let x = raw_x.clamp(virt_x.0, max_x);
+    let y = raw_y.clamp(work_y.0, max_y);
+    placement::SavedBounds {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn interpolate_orb_snap_rect(
+    start: placement::SavedBounds,
+    target: placement::SavedBounds,
+    step: u32,
+    total_steps: u32,
+) -> placement::SavedBounds {
+    if total_steps == 0 || step >= total_steps {
+        return target;
+    }
+    let t = (step as f64) / (total_steps as f64);
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let x = start.x + (((target.x - start.x) as f64) * ease).round() as i32;
+    let y = start.y + (((target.y - start.y) as f64) * ease).round() as i32;
+    placement::SavedBounds {
+        x,
+        y,
+        width: target.width,
+        height: target.height,
     }
 }
 
@@ -2692,7 +2750,273 @@ async fn show_floating_orb(app: AppHandle) {
     });
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg(windows)]
+fn is_primary_mouse_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    let vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        VK_RBUTTON.0 as i32
+    } else {
+        VK_LBUTTON.0 as i32
+    };
+    (unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+}
+
+#[cfg(windows)]
+fn get_hwnd_dpi_scale(hwnd: windows::Win32::Foundation::HWND) -> f64 {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi >= 48 {
+        dpi as f64 / 96.0
+    } else {
+        1.0
+    }
+}
+
+#[cfg(windows)]
+fn monitor_work_and_scale_at_point_win(pt_x: i32, pt_y: i32) -> Option<(placement::WorkArea, f64)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let hmon = unsafe { MonitorFromPoint(POINT { x: pt_x, y: pt_y }, MONITOR_DEFAULTTONEAREST) };
+    if hmon.0.is_null() {
+        return None;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !unsafe { GetMonitorInfoW(hmon, &mut info) }.as_bool() {
+        return None;
+    }
+    let mut dx = 0u32;
+    let mut dy = 0u32;
+    let scale = if unsafe { GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_ok()
+        && dx >= 48
+    {
+        dx as f64 / 96.0
+    } else {
+        1.0
+    };
+    Some((
+        placement::WorkArea {
+            left: info.rcWork.left,
+            top: info.rcWork.top,
+            right: info.rcWork.right,
+            bottom: info.rcWork.bottom,
+        },
+        scale,
+    ))
+}
+
+#[cfg(windows)]
+fn virtual_screen_x_bounds_win() -> (i32, i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    };
+    let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+    let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
+    (left, left.saturating_add(width))
+}
+
+#[cfg(windows)]
+fn set_orb_drag_pos_win(
+    hwnd: windows::Win32::Foundation::HWND,
+    bounds: placement::SavedBounds,
+    ensure_topmost: bool,
+) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        SWP_NOZORDER,
+    };
+    let mut r = RECT::default();
+    let same_size = unsafe { GetWindowRect(hwnd, &mut r) }.is_ok()
+        && (r.right - r.left) == bounds.width as i32
+        && (r.bottom - r.top) == bounds.height as i32;
+    unsafe {
+        if same_size && !ensure_topmost {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                bounds.x,
+                bounds.y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        } else if ensure_topmost {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                bounds.x,
+                bounds.y,
+                bounds.width as i32,
+                bounds.height as i32,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        } else {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                bounds.x,
+                bounds.y,
+                bounds.width as i32,
+                bounds.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn position_orb_at_cursor_win(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    cx: i32,
+    cy: i32,
+    grab_rx: f64,
+    grab_ry: f64,
+    ensure_topmost: bool,
+) {
+    use windows::Win32::Foundation::HWND;
+    let Ok(raw) = window.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw.0);
+    let before_scale = get_hwnd_dpi_scale(hwnd);
+    let (work, _) = monitor_work_and_scale_at_point_win(cx, cy)
+        .unwrap_or_else(|| orb_monitor_work_and_scale(app, window));
+    let (virt_left, virt_right) = virtual_screen_x_bounds_win();
+    let b1 = compute_orb_drag_bounds(
+        (cx, cy),
+        (grab_rx, grab_ry),
+        before_scale,
+        (work.top, work.bottom),
+        (virt_left, virt_right),
+    );
+    set_orb_drag_pos_win(hwnd, b1, ensure_topmost);
+    let after_scale = get_hwnd_dpi_scale(hwnd);
+    if (after_scale - before_scale).abs() > 0.001 {
+        let b2 = compute_orb_drag_bounds(
+            (cx, cy),
+            (grab_rx, grab_ry),
+            after_scale,
+            (work.top, work.bottom),
+            (virt_left, virt_right),
+        );
+        set_orb_drag_pos_win(hwnd, b2, false);
+    }
+}
+
+#[cfg(windows)]
+fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen {
+        return;
+    }
+    let Some(w) = app.get_webview_window("orb") else {
+        return;
+    };
+    let (work, scale) = monitor_work_and_scale_at_point_win(release_pt.0, release_pt.1)
+        .unwrap_or_else(|| orb_monitor_work_and_scale(app, &w));
+    let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
+    let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
+
+    let start_rect = w
+        .hwnd()
+        .ok()
+        .and_then(|raw| {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(HWND(raw.0), &mut r) }.ok()?;
+            Some(placement::SavedBounds {
+                x: r.left,
+                y: r.top,
+                width: (r.right - r.left).max(1) as u32,
+                height: (r.bottom - r.top).max(1) as u32,
+            })
+        })
+        .or_else(|| {
+            let pos = w.outer_position().ok()?;
+            let sz = w.outer_size().ok()?;
+            Some(placement::SavedBounds {
+                x: pos.x,
+                y: pos.y,
+                width: sz.width.max(1),
+                height: sz.height.max(1),
+            })
+        })
+        .unwrap_or_else(|| {
+            let state = app.state::<AppState>();
+            let s = lock(&state.settings);
+            compute_orb_rect(work, &s.floating_orb_side, s.floating_orb_y_ratio, phys_w, phys_h)
+        });
+
+    let cx = start_rect.x + (start_rect.width as i32) / 2;
+    let cy = start_rect.y + (start_rect.height as i32) / 2;
+    let new_side = if cx < (work.left + work.right) / 2 {
+        "left".to_string()
+    } else {
+        "right".to_string()
+    };
+    let new_y_ratio = ((cy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
+
+    {
+        let state = app.state::<AppState>();
+        let mut s = lock(&state.settings);
+        s.floating_orb_side = new_side.clone();
+        s.floating_orb_y_ratio = new_y_ratio;
+        save_settings(app, &s);
+    }
+
+    let target_rect = compute_orb_rect(work, &new_side, new_y_ratio, phys_w, phys_h);
+    let dist = (target_rect.x - start_rect.x)
+        .abs()
+        .max((target_rect.y - start_rect.y).abs());
+    if dist <= 24 {
+        placement::apply_webview_bounds_atomic(&w, target_rect);
+        selbar::set_activatable(&w, false);
+        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": new_side }));
+        return;
+    }
+
+    let app_anim = app.clone();
+    tauri::async_runtime::spawn(async move {
+        const TOTAL_STEPS: u32 = 10;
+        for step in 1..=TOTAL_STEPS {
+            tokio::time::sleep(Duration::from_millis(11)).await;
+            if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen
+                || ORB_DRAGGING.load(Ordering::SeqCst)
+            {
+                break;
+            }
+            let rect = interpolate_orb_snap_rect(start_rect, target_rect, step, TOTAL_STEPS);
+            let is_final = step == TOTAL_STEPS;
+            let side_final = new_side.clone();
+            let app_ui = app_anim.clone();
+            let _ = app_anim.run_on_main_thread(move || {
+                if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen
+                    || ORB_DRAGGING.load(Ordering::SeqCst)
+                {
+                    return;
+                }
+                if let Some(win) = app_ui.get_webview_window("orb") {
+                    placement::apply_webview_bounds_atomic(&win, rect);
+                    if is_final {
+                        selbar::set_activatable(&win, false);
+                        let _ = app_ui
+                            .emit_to("orb", "orb-drag-ended", json!({ "side": side_final }));
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn snap_orb_to_edge(app: &AppHandle) {
     let Some(w) = app.get_webview_window("orb") else {
         ORB_DRAGGING.store(false, Ordering::SeqCst);
@@ -3254,12 +3578,13 @@ fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
 
 #[tauri::command]
 async fn orb_set_mode(app: AppHandle, mode: String) {
+    let drag_gen = ORB_DRAG_GEN.load(Ordering::SeqCst);
     if ORB_DRAGGING.load(Ordering::SeqCst) {
         return;
     }
     let app_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if ORB_DRAGGING.load(Ordering::SeqCst) {
+        if ORB_DRAGGING.load(Ordering::SeqCst) || ORB_DRAG_GEN.load(Ordering::SeqCst) != drag_gen {
             return;
         }
         let Some(w) = app_ui.get_webview_window("orb") else {
@@ -3284,46 +3609,118 @@ async fn orb_toggle_main(app: AppHandle) {
 }
 
 #[tauri::command]
-async fn orb_start_drag(app: AppHandle) {
-    if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
-        return;
-    }
+async fn orb_start_drag(app: AppHandle, grab_rx: Option<f64>, grab_ry: Option<f64>) {
     #[cfg(windows)]
     {
-        let app_ui = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(w) = app_ui.get_webview_window("orb") {
-                apply_orb_mode_bounds(&app_ui, &w, "expanded");
-                placement::start_webview_window_drag(&w);
-            } else {
-                ORB_DRAGGING.store(false, Ordering::SeqCst);
-            }
-        });
-        let app_poll = app.clone();
-        tauri::async_runtime::spawn(async move {
-            use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-            tokio::time::sleep(Duration::from_millis(45)).await;
-            for _ in 0..1500 {
-                let held = (unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000) != 0;
-                if !held {
-                    break;
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let rx = clamp_grab_ratio(grab_rx);
+        let ry = clamp_grab_ratio(grab_ry);
+        if !is_primary_mouse_button_down() {
+            ORB_DRAGGING.store(false, Ordering::SeqCst);
+            let side = lock(&app.state::<AppState>().settings)
+                .floating_orb_side
+                .clone();
+            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+            return;
+        }
+        if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let my_gen = ORB_DRAG_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+
+        let app_drag = app.clone();
+        let spawn_res = std::thread::Builder::new()
+            .name("orb-drag".into())
+            .spawn(move || {
+                let latest_cursor: Arc<Mutex<Option<(i32, i32)>>> = Arc::new(Mutex::new(None));
+                let move_scheduled = Arc::new(AtomicBool::new(false));
+                let first_frame_applied = Arc::new(AtomicBool::new(false));
+                let mut last_pt = POINT::default();
+                let mut first_tick = true;
+
+                for _ in 0..7500 {
+                    if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen
+                        || !is_primary_mouse_button_down()
+                    {
+                        break;
+                    }
+                    let mut pt = POINT::default();
+                    if unsafe { GetCursorPos(&mut pt) }.is_ok()
+                        && (first_tick || pt.x != last_pt.x || pt.y != last_pt.y)
+                    {
+                        last_pt = pt;
+                        first_tick = false;
+                        *lock(&latest_cursor) = Some((pt.x, pt.y));
+                        if !move_scheduled.swap(true, Ordering::AcqRel) {
+                            let app_ui = app_drag.clone();
+                            let latest_ui = Arc::clone(&latest_cursor);
+                            let sched_ui = Arc::clone(&move_scheduled);
+                            let first_ui = Arc::clone(&first_frame_applied);
+                            let _ = app_drag.run_on_main_thread(move || {
+                                sched_ui.store(false, Ordering::Release);
+                                if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen
+                                    || !ORB_DRAGGING.load(Ordering::SeqCst)
+                                {
+                                    return;
+                                }
+                                let Some((cx, cy)) = lock(&latest_ui).take() else {
+                                    return;
+                                };
+                                let ensure_topmost = !first_ui.swap(true, Ordering::AcqRel);
+                                if let Some(w) = app_ui.get_webview_window("orb") {
+                                    position_orb_at_cursor_win(
+                                        &app_ui,
+                                        &w,
+                                        cx,
+                                        cy,
+                                        rx,
+                                        ry,
+                                        ensure_topmost,
+                                    );
+                                }
+                            });
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(8));
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            // Let Win32 dequeue WM_LBUTTONUP and exit the modal move loop before snapping.
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            let app_snap = app_poll.clone();
-            let _ = app_poll.run_on_main_thread(move || {
-                snap_orb_to_edge(&app_snap);
+
+                ORB_DRAGGING.store(false, Ordering::SeqCst);
+                if ORB_DRAG_GEN.load(Ordering::SeqCst) == my_gen {
+                    let mut rel_pt = last_pt;
+                    let _ = unsafe { GetCursorPos(&mut rel_pt) };
+                    let app_snap = app_drag.clone();
+                    let _ = app_drag.run_on_main_thread(move || {
+                        finish_orb_drag_win(&app_snap, (rel_pt.x, rel_pt.y), my_gen);
+                    });
+                }
             });
-        });
+
+        if spawn_res.is_err() {
+            ORB_DRAGGING.store(false, Ordering::SeqCst);
+            let side = lock(&app.state::<AppState>().settings)
+                .floating_orb_side
+                .clone();
+            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+        }
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = (grab_rx, grab_ry);
+        if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        ORB_DRAG_GEN.fetch_add(1, Ordering::SeqCst);
         let app_ui = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(w) = app_ui.get_webview_window("orb") {
-                apply_orb_mode_bounds(&app_ui, &w, "expanded");
+                let scale = w.scale_factor().unwrap_or(1.0);
+                let exp_w = (ORB_EXPANDED_W * scale).round() as u32;
+                let cur_w = w.outer_size().map(|s| s.width).unwrap_or(0);
+                if cur_w + 4 < exp_w {
+                    apply_orb_mode_bounds(&app_ui, &w, "expanded");
+                }
                 placement::start_webview_window_drag(&w);
             } else {
                 ORB_DRAGGING.store(false, Ordering::SeqCst);
@@ -3348,6 +3745,11 @@ async fn orb_start_drag(app: AppHandle) {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
+        let _ = (grab_rx, grab_ry);
+        if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        ORB_DRAG_GEN.fetch_add(1, Ordering::SeqCst);
         ORB_DRAGGING.store(false, Ordering::SeqCst);
         let side = lock(&app.state::<AppState>().settings)
             .floating_orb_side
@@ -5190,6 +5592,64 @@ mod tests {
         let left = compute_orb_rect(work, "left", 0.0, 24, 96);
         assert_eq!(left.x, work.left);
         assert!(left.y >= work.top + 24);
+    }
+
+    #[test]
+    fn orb_drag_bounds_locks_cursor_and_clamps_grab_ratio() {
+        assert!((clamp_grab_ratio(None) - 0.5).abs() < 1e-9);
+        assert!((clamp_grab_ratio(Some(f64::NAN)) - 0.5).abs() < 1e-9);
+        assert!((clamp_grab_ratio(Some(-2.0)) - 0.22).abs() < 1e-9);
+        assert!((clamp_grab_ratio(Some(9.0)) - 0.78).abs() < 1e-9);
+
+        let b1 = compute_orb_drag_bounds((1200, 500), (0.5, 0.5), 1.5, (0, 1368), (0, 2560));
+        assert_eq!((b1.width, b1.height), (96, 96));
+        assert_eq!((b1.x, b1.y), (1200 - 48, 500 - 48));
+
+        // 1:1 cursor tracking with custom grab ratio
+        let b2 = compute_orb_drag_bounds((1140, 530), (0.625, 0.375), 1.5, (0, 1368), (0, 2560));
+        assert_eq!((b2.x, b2.y), (1140 - 60, 530 - 36));
+    }
+
+    #[test]
+    fn orb_drag_bounds_handles_mixed_dpi_and_negative_secondary_monitor() {
+        // Primary (150% DPI) -> Secondary left monitor (175% DPI, negative X)
+        let mon1 = compute_orb_drag_bounds((100, 400), (0.5, 0.5), 1.5, (0, 1368), (-2560, 2560));
+        assert_eq!((mon1.width, mon1.height), (96, 96));
+        assert_eq!(mon1.x, 52);
+
+        let mon2 = compute_orb_drag_bounds((-400, 400), (0.5, 0.5), 1.75, (0, 1516), (-2560, 2560));
+        assert_eq!((mon2.width, mon2.height), (112, 112));
+        assert_eq!((mon2.x, mon2.y), (-400 - 56, 400 - 56));
+
+        // Clamps inside virtual screen outer left edge and vertical taskbar work area
+        let clamped =
+            compute_orb_drag_bounds((-2555, 1550), (0.5, 0.5), 1.75, (0, 1516), (-2560, 2560));
+        assert_eq!(clamped.x, -2560);
+        assert_eq!(clamped.y, 1516 - 112);
+    }
+
+    #[test]
+    fn orb_snap_interpolation_eases_monotonically_to_target() {
+        let start = placement::SavedBounds {
+            x: 1200,
+            y: 420,
+            width: 96,
+            height: 96,
+        };
+        let target = placement::SavedBounds {
+            x: 0,
+            y: 420,
+            width: 96,
+            height: 96,
+        };
+        let mut prev_x = start.x;
+        for step in 1..=10 {
+            let cur = interpolate_orb_snap_rect(start, target, step, 10);
+            assert!(cur.x <= prev_x, "step {step} regressed: {} > {prev_x}", cur.x);
+            assert_eq!((cur.width, cur.height), (target.width, target.height));
+            prev_x = cur.x;
+        }
+        assert_eq!(interpolate_orb_snap_rect(start, target, 10, 10), target);
     }
 
     #[test]
