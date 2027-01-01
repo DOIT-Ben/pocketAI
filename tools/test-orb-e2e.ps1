@@ -248,33 +248,64 @@ try {
   [OrbTest]::ClickLeft([Math]::Max($wa.Left + 50, $rMenu.L - 60), $cy)
   Start-Sleep -Milliseconds 350
 
-  # Re-hover orb to ensure expanded, then Test 5: Drag orb to left half -> snaps to left edge
+  # Re-hover orb to ensure expanded, then Test 5: Drag orb to screen center -> stays free-floating
   [void][OrbTest]::SetCursorPos($cx, $cy)
   Start-Sleep -Milliseconds 250
   $rPreDrag = New-Object OrbTest+R
   [void][OrbTest]::GetWindowRect($orb, [ref]$rPreDrag)
   $dragStartX = $rPreDrag.L + [int][Math]::Round(($rPreDrag.Rr - $rPreDrag.L) * 0.5)
   $dragStartY = $rPreDrag.T + [int][Math]::Round(($rPreDrag.B - $rPreDrag.T) * 0.5)
-  $dragEndX = $wa.Left + 260
-  $dragEndY = $wa.Top + [int]($wa.Height * 0.45)
-  $dragStats = [OrbTest]::DragLeftTrace($orb, $dragStartX, $dragStartY, $dragEndX, $dragEndY, $wa.Right)
+  $centerX = $wa.Left + [int]($wa.Width * 0.5)
+  $centerY = $wa.Top + [int]($wa.Height * 0.45)
+  $dragStats = [OrbTest]::DragLeftTrace($orb, $dragStartX, $dragStartY, $centerX, $centerY, $wa.Right)
   if (-not $dragStats.SetCursorOk) { throw "SetCursorPos failed during orb drag test (UIPI / elevated foreground window?)" }
-  "Test 5a (drag trajectory): maxOffsetErr=$($dragStats.MaxOffsetErr)px maxStepAnomaly=$($dragStats.MaxStepAnomaly)px snapBackMidDrag=$($dragStats.SnapBackMidDrag)"
+  "Test 5a (drag to center trajectory): maxOffsetErr=$($dragStats.MaxOffsetErr)px maxStepAnomaly=$($dragStats.MaxStepAnomaly)px snapBackMidDrag=$($dragStats.SnapBackMidDrag)"
   if ($dragStats.SnapBackMidDrag) { throw "Orb snapped back to right edge mid-drag!" }
   if ($dragStats.MaxOffsetErr -gt 45) { throw "Orb detached from cursor during drag (maxOffsetErr=$($dragStats.MaxOffsetErr)px > 45px)" }
+
+  # Park cursor away and wait past dock delay (1900ms): orb must stay free-floating in center & full width
+  [void][OrbTest]::SetCursorPos($wa.Left + 120, $wa.Top + 120)
+  Start-Sleep -Milliseconds 1900
+  $rFloat = New-Object OrbTest+R
+  [void][OrbTest]::GetWindowRect($orb, [ref]$rFloat)
+  $floatW = $rFloat.Rr - $rFloat.L
+  $floatCx = $rFloat.L + [int]($floatW / 2)
+  "Test 5b (free-float center hold): rect=($($rFloat.L),$($rFloat.T),$($rFloat.Rr),$($rFloat.B)) w=$floatW centerX=$floatCx targetX=$centerX"
+  if ([Math]::Abs($floatCx - $centerX) -gt 45) { throw "Free-floating orb did not stay at center (centerX=$floatCx, targetX=$centerX)" }
+  if ($floatW -lt 60) { throw "Free-floating orb unexpectedly shrank to ear-tab (w=$floatW)" }
+
+  # Test 6: Drag orb from center to near left edge -> snaps flush to left edge & docks when idle
+  $floatCy = $rFloat.T + [int](($rFloat.B - $rFloat.T) / 2)
+  $nearLeftX = $wa.Left + 24
+  $nearLeftY = $wa.Top + [int]($wa.Height * 0.50)
+  $dragLeftStats = [OrbTest]::DragLeftTrace($orb, $floatCx, $floatCy, $nearLeftX, $nearLeftY, $wa.Right)
+  if (-not $dragLeftStats.SetCursorOk) { throw "SetCursorPos failed during left-edge drag test" }
+  "Test 6a (drag to left edge trajectory): maxOffsetErr=$($dragLeftStats.MaxOffsetErr)px maxStepAnomaly=$($dragLeftStats.MaxStepAnomaly)px"
+  if ($dragLeftStats.MaxOffsetErr -gt 45) { throw "Orb detached during left-edge drag (maxOffsetErr=$($dragLeftStats.MaxOffsetErr)px > 45px)" }
 
   $snappedLeft = $false
   $rLeft = New-Object OrbTest+R
   for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Milliseconds 100
     [void][OrbTest]::GetWindowRect($orb, [ref]$rLeft)
-    if ($rLeft.L -le ($wa.Left + 10)) {
+    if ($rLeft.L -le ($wa.Left + 6)) {
       $snappedLeft = $true
       break
     }
   }
-  "Test 5 (drag to left half -> snap left edge): snappedLeft=$snappedLeft rect=($($rLeft.L),$($rLeft.T),$($rLeft.Rr),$($rLeft.B)) workLeft=$($wa.Left)"
-  if (-not $snappedLeft) { throw "Orb did not snap to left edge after drag (L=$($rLeft.L), workLeft=$($wa.Left))" }
+  "Test 6b (near left edge -> snap left edge): snappedLeft=$snappedLeft rect=($($rLeft.L),$($rLeft.T),$($rLeft.Rr),$($rLeft.B)) workLeft=$($wa.Left)"
+  if (-not $snappedLeft) { throw "Orb did not snap to left edge after drag near edge (L=$($rLeft.L), workLeft=$($wa.Left))" }
+
+  # Park cursor away and verify idle collapse into slim left ear-tab
+  [void][OrbTest]::SetCursorPos($wa.Left + 500, $wa.Top + 500)
+  Start-Sleep -Milliseconds 1950
+  $rLeftDock = New-Object OrbTest+R
+  [void][OrbTest]::GetWindowRect($orb, [ref]$rLeftDock)
+  $leftDockW = $rLeftDock.Rr - $rLeftDock.L
+  "Test 6c (left edge idle -> slim ear-tab): rect=($($rLeftDock.L),$($rLeftDock.T),$($rLeftDock.Rr),$($rLeftDock.B)) w=$leftDockW"
+  if ($leftDockW -gt 64 -or $rLeftDock.L -gt ($wa.Left + 6)) {
+    throw "Left-docked orb did not collapse cleanly to slim ear-tab (w=$leftDockW, L=$($rLeftDock.L))"
+  }
 
   "ALL FLOATING ORB E2E CHECKS PASSED"
 } finally {

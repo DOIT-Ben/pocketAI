@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 
 type OrbInitPayload = {
   side: string;
+  docked: boolean;
   theme: string;
   main_open: boolean;
   selection_popup_enabled: boolean;
@@ -20,6 +21,7 @@ const mHide = document.getElementById("m-hide") as HTMLButtonElement;
 
 let state: OrbState = "docked";
 let side: "left" | "right" = "right";
+let docked = true;
 let mainOpen = false;
 let selectionPopupEnabled = true;
 let dragging = false;
@@ -85,14 +87,14 @@ function expandOrb() {
 
 function scheduleDock(delayMs = 1350) {
   clearTimers();
-  if (dragging || mouseHeld || state === "menu") return;
+  if (!docked || dragging || mouseHeld || state === "menu") return;
   dockTimer = window.setTimeout(() => {
     dockTimer = null;
-    if (dragging || mouseHeld || state === "menu") return;
+    if (!docked || dragging || mouseHeld || state === "menu") return;
     applyVisualState("docked");
     shrinkTimer = window.setTimeout(() => {
       shrinkTimer = null;
-      if (state === "docked" && !dragging && !mouseHeld) {
+      if (docked && state === "docked" && !dragging && !mouseHeld) {
         void invoke("orb_set_mode", { mode: "docked" });
       }
     }, 170);
@@ -110,7 +112,7 @@ function closeMenu(dockSoon = true) {
   if (state !== "menu") return;
   applyVisualState("expanded");
   void invoke("orb_set_mode", { mode: "expanded" });
-  if (dockSoon) {
+  if (dockSoon && docked) {
     scheduleDock(1200);
   }
 }
@@ -126,7 +128,7 @@ stage.addEventListener("mouseenter", () => {
 });
 
 stage.addEventListener("mouseleave", () => {
-  if (!dragging && !mouseHeld && state === "expanded") {
+  if (docked && !dragging && !mouseHeld && state === "expanded") {
     scheduleDock(1350);
   }
 });
@@ -276,9 +278,12 @@ void listen<boolean>("selection-popup-changed", (ev) => {
   syncMenuLabels();
 });
 
-void listen<{ side?: string }>("orb-drag-ended", (ev) => {
+void listen<{ side?: string; docked?: boolean }>("orb-drag-ended", (ev) => {
   if (ev.payload?.side === "left" || ev.payload?.side === "right") {
     side = ev.payload.side;
+  }
+  if (typeof ev.payload?.docked === "boolean") {
+    docked = ev.payload.docked;
   }
   dragging = false;
   mouseHeld = false;
@@ -287,12 +292,19 @@ void listen<{ side?: string }>("orb-drag-ended", (ev) => {
   dragEndedAt = performance.now();
   releaseActivePointer();
   applyVisualState("expanded");
-  scheduleDock(1500);
+  if (docked) {
+    scheduleDock(1500);
+  } else {
+    clearTimers();
+  }
 });
 
-void listen<{ side?: string } | null>("orb-reset", (ev) => {
+void listen<{ side?: string; docked?: boolean } | null>("orb-reset", (ev) => {
   if (ev.payload?.side === "left" || ev.payload?.side === "right") {
     side = ev.payload.side;
+  }
+  if (typeof ev.payload?.docked === "boolean") {
+    docked = ev.payload.docked;
   }
   clearTimers();
   mouseHeld = false;
@@ -301,15 +313,16 @@ void listen<{ side?: string } | null>("orb-reset", (ev) => {
   dragging = false;
   dragEndedAt = 0;
   releaseActivePointer();
-  applyVisualState("docked");
+  applyVisualState(docked ? "docked" : "expanded");
 });
 
 (async () => {
   const init = await invoke<OrbInitPayload>("orb_ready");
   side = init.side === "left" ? "left" : "right";
+  docked = init.docked !== false;
   mainOpen = Boolean(init.main_open);
   selectionPopupEnabled = init.selection_popup_enabled !== false;
   applyThemeAttr(init.theme || "system");
   syncMenuLabels();
-  applyVisualState("docked");
+  applyVisualState(docked ? "docked" : "expanded");
 })();

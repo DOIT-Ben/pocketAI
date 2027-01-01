@@ -52,6 +52,7 @@ const ORB_EXPANDED_W: f64 = 64.0;
 const ORB_EXPANDED_H: f64 = 64.0;
 const ORB_MENU_W: f64 = 240.0;
 const ORB_MENU_H: f64 = 180.0;
+const ORB_EDGE_SNAP_MARGIN: f64 = 48.0;
 const HIDE_SUSPEND_DELAY_SECS: u64 = 30;
 const SWITCH_SUSPEND_DELAY_SECS: u64 = 15;
 
@@ -436,6 +437,144 @@ fn interpolate_orb_snap_rect(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OrbDropDecision {
+    side: &'static str,
+    docked: bool,
+    x_ratio: Option<f64>,
+    y_ratio: f64,
+    target_rect: placement::SavedBounds,
+}
+
+fn compute_orb_mode_rect(
+    work: placement::WorkArea,
+    side: &str,
+    x_ratio: Option<f64>,
+    y_ratio: f64,
+    mode: &str,
+    scale: f64,
+) -> placement::SavedBounds {
+    let s = if scale.is_finite() && scale > 0.25 {
+        scale
+    } else {
+        1.0
+    };
+    let Some(xr) = x_ratio else {
+        let (lw, lh) = match mode {
+            "expanded" => (ORB_EXPANDED_W, ORB_EXPANDED_H),
+            "menu" => (ORB_MENU_W, ORB_MENU_H),
+            _ => (ORB_DOCKED_W, ORB_DOCKED_H),
+        };
+        let phys_w = (lw * s).round().max(1.0) as u32;
+        let phys_h = (lh * s).round().max(1.0) as u32;
+        return compute_orb_rect(work, side, y_ratio, phys_w, phys_h);
+    };
+
+    let exp_w = (ORB_EXPANDED_W * s).round().max(1.0) as u32;
+    let exp_h = (ORB_EXPANDED_H * s).round().max(1.0) as u32;
+    let exp_cx = work.left + ((work.width() as f64) * xr.clamp(0.02, 0.98)).round() as i32;
+    let exp_cy = work.top + ((work.height() as f64) * y_ratio.clamp(0.06, 0.94)).round() as i32;
+    let exp_rect = placement::fit_rect(
+        placement::SavedBounds {
+            x: exp_cx - (exp_w as i32) / 2,
+            y: exp_cy - (exp_h as i32) / 2,
+            width: exp_w,
+            height: exp_h,
+        },
+        work,
+    );
+    if mode != "menu" {
+        return exp_rect;
+    }
+
+    let menu_w = (ORB_MENU_W * s).round().max(1.0) as u32;
+    let menu_h = (ORB_MENU_H * s).round().max(1.0) as u32;
+    let raw_x = if side == "left" {
+        exp_rect.x
+    } else {
+        exp_rect.x + exp_rect.width as i32 - menu_w as i32
+    };
+    let raw_y = exp_rect.y + (exp_rect.height as i32) / 2 - (menu_h as i32) / 2;
+    placement::fit_rect(
+        placement::SavedBounds {
+            x: raw_x,
+            y: raw_y,
+            width: menu_w,
+            height: menu_h,
+        },
+        work,
+    )
+}
+
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn decide_orb_drop(
+    work: placement::WorkArea,
+    current_rect: placement::SavedBounds,
+    scale: f64,
+) -> OrbDropDecision {
+    let s = if scale.is_finite() && scale > 0.25 {
+        scale
+    } else {
+        1.0
+    };
+    let phys_w = (ORB_EXPANDED_W * s).round().max(1.0) as u32;
+    let phys_h = (ORB_EXPANDED_H * s).round().max(1.0) as u32;
+    let snap_margin = (ORB_EDGE_SNAP_MARGIN * s).round() as i32;
+    let orb_left = current_rect.x;
+    let orb_right = current_rect.x + current_rect.width as i32;
+    let dist_left = orb_left - work.left;
+    let dist_right = work.right - orb_right;
+    let cy = current_rect.y + (current_rect.height as i32) / 2;
+    let y_ratio = ((cy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
+
+    if dist_left <= snap_margin && dist_left <= dist_right {
+        let target_rect = compute_orb_rect(work, "left", y_ratio, phys_w, phys_h);
+        return OrbDropDecision {
+            side: "left",
+            docked: true,
+            x_ratio: None,
+            y_ratio,
+            target_rect,
+        };
+    }
+    if dist_right <= snap_margin {
+        let target_rect = compute_orb_rect(work, "right", y_ratio, phys_w, phys_h);
+        return OrbDropDecision {
+            side: "right",
+            docked: true,
+            x_ratio: None,
+            y_ratio,
+            target_rect,
+        };
+    }
+
+    let target_rect = placement::fit_rect(
+        placement::SavedBounds {
+            x: current_rect.x,
+            y: current_rect.y,
+            width: phys_w,
+            height: phys_h,
+        },
+        work,
+    );
+    let tcx = target_rect.x + (target_rect.width as i32) / 2;
+    let tcy = target_rect.y + (target_rect.height as i32) / 2;
+    let side = if tcx < (work.left + work.right) / 2 {
+        "left"
+    } else {
+        "right"
+    };
+    let x_ratio = ((tcx - work.left) as f64 / work.width().max(1) as f64).clamp(0.02, 0.98);
+    let clamped_y_ratio = ((tcy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
+    OrbDropDecision {
+        side,
+        docked: false,
+        x_ratio: Some(x_ratio),
+        y_ratio: clamped_y_ratio,
+        target_rect,
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Settings {
@@ -455,6 +594,8 @@ struct Settings {
     floating_orb_enabled: bool,    // true: show edge-docking desktop floating orb
     #[serde(default = "default_orb_side")]
     floating_orb_side: String,     // left | right
+    #[serde(default)]
+    floating_orb_x_ratio: Option<f64>, // None = edge-docked; Some(0.02..=0.98) = free-floating
     #[serde(default = "default_orb_y_ratio")]
     floating_orb_y_ratio: f64,     // 0.06..=0.94 vertical ratio on docked monitor
     #[serde(default = "default_true")]
@@ -490,6 +631,7 @@ impl Default for Settings {
             suspend_in_background: true,
             floating_orb_enabled: true,
             floating_orb_side: default_orb_side(),
+            floating_orb_x_ratio: None,
             floating_orb_y_ratio: default_orb_y_ratio(),
             selection_popup_enabled: true,
             selection_popup_mode: "auto".into(),
@@ -569,6 +711,7 @@ struct QuickbarState {
 #[derive(Serialize, Clone)]
 struct OrbInitPayload {
     side: String,
+    docked: bool,
     theme: String,
     main_open: bool,
     selection_popup_enabled: bool,
@@ -623,6 +766,10 @@ fn load_settings_from_path(path: &Path) -> Settings {
     if s.floating_orb_side != "left" {
         s.floating_orb_side = "right".into();
     }
+    s.floating_orb_x_ratio = s
+        .floating_orb_x_ratio
+        .filter(|x| x.is_finite())
+        .map(|x| x.clamp(0.02, 0.98));
     if !s.floating_orb_y_ratio.is_finite() {
         s.floating_orb_y_ratio = default_orb_y_ratio();
     } else {
@@ -2665,20 +2812,17 @@ fn orb_monitor_work_and_scale(
 }
 
 fn apply_orb_mode_bounds(app: &AppHandle, window: &tauri::WebviewWindow, mode: &str) {
-    let (side, y_ratio) = {
+    let (side, x_ratio, y_ratio) = {
         let state = app.state::<AppState>();
         let s = lock(&state.settings);
-        (s.floating_orb_side.clone(), s.floating_orb_y_ratio)
-    };
-    let (lw, lh) = match mode {
-        "expanded" => (ORB_EXPANDED_W, ORB_EXPANDED_H),
-        "menu" => (ORB_MENU_W, ORB_MENU_H),
-        _ => (ORB_DOCKED_W, ORB_DOCKED_H),
+        (
+            s.floating_orb_side.clone(),
+            s.floating_orb_x_ratio,
+            s.floating_orb_y_ratio,
+        )
     };
     let (work, scale) = orb_monitor_work_and_scale(app, window);
-    let phys_w = (lw * scale).round().max(1.0) as u32;
-    let phys_h = (lh * scale).round().max(1.0) as u32;
-    let rect = compute_orb_rect(work, &side, y_ratio, phys_w, phys_h);
+    let rect = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
     placement::apply_webview_bounds_atomic(window, rect);
 }
 
@@ -2715,14 +2859,16 @@ async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewWindow, Stri
     w.on_window_event(move |ev| {
         if let WindowEvent::CloseRequested { api, .. } = ev {
             api.prevent_close();
-            let side = lock(&app_close.state::<AppState>().settings)
-                .floating_orb_side
-                .clone();
+            let (side, docked) = {
+                let state = app_close.state::<AppState>();
+                let s = lock(&state.settings);
+                (s.floating_orb_side.clone(), s.floating_orb_x_ratio.is_none())
+            };
             if let Some(win) = app_close.get_webview_window("orb") {
                 selbar::set_activatable(&win, false);
-                apply_orb_mode_bounds(&app_close, &win, "docked");
+                apply_orb_mode_bounds(&app_close, &win, if docked { "docked" } else { "expanded" });
             }
-            let _ = app_close.emit_to("orb", "orb-reset", json!({ "side": side }));
+            let _ = app_close.emit_to("orb", "orb-reset", json!({ "side": side, "docked": docked }));
         }
     });
     Ok(w)
@@ -2734,18 +2880,22 @@ async fn show_floating_orb(app: AppHandle) {
     };
     let app_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let (enabled, side) = {
+        let (enabled, side, docked) = {
             let state = app_ui.state::<AppState>();
             let s = lock(&state.settings);
-            (s.floating_orb_enabled, s.floating_orb_side.clone())
+            (
+                s.floating_orb_enabled,
+                s.floating_orb_side.clone(),
+                s.floating_orb_x_ratio.is_none(),
+            )
         };
         if !enabled {
             return;
         }
-        apply_orb_mode_bounds(&app_ui, &w, "docked");
+        apply_orb_mode_bounds(&app_ui, &w, if docked { "docked" } else { "expanded" });
         selbar::show_no_activate(&w);
         selbar::sync_orb_state(webview_window_hwnd(&w), true);
-        let _ = app_ui.emit_to("orb", "orb-reset", json!({ "side": side }));
+        let _ = app_ui.emit_to("orb", "orb-reset", json!({ "side": side, "docked": docked }));
         let _ = app_ui.emit_to("orb", "orb-main-state", main_is_open(&app_ui));
     });
 }
@@ -2955,31 +3105,31 @@ fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
             compute_orb_rect(work, &s.floating_orb_side, s.floating_orb_y_ratio, phys_w, phys_h)
         });
 
-    let cx = start_rect.x + (start_rect.width as i32) / 2;
-    let cy = start_rect.y + (start_rect.height as i32) / 2;
-    let new_side = if cx < (work.left + work.right) / 2 {
-        "left".to_string()
-    } else {
-        "right".to_string()
-    };
-    let new_y_ratio = ((cy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
+    let decision = decide_orb_drop(work, start_rect, scale);
+    let new_side = decision.side.to_string();
+    let docked = decision.docked;
 
     {
         let state = app.state::<AppState>();
         let mut s = lock(&state.settings);
         s.floating_orb_side = new_side.clone();
-        s.floating_orb_y_ratio = new_y_ratio;
+        s.floating_orb_x_ratio = decision.x_ratio;
+        s.floating_orb_y_ratio = decision.y_ratio;
         save_settings(app, &s);
     }
 
-    let target_rect = compute_orb_rect(work, &new_side, new_y_ratio, phys_w, phys_h);
+    let target_rect = decision.target_rect;
     let dist = (target_rect.x - start_rect.x)
         .abs()
         .max((target_rect.y - start_rect.y).abs());
-    if dist <= 24 {
+    if !docked || dist <= 24 {
         placement::apply_webview_bounds_atomic(&w, target_rect);
         selbar::set_activatable(&w, false);
-        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": new_side }));
+        let _ = app.emit_to(
+            "orb",
+            "orb-drag-ended",
+            json!({ "side": new_side, "docked": docked }),
+        );
         return;
     }
 
@@ -3007,8 +3157,11 @@ fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
                     placement::apply_webview_bounds_atomic(&win, rect);
                     if is_final {
                         selbar::set_activatable(&win, false);
-                        let _ = app_ui
-                            .emit_to("orb", "orb-drag-ended", json!({ "side": side_final }));
+                        let _ = app_ui.emit_to(
+                            "orb",
+                            "orb-drag-ended",
+                            json!({ "side": side_final, "docked": true }),
+                        );
                     }
                 }
             });
@@ -3023,36 +3176,47 @@ fn snap_orb_to_edge(app: &AppHandle) {
         return;
     };
     let (work, scale) = orb_monitor_work_and_scale(app, &w);
-    let (new_side, new_y_ratio) = if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.outer_size()) {
-        let cx = pos.x + (sz.width as i32) / 2;
-        let cy = pos.y + (sz.height as i32) / 2;
-        let side = if cx < (work.left + work.right) / 2 {
-            "left"
-        } else {
-            "right"
-        };
-        let ratio = ((cy - work.top) as f64 / work.height().max(1) as f64).clamp(0.06, 0.94);
-        (side.to_string(), ratio)
+    let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
+    let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
+    let current_rect = if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.outer_size()) {
+        placement::SavedBounds {
+            x: pos.x,
+            y: pos.y,
+            width: sz.width.max(1),
+            height: sz.height.max(1),
+        }
     } else {
         let state = app.state::<AppState>();
         let s = lock(&state.settings);
-        (s.floating_orb_side.clone(), s.floating_orb_y_ratio)
+        compute_orb_mode_rect(
+            work,
+            &s.floating_orb_side,
+            s.floating_orb_x_ratio,
+            s.floating_orb_y_ratio,
+            "expanded",
+            scale,
+        )
     };
+    let _ = (phys_w, phys_h);
+    let decision = decide_orb_drop(work, current_rect, scale);
+    let new_side = decision.side.to_string();
     {
         let state = app.state::<AppState>();
         let mut s = lock(&state.settings);
         s.floating_orb_side = new_side.clone();
-        s.floating_orb_y_ratio = new_y_ratio;
+        s.floating_orb_x_ratio = decision.x_ratio;
+        s.floating_orb_y_ratio = decision.y_ratio;
         save_settings(app, &s);
     }
 
-    let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
-    let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
-    let rect = compute_orb_rect(work, &new_side, new_y_ratio, phys_w, phys_h);
-    placement::apply_webview_bounds_atomic(&w, rect);
+    placement::apply_webview_bounds_atomic(&w, decision.target_rect);
     selbar::set_activatable(&w, false);
     ORB_DRAGGING.store(false, Ordering::SeqCst);
-    let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": new_side }));
+    let _ = app.emit_to(
+        "orb",
+        "orb-drag-ended",
+        json!({ "side": new_side, "docked": decision.docked }),
+    );
 }
 
 fn sync_floating_orb_runtime(app: &AppHandle, enabled: bool) {
@@ -3570,6 +3734,7 @@ fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
     let s = lock(&state.settings);
     OrbInitPayload {
         side: s.floating_orb_side.clone(),
+        docked: s.floating_orb_x_ratio.is_none(),
         theme: s.theme.clone(),
         main_open: main_is_open(&app),
         selection_popup_enabled: s.selection_popup_enabled,
@@ -3619,10 +3784,12 @@ async fn orb_start_drag(app: AppHandle, grab_rx: Option<f64>, grab_ry: Option<f6
         let ry = clamp_grab_ratio(grab_ry);
         if !is_primary_mouse_button_down() {
             ORB_DRAGGING.store(false, Ordering::SeqCst);
-            let side = lock(&app.state::<AppState>().settings)
-                .floating_orb_side
-                .clone();
-            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+            let (side, docked) = {
+                let state = app.state::<AppState>();
+                let s = lock(&state.settings);
+                (s.floating_orb_side.clone(), s.floating_orb_x_ratio.is_none())
+            };
+            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side, "docked": docked }));
             return;
         }
         if ORB_DRAGGING.swap(true, Ordering::SeqCst) {
@@ -3699,10 +3866,12 @@ async fn orb_start_drag(app: AppHandle, grab_rx: Option<f64>, grab_ry: Option<f6
 
         if spawn_res.is_err() {
             ORB_DRAGGING.store(false, Ordering::SeqCst);
-            let side = lock(&app.state::<AppState>().settings)
-                .floating_orb_side
-                .clone();
-            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+            let (side, docked) = {
+                let state = app.state::<AppState>();
+                let s = lock(&state.settings);
+                (s.floating_orb_side.clone(), s.floating_orb_x_ratio.is_none())
+            };
+            let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side, "docked": docked }));
         }
     }
     #[cfg(target_os = "macos")]
@@ -3751,10 +3920,12 @@ async fn orb_start_drag(app: AppHandle, grab_rx: Option<f64>, grab_ry: Option<f6
         }
         ORB_DRAG_GEN.fetch_add(1, Ordering::SeqCst);
         ORB_DRAGGING.store(false, Ordering::SeqCst);
-        let side = lock(&app.state::<AppState>().settings)
-            .floating_orb_side
-            .clone();
-        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side }));
+        let (side, docked) = {
+            let state = app.state::<AppState>();
+            let s = lock(&state.settings);
+            (s.floating_orb_side.clone(), s.floating_orb_x_ratio.is_none())
+        };
+        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": side, "docked": docked }));
     }
 }
 
@@ -5650,6 +5821,124 @@ mod tests {
             prev_x = cur.x;
         }
         assert_eq!(interpolate_orb_snap_rect(start, target, 10, 10), target);
+    }
+
+    #[test]
+    fn orb_drop_decision_stays_floating_in_middle_and_docks_near_edges() {
+        let primary = placement::WorkArea {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1368,
+        };
+        // Middle of primary monitor @ 150% DPI (snap margin = 72px) -> stays floating
+        let mid = decide_orb_drop(
+            primary,
+            placement::SavedBounds {
+                x: 1200,
+                y: 500,
+                width: 96,
+                height: 96,
+            },
+            1.5,
+        );
+        assert!(!mid.docked);
+        assert!(mid.x_ratio.is_some());
+        assert_eq!(mid.target_rect.x, 1200);
+        assert_eq!(mid.target_rect.y, 500);
+        assert_eq!(mid.side, "left"); // center 1248 < 1280
+
+        // Near left edge (dist_left = 40 <= 72) -> snaps & docks left
+        let near_l = decide_orb_drop(
+            primary,
+            placement::SavedBounds {
+                x: 40,
+                y: 500,
+                width: 96,
+                height: 96,
+            },
+            1.5,
+        );
+        assert!(near_l.docked);
+        assert_eq!(near_l.side, "left");
+        assert!(near_l.x_ratio.is_none());
+        assert_eq!(near_l.target_rect.x, 0);
+
+        // Near right edge (dist_right = 44 <= 72) -> snaps & docks right
+        let near_r = decide_orb_drop(
+            primary,
+            placement::SavedBounds {
+                x: 2420,
+                y: 500,
+                width: 96,
+                height: 96,
+            },
+            1.5,
+        );
+        assert!(near_r.docked);
+        assert_eq!(near_r.side, "right");
+        assert!(near_r.x_ratio.is_none());
+        assert_eq!(near_r.target_rect.x + near_r.target_rect.width as i32, 2560);
+
+        // Secondary monitor with negative X @ 175% DPI (snap margin = 84px)
+        let secondary = placement::WorkArea {
+            left: -2560,
+            top: 0,
+            right: 0,
+            bottom: 1516,
+        };
+        let sec_mid = decide_orb_drop(
+            secondary,
+            placement::SavedBounds {
+                x: -1300,
+                y: 600,
+                width: 112,
+                height: 112,
+            },
+            1.75,
+        );
+        assert!(!sec_mid.docked);
+        assert!(sec_mid.x_ratio.is_some());
+        assert_eq!(sec_mid.target_rect.x, -1300);
+
+        let sec_right = decide_orb_drop(
+            secondary,
+            placement::SavedBounds {
+                x: -150,
+                y: 600,
+                width: 112,
+                height: 112,
+            },
+            1.75,
+        );
+        assert!(sec_right.docked);
+        assert_eq!(sec_right.side, "right");
+        assert_eq!(sec_right.target_rect.x + sec_right.target_rect.width as i32, 0);
+    }
+
+    #[test]
+    fn orb_mode_rect_keeps_handle_anchored_for_floating_menu() {
+        let work = placement::WorkArea {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1368,
+        };
+        // Right half free-floating: right edge of menu matches right edge of expanded orb
+        let exp_r = compute_orb_mode_rect(work, "right", Some(0.65), 0.5, "expanded", 1.5);
+        let menu_r = compute_orb_mode_rect(work, "right", Some(0.65), 0.5, "menu", 1.5);
+        assert_eq!(
+            exp_r.x + exp_r.width as i32,
+            menu_r.x + menu_r.width as i32
+        );
+        // Requesting "docked" while free-floating stays expanded (never shrinks to 24px ear-tab)
+        let dock_ignored = compute_orb_mode_rect(work, "right", Some(0.65), 0.5, "docked", 1.5);
+        assert_eq!(dock_ignored, exp_r);
+
+        // Left half free-floating: left edge of menu matches left edge of expanded orb
+        let exp_l = compute_orb_mode_rect(work, "left", Some(0.35), 0.5, "expanded", 1.5);
+        let menu_l = compute_orb_mode_rect(work, "left", Some(0.35), 0.5, "menu", 1.5);
+        assert_eq!(exp_l.x, menu_l.x);
     }
 
     #[test]
