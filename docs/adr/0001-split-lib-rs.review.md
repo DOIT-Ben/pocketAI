@@ -40,3 +40,11 @@
 - **核验摘要**：第 1 轮 3 项必修项与可选建议全部闭合，第 1 轮快照与 R1→R2 差异核对吻合，无新增必修项。
 - **非阻断实施提醒**：事件数比对保持同一扫描口径（`lib.rs` 内 20 个或 `src-tauri/src/` 全仓 21 个，前后对称差集为 0）；纯本地窗口截图对比在隔离配置设置 `auto_check_updates: false`（已配置）。
 - **实施门禁核对值**：`ADR=docs/adr/0001-split-lib-rs.md@sha256:c243c3510bd972a02b802ccb754be23b225a25ed3c10a22933334db7d23c832a`（用户 `/goal` 明确授权直接实施，满足门禁进入实施阶段）。
+
+---
+
+## 实施期模块名机械同步记录
+
+- **原因**：在 `lib.rs` 根模块声明 `mod windows;` 会遮蔽 `Cargo.toml` 外部 Win32 crate `windows`（导致 `use windows::Win32::...` 解析失败），故按任务目标表备选名采用 `companion_windows.rs`（原设计边界与约束零变化）。
+- **同步前指纹（第 2 轮 PASS）**：`ADR=docs/adr/0001-split-lib-rs.md@sha256:c243c3510bd972a02b802ccb754be23b225a25ed3c10a22933334db7d23c832a`
+- **同步后指纹**：`ADR=docs/adr/0001-split-lib-rs.md@sha256:8422413b8fa329d4fc9536ad1060857675901f666def17f36d8926d3b2875539`

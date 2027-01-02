@@ -41,8 +41,8 @@
 对照任务原目标结构表，实测 `a920ea0` 的 `lib.rs` 现有分段存在 3 处超过 800 行 / 500 行限制，按职责边界做最小微调：
 
 1. **原 `layout` 段（L974–L1800，827 行 > 800）**：拆为 `layout.rs`（窗口布局几何、挂起调度、`BoundsSave` 与 `WindowTasks` 队列，~530 行）+ `client_views.rs`（`site-*` / `sidecar-*` 子 WebView 懒创建、切换与恢复，~405 行）。
-2. **原 `Local Bridge Handlers` 段（L2223–L3649，1,427 行 > 800）**：历史提交在桥接处理器后连续追加了划词浮窗 `quickbar`、桌面悬浮球 `orb`（含 125Hz Win32 拖拽与跨屏记忆）以及设置/反馈伴生窗状态机。按职责拆为 `bridge_handlers.rs`（~445 行）+ `overlays.rs`（~755–780 行；若实写接近 800 行则按职责自然再分为 `quickbar.rs` ~200 行 + `orb.rs` ~550 行）+ `windows.rs`（~515 行，含 `show_main`/`hide_main`/`toggle_main`、`build_main_window` 与 `SETTINGS_*`/`open_feedback`）。
-3. **原 `run` + 内联 `mod tests`（L5366–L6237，872 行 > 500）**：抽离 `tray.rs`（~115 行）与 `windows::build_main_window`（~134 行），并将底部 328 行 `#[cfg(test)] mod tests` 参照既有 `#[cfg(test)] mod perf_tests;` 原样外置为 `src-tauri/src/tests.rs`，使 `lib.rs` 稳定落在 **~425–445 行（< 500 行）**。
+2. **原 `Local Bridge Handlers` 段（L2223–L3649，1,427 行 > 800）**：历史提交在桥接处理器后连续追加了划词浮窗 `quickbar`、桌面悬浮球 `orb`（含 125Hz Win32 拖拽与跨屏记忆）以及设置/反馈伴生窗状态机。按职责拆为 `bridge_handlers.rs`（~445 行）+ `overlays.rs`（~755–780 行；若实写接近 800 行则按职责自然再分为 `quickbar.rs` ~200 行 + `orb.rs` ~550 行）+ `companion_windows.rs`（~515 行，含 `show_main`/`hide_main`/`toggle_main`、`build_main_window` 与 `SETTINGS_*`/`open_feedback`；采用 `companion_windows.rs` 而非 `windows.rs` 以避免遮蔽外部 Win32 crate `windows`）。
+3. **原 `run` + 内联 `mod tests`（L5366–L6237，872 行 > 500）**：抽离 `tray.rs`（~115 行）与 `companion_windows::build_main_window`（~134 行），并将底部 328 行 `#[cfg(test)] mod tests` 参照既有 `#[cfg(test)] mod perf_tests;` 原样外置为 `src-tauri/src/tests.rs`，使 `lib.rs` 稳定落在 **~425–445 行（< 500 行）**。
 
 ### 2.3 目标模块布局与全局状态归属
 
@@ -57,7 +57,7 @@
 | `tray.rs` | `setup_tray`：系统托盘菜单构造与左键/菜单事件分发 | 无 | ~115 | ≤ 800 |
 | `bridge_handlers.rs` | `handle_bridge_ask`、`open_predict_window_inner`、`run_web_query`、`dispatch_bridge_uri`、`TauriBridgeHandler` | 无 | ~445 | ≤ 800 |
 | `overlays.rs` | `quickbar` 与 `orb` 窗口创建/定位/显隐、125Hz Win32 拖拽贴边、多屏回落、`SelectionPopupState`、`sync_selection_popup_runtime(_inner)`、`sync_floating_orb_runtime`（若接近 800 行可按职责拆为 `quickbar.rs` + `orb.rs`） | `QUICKBAR_PROGRAMMATIC_MOVE`、`ORB_DRAGGING`、`ORB_DRAG_GEN`（3 个） | ~760 | ≤ 800 |
-| `windows.rs` | `show_main(_now)`、`main_is_open`、`dismiss_companion_windows`、`is_any_app_window_foreground`、`hide_main`、`toggle_main`、`build_main_window`、设置窗预热/驻留/揭示状态机与 `open_feedback` | `SETTINGS_PAINTED`、`SETTINGS_READY`、`SETTINGS_WANT_SHOW`、`SETTINGS_REVEALED`、`SETTINGS_PENDING_SECTION`（5 个） | ~515 | ≤ 800 |
+| `companion_windows.rs` | `show_main(_now)`、`main_is_open`、`dismiss_companion_windows`、`is_any_app_window_foreground`、`hide_main`、`toggle_main`、`build_main_window`、设置窗预热/驻留/揭示状态机与 `open_feedback` | `SETTINGS_PAINTED`、`SETTINGS_READY`、`SETTINGS_WANT_SHOW`、`SETTINGS_REVEALED`、`SETTINGS_PENDING_SECTION`（5 个） | ~515 | ≤ 800 |
 | `commands/mod.rs` | 子模块声明：`actions`、`client`、`misc`、`overlays`、`settings`、`update`、`window` | 无 | ~10 | ≤ 800 |
 | `commands/settings.rs` | 设置、主题、缩放、不透明度、排除应用、自启、热键与 `settings_painted`/`settings_ready`/`prewarm_settings`/`reset_all_settings`（26 个命令） | 无 | ~585 | ≤ 800 |
 | `commands/overlays.rs` | `reset_floating_orb_position`、`orb_*` 与 `quickbar_*` 全部命令（19 个命令） | 无 | ~520 | ≤ 800 |
@@ -72,7 +72,7 @@
 ### 2.4 备选方案、取舍与 `perf_tests.rs` 零改动兼容契约
 
 - **备选方案**：完全按 10 文件粗拆（不拆出 `client_views.rs`、`overlays.rs`、`commands/overlays.rs`、`tests.rs`）。
-  - **否决理由**：`layout.rs`（> 830 行）、`windows.rs`/`bridge_handlers.rs`（> 1,100 行）与 `lib.rs`（> 500 行）均违反“单文件 ≤ 800 行、`lib.rs` < 500 行”硬指标。
+  - **否决理由**：`layout.rs`（> 830 行）、`companion_windows.rs`/`bridge_handlers.rs`（> 1,100 行）与 `lib.rs`（> 500 行）均违反“单文件 ≤ 800 行、`lib.rs` < 500 行”硬指标。
 - **采用方案**：以上 19 个新文件 + `lib.rs`，保持清晰职责边界与零逻辑改动。
 - **`perf_tests.rs` 与 `tests.rs` 零改动兼容契约**：
   - `src-tauri/src/perf_tests.rs` 通过 `use super::*;` 直接访问 `SettingsWriter` 的字段 `writer.io`、`writer.pending`，以及 `BoundsSave::{schedule, poll}`、`Settings`、`load_settings_from_path`、`save_settings_to_path`、`lock`、`#[cfg(windows)] site_corner_clip_script` 和标准/三方项（`fs`、`PathBuf`、`Duration`、`Arc`、`Mutex`、`json`、`Shortcut`）。
@@ -91,7 +91,7 @@
    - **Windows 异步建窗（不得在事件循环线程创建）**：原样保留 `open_settings`、`prewarm_settings`、`open_feedback` 中的 `tauri::async_runtime::spawn`，并同时核对 `open_predict_window_inner`、`ensure_quickbar_window`、`ensure_orb_window` 均维持异步建窗语义。
    - **WebView2 `WebMessageReceived` 重入死锁修复**：原样保留 `layout::post_window_task` 经 Tokio 异步跳回 `run_on_main_thread`（绝不栈内同步 `drain_window_tasks`）。
    - **单实例插件顺位**：`tauri_plugin_single_instance::init` 保持 `tauri::Builder::default()` 第一个 `.plugin(...)`。
-   - **挂起/恢复与生成代号守卫**：原样保留 `memory.rs` 中 `TrySuspend` 前先 `SetIsVisible(false)`、`Resume` 后再 `SetIsVisible(true)`，并核对跨模块调用链（`layout.rs`、`client_views.rs`、`windows.rs::show_main_now`、`bridge_handlers.rs::run_web_query`、`commands/settings.rs::set_suspend_in_background`）对 `VISIBILITY_GEN` 与 `memory::resume` / `try_suspend` 的读写完全等价。
+   - **挂起/恢复与生成代号守卫**：原样保留 `memory.rs` 中 `TrySuspend` 前先 `SetIsVisible(false)`、`Resume` 后再 `SetIsVisible(true)`，并核对跨模块调用链（`layout.rs`、`client_views.rs`、`companion_windows.rs::show_main_now`、`bridge_handlers.rs::run_web_query`、`commands/settings.rs::set_suspend_in_background`）对 `VISIBILITY_GEN` 与 `memory::resume` / `try_suspend` 的读写完全等价。
    - **跨平台条件编译与 lint 护栏**：原样保留全部 `#[cfg(windows)]`、`#[cfg(target_os = "windows")]`、`#[cfg(target_os = "macos")]`、`#[cfg(not(windows))]`、`#[cfg(not(target_os = "macos"))]`、`#[cfg(all(not(target_os = "macos"), not(windows)))]`、`#[cfg(not(any(windows, target_os = "macos")))]` 分支，以及既有 7 处跨平台 `#[cfg_attr(..., allow(dead_code))]` / `#[cfg_attr(not(windows), allow(unused_mut))]` 属性；`inject_scripts` 模块在 `lib.rs` 声明为 `#[cfg(windows)] mod inject_scripts;`，避免非 Windows 目标产生未使用模块/导入告警。
 
 ---
@@ -116,7 +116,7 @@
 ### 4.2 分步实施与交叉审查流程
 
 1. **拆分前基线**：导出 87 命令 / 21 事件 / 14 `static` 基线清单；通过 `clippy -D warnings`、`cargo test`（58/58）、隔离构建与 8 张基线截图。
-2. **12 步逐模块提交 + README 更新**：按 `inject_scripts` → `settings_store` → `hotkeys` → `layout` → `client_views` → `actionbar` → `tray` → `bridge_handlers` → `overlays` → `windows` → `commands/*` → `tests.rs` 顺序每次只拆一块，每步跑通 `cargo clippy --all-targets -- -D warnings` 与 `cargo test` 后单独 `commit`（格式 `refactor(split): move <区段> into <文件>`）；最后更新 `README.md` 后端模块地图并提交。
+2. **12 步逐模块提交 + README 更新**：按 `inject_scripts` → `settings_store` → `hotkeys` → `layout` → `client_views` → `actionbar` → `tray` → `bridge_handlers` → `overlays` → `companion_windows` → `commands/*` → `tests.rs` 顺序每次只拆一块，每步跑通 `cargo clippy --all-targets -- -D warnings` 与 `cargo test` 后单独 `commit`（格式 `refactor(split): move <区段> into <文件>`）；最后更新 `README.md` 后端模块地图并提交。
 3. **收尾验证与独立交叉审查**：
    - 执行 4.1 全部回归与标准 `pnpm tauri build --no-bundle`；
    - 自动比对拆分前后命令（87）、事件（21）、`static`（14）三项集合对称差集为 0，核查全部文件 ≤ 800 行且 `lib.rs` < 500 行；
