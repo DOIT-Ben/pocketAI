@@ -5,7 +5,7 @@ import { segmented } from "./seg";
 import { initWinFrame } from "./winframe";
 
 initMacWindowDrag();
-initWinFrame({ resizable: true, useDomFocus: true });
+initWinFrame({ resizable: true, useDomFocus: true, reveal: true });
 
 type FeedbackMeta = {
   theme: string;

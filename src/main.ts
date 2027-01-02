@@ -229,6 +229,20 @@ void listen<UpdateCheckPayload>("update-available", (ev) => applyUpdateBadge(ev.
 document.getElementById("reload")!.addEventListener("click", () => {
   void invoke("reload_client");
 });
+// Build the settings window hidden while the pointer dwells on the gear, so the click feels instant.
+let prewarmTimer: number | undefined;
+let lastPrewarm = 0;
+settingsBtn.addEventListener("pointerenter", () => {
+  window.clearTimeout(prewarmTimer);
+  prewarmTimer = window.setTimeout(() => {
+    const now = Date.now();
+    if (now - lastPrewarm < 6000) return;
+    lastPrewarm = now;
+    void invoke("prewarm_settings");
+  }, 120);
+});
+settingsBtn.addEventListener("pointerleave", () => window.clearTimeout(prewarmTimer));
+
 settingsBtn.addEventListener("click", () => {
   if (updateAvailableVersion) {
     void invoke("show_settings_section", { section: "about" });

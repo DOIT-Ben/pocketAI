@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check:tokens": "node tools/check-theme-tokens.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

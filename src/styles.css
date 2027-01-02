@@ -35,6 +35,8 @@
   background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
+/* One hairline between the two stacked bars, not two */
+.win-shell:has(.actionbar.open) .bar { border-bottom-color: transparent; }
 .bar .icon { width: 26px; height: 26px; }
 .bar .icon svg { width: 15px; height: 15px; }
 .left, .ctl { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -51,7 +53,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--switch-on);
+  background: var(--brand);
   box-shadow: 0 0 0 1.5px var(--bg);
 }
 
@@ -65,6 +67,8 @@
   border-bottom: 1px solid var(--line);
 }
 .actionbar.open { display: flex; }
+/* The native site view below is repositioned instantly, so only the bar content eases in (height stays fixed). */
+.actionbar.open > * { animation: reveal-in 200ms var(--ease) both; }
 .chips {
   display: flex;
   align-items: center;
@@ -83,48 +87,46 @@
   flex-shrink: 1;
 }
 .action-status {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--fg-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 155px;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .action-status.err { color: var(--danger); }
 .action-btn {
   height: 24px;
   padding: 0 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--fg);
   background: var(--selected-bg);
   white-space: nowrap;
   flex-shrink: 0;
+  transition: background var(--fast), transform var(--fast) var(--ease);
 }
-.action-btn.muted {
-  color: var(--fg-dim);
-  background: transparent;
-  border: 1px solid var(--control-border);
-  font-weight: 400;
-}
-.action-btn.muted:hover { color: var(--fg); background: var(--hover); }
 .action-btn:hover { background: var(--press); }
 .action-btn:active { transform: scale(0.96); }
 .action-btn[hidden], .chip-toggle[hidden], .action-status[hidden] { display: none; }
+.action-meta .icon { width: 24px; height: 24px; }
+.action-meta .icon svg { width: 14px; height: 14px; }
 
 .actionbar.bridge-mode { gap: 4px; padding: 0 6px; }
 .actionbar.bridge-mode .chips {
   gap: 1px;
   flex: 1 1 auto;
 }
-.actionbar.bridge-mode .chip { padding: 0 7px; font-size: 11.5px; }
+.actionbar.bridge-mode .chip { padding: 0 7px; font-size: var(--fs-xs); }
 
 .chip-toggle {
   height: 24px;
   padding: 0 8px;
-  border-radius: 999px;
-  font-size: 11.5px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--fg-dim);
   background: transparent;
@@ -136,13 +138,13 @@
 .chip-toggle:hover { color: var(--fg); background: var(--hover); }
 .chip-toggle:active { transform: scale(0.96); }
 .chip-toggle[aria-pressed="true"] {
-  color: var(--fg);
-  background: var(--selected-bg);
+  color: var(--brand);
+  background: var(--brand-soft);
   border-color: transparent;
 }
 #action-sidecar {
-  color: var(--fg);
-  background: var(--selected-bg);
+  color: var(--brand);
+  background: var(--brand-soft);
   border-color: transparent;
 }
-#action-sidecar:hover { background: var(--press); }
+#action-sidecar:hover { background: var(--brand-soft); filter: brightness(0.96); }

@@ -322,6 +322,37 @@ pub fn normalize_opacity(percent: u8) -> u8 {
     }
 }
 
+/// Park/unpark a window without hiding it: a layered window at alpha 0 keeps loading and rendering (a hidden WebView2
+/// window does not) while showing nothing. Used to pre-build the settings window off-screen.
+#[cfg(windows)]
+pub fn set_window_invisible(window: &tauri::WebviewWindow, invisible: bool) {
+    use windows::Win32::Foundation::{COLORREF, HWND};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA,
+        WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+    let Ok(raw) = window.hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw.0);
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let layered = WS_EX_LAYERED.0 as isize;
+        // Click-through while parked so the invisible window never swallows mouse input.
+        let through = WS_EX_TRANSPARENT.0 as isize;
+        if invisible {
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | layered | through);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+        } else if (ex & (layered | through)) != 0 {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(layered | through));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_invisible(_window: &tauri::WebviewWindow, _invisible: bool) {}
+
 /// Apply window opacity via Win32 WS_EX_LAYERED + SetLayeredWindowAttributes.
 /// Removes WS_EX_LAYERED at 100% so there is zero composition overhead when opaque.
 #[cfg(windows)]

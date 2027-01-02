@@ -12,17 +12,17 @@
     <div class="win-shell">
     <header class="bar" id="bar" data-tauri-drag-region="deep">
       <div class="left">
-        <button class="icon" id="pin" title="置顶窗口" aria-pressed="false">
+        <button class="icon" id="pin" title="置顶窗口" aria-label="置顶窗口" aria-pressed="false">
           <svg viewBox="0 0 24 24"><path d="M15 4l5 5-3 1-3 3 .5 4.5-1.5 1.5-3.5-3.5L5 20l-1-1 4.5-4.5L5 11l1.5-1.5L11 10l3-3 1-3z"/></svg>
         </button>
-        <button class="icon" id="toggle-actions" title="AI 动作" aria-pressed="false">
+        <button class="icon" id="toggle-actions" title="AI 动作" aria-label="AI 动作栏" aria-pressed="false">
           <svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5z"/></svg>
         </button>
       </div>
 
       <div class="drag-gap" data-tauri-drag-region></div>
 
-      <nav class="seg" id="seg">
+      <nav class="seg" id="seg" role="group" aria-label="AI 客户端">
         <i class="thumb"></i>
         <button data-id="deepseek">DeepSeek</button>
         <button data-id="doubao">豆包</button>
@@ -33,14 +33,14 @@
       <div class="drag-gap" data-tauri-drag-region></div>
 
       <div class="ctl">
-        <button class="icon" id="reload" title="刷新当前页面">
+        <button class="icon" id="reload" title="刷新当前页面" aria-label="刷新当前页面">
           <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.65M20 4v5h-5"/></svg>
         </button>
-        <button class="icon" id="settings" title="设置">
+        <button class="icon" id="settings" title="设置" aria-label="设置">
           <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
         </button>
-        <button class="icon" id="min" title="最小化"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
-        <button class="icon close" id="close" title="收起窗口"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        <button class="icon" id="min" title="最小化" aria-label="最小化"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+        <button class="icon close" id="close" title="收起窗口" aria-label="收起窗口"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
       </div>
     </header>
 
@@ -52,8 +52,10 @@
         <button class="chip-toggle" id="action-sidecar" hidden title="当前为独立对话槽，点击切回主对话">独立槽</button>
         <button class="action-btn" id="action-copy" hidden>复制</button>
         <button class="action-btn" id="action-import" hidden>粘贴导入</button>
-        <button class="action-btn muted" id="action-manage" title="管理">管理</button>
-        <button class="icon" id="action-close" title="收起动作栏">
+        <button class="icon" id="action-manage" title="管理动作" aria-label="管理动作">
+          <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>
+        </button>
+        <button class="icon" id="action-close" title="收起动作栏" aria-label="收起动作栏">
           <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
         </button>
       </div>

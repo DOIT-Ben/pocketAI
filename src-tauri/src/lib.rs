@@ -3348,69 +3348,181 @@ fn toggle_main(app: &AppHandle, strict: bool) {
     }
 }
 
+/// Settings window lifecycle. WebView2 does not load pages in a hidden window, so the window is instead built
+/// "parked": fully transparent (layered alpha 0), click-through and without a taskbar button, while still loading and
+/// rendering normally. It is brought on-screen once its front end has painted (and, if quick enough, hydrated), so
+/// users never see an empty frame pop in. `prewarm_settings` lets the title bar start building it while the pointer is
+/// still dwelling on the gear button, which makes the click feel instant.
+static SETTINGS_PAINTED: AtomicBool = AtomicBool::new(false);
+static SETTINGS_READY: AtomicBool = AtomicBool::new(false);
+static SETTINGS_WANT_SHOW: AtomicBool = AtomicBool::new(false);
+static SETTINGS_REVEALED: AtomicBool = AtomicBool::new(false);
+static SETTINGS_PENDING_SECTION: Mutex<Option<String>> = Mutex::new(None);
+/// How long a painted-but-still-hydrating window may wait for its data before it is shown anyway.
+const SETTINGS_HYDRATE_GRACE_MS: u64 = 120;
+const SETTINGS_REVEAL_FALLBACK_MS: u64 = 2500;
+const SETTINGS_PREWARM_TTL_MS: u64 = 8000;
+
+fn reveal_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        if !SETTINGS_REVEALED.swap(true, Ordering::SeqCst) {
+            // Same spot it was built at (centred); just make it visible and clickable again.
+            let _ = w.set_skip_taskbar(false);
+            placement::set_window_invisible(&w, false);
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+        let pending = SETTINGS_PENDING_SECTION.lock().unwrap().take();
+        if let Some(sec) = pending {
+            let _ = app.emit_to("settings", "settings-focus-section", sec);
+        }
+    }
+}
+
+/// Show the window after `ms` if somebody still wants it and it is still parked.
+fn schedule_settings_reveal(app: &AppHandle, ms: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        if SETTINGS_WANT_SHOW.load(Ordering::SeqCst)
+            && !SETTINGS_REVEALED.load(Ordering::SeqCst)
+            && app.get_webview_window("settings").is_some()
+        {
+            reveal_settings(&app);
+        }
+    });
+}
+
+fn build_settings_window(app: &AppHandle, url: String) {
+    let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
+    let theme = theme_of(&theme_mode);
+    let (sw, sh) = outer_size_for_card(540.0, 680.0);
+    let (min_sw, min_sh) = outer_size_for_card(480.0, 520.0);
+    let mut builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
+        .title("pocketAI 设置")
+        .inner_size(sw, sh)
+        .min_inner_size(min_sw, min_sh)
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .accept_first_mouse(true)
+        .focused(false)
+        .skip_taskbar(true)
+        .center();
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .decorations(true)
+            .shadow(true)
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+    #[cfg(windows)]
+    {
+        builder = builder
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .initialization_script(WIN_FRAME_INIT_JS);
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        builder = builder.decorations(false).shadow(true);
+    }
+    if let Ok(w) = builder.build() {
+        // Park it before anything can paint: invisible, click-through, no taskbar button (see reveal_settings).
+        placement::set_window_invisible(&w, true);
+        let _ = w.set_skip_taskbar(true);
+        placement::configure_macos_webview_window(&w);
+        let _ = w.set_theme(theme);
+        #[cfg(windows)]
+        let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
+        let app_on_destroy = app.clone();
+        w.on_window_event(move |ev| {
+            if let WindowEvent::Destroyed = ev {
+                SETTINGS_PAINTED.store(false, Ordering::SeqCst);
+                SETTINGS_READY.store(false, Ordering::SeqCst);
+                SETTINGS_WANT_SHOW.store(false, Ordering::SeqCst);
+                SETTINGS_REVEALED.store(false, Ordering::SeqCst);
+                *SETTINGS_PENDING_SECTION.lock().unwrap() = None;
+                #[cfg(windows)]
+                keycap::cancel();
+                resume_paused_hotkeys(&app_on_destroy);
+            }
+        });
+    }
+}
+
 fn open_settings(app: &AppHandle, focus_section: Option<String>) {
     let app = app.clone();
     // Window creation must not run on the event loop thread on Windows.
     tauri::async_runtime::spawn(async move {
-        if let Some(w) = app.get_webview_window("settings") {
-            let _ = w.show();
-            let _ = w.set_focus();
-            if let Some(sec) = focus_section {
-                let _ = app.emit_to("settings", "settings-focus-section", sec);
+        SETTINGS_WANT_SHOW.store(true, Ordering::SeqCst);
+        if app.get_webview_window("settings").is_some() {
+            if SETTINGS_READY.load(Ordering::SeqCst) {
+                let _ = SETTINGS_PENDING_SECTION.lock().unwrap().take();
+                reveal_settings(&app);
+                if let Some(sec) = focus_section {
+                    let _ = app.emit_to("settings", "settings-focus-section", sec);
+                }
+            } else {
+                // Prewarmed or just created and still loading: `settings_painted` / `settings_ready` reveal it.
+                if focus_section.is_some() {
+                    *SETTINGS_PENDING_SECTION.lock().unwrap() = focus_section;
+                }
+                if SETTINGS_PAINTED.load(Ordering::SeqCst) {
+                    schedule_settings_reveal(&app, SETTINGS_HYDRATE_GRACE_MS);
+                }
+                schedule_settings_reveal(&app, SETTINGS_REVEAL_FALLBACK_MS);
             }
             return;
         }
-        let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
-        let theme = theme_of(&theme_mode);
         let url = match focus_section.as_deref() {
             Some(sec) if !sec.is_empty() => format!("settings.html#{sec}"),
             _ => "settings.html".to_string(),
         };
-        let (sw, sh) = outer_size_for_card(540.0, 680.0);
-        let (min_sw, min_sh) = outer_size_for_card(480.0, 520.0);
-        let mut builder = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(url.into()))
-            .title("pocketAI 设置")
-            .inner_size(sw, sh)
-            .min_inner_size(min_sw, min_sh)
-            .resizable(true)
-            .maximizable(false)
-            .minimizable(false)
-            .always_on_top(true)
-            .accept_first_mouse(true)
-            .center();
-        #[cfg(target_os = "macos")]
-        {
-            builder = builder
-                .decorations(true)
-                .shadow(true)
-                .title_bar_style(tauri::TitleBarStyle::Overlay)
-                .hidden_title(true);
+        build_settings_window(&app, url);
+        schedule_settings_reveal(&app, SETTINGS_REVEAL_FALLBACK_MS);
+    });
+}
+
+/// Front end parsed its markup and styles (first frame is about to paint).
+#[tauri::command]
+fn settings_painted(app: AppHandle) {
+    SETTINGS_PAINTED.store(true, Ordering::SeqCst);
+    if SETTINGS_WANT_SHOW.load(Ordering::SeqCst) && !SETTINGS_READY.load(Ordering::SeqCst) {
+        schedule_settings_reveal(&app, SETTINGS_HYDRATE_GRACE_MS);
+    }
+}
+
+/// Front end finished hydrating its controls.
+#[tauri::command]
+fn settings_ready(app: AppHandle) {
+    SETTINGS_READY.store(true, Ordering::SeqCst);
+    if SETTINGS_WANT_SHOW.load(Ordering::SeqCst) {
+        reveal_settings(&app);
+    }
+}
+
+/// Pointer is dwelling on the gear button: start building the settings window parked so the click feels instant.
+#[tauri::command]
+fn prewarm_settings(app: AppHandle) {
+    if app.get_webview_window("settings").is_some() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if app.get_webview_window("settings").is_some() {
+            return;
         }
-        #[cfg(windows)]
+        build_settings_window(&app, "settings.html".to_string());
+        tokio::time::sleep(Duration::from_millis(SETTINGS_PREWARM_TTL_MS)).await;
+        // Never opened: drop it again so the idle footprint stays tiny.
+        if !SETTINGS_WANT_SHOW.load(Ordering::SeqCst)
+            && !SETTINGS_REVEALED.load(Ordering::SeqCst)
+            && let Some(w) = app.get_webview_window("settings")
         {
-            builder = builder
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .initialization_script(WIN_FRAME_INIT_JS);
-        }
-        #[cfg(all(not(target_os = "macos"), not(windows)))]
-        {
-            builder = builder.decorations(false).shadow(true);
-        }
-        if let Ok(w) = builder.build() {
-            placement::configure_macos_webview_window(&w);
-            let _ = w.set_theme(theme);
-            #[cfg(windows)]
-            let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
-            let app_on_destroy = app.clone();
-            w.on_window_event(move |ev| {
-                if let WindowEvent::Destroyed = ev {
-                    #[cfg(windows)]
-                    keycap::cancel();
-                    resume_paused_hotkeys(&app_on_destroy);
-                }
-            });
+            let _ = w.close();
         }
     });
 }
@@ -5186,6 +5298,9 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            settings_painted,
+            settings_ready,
+            prewarm_settings,
             set_client,
             reload_client,
             set_theme_mode,

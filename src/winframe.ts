@@ -8,7 +8,29 @@ const RESIZE_DIRS = ["n", "s", "e", "w", "nw", "ne", "sw", "se"] as const;
 export type WinFrameOptions = {
   resizable?: boolean;
   useDomFocus?: boolean;
+  /** Soft pop-in of the window shell on creation and whenever the window becomes visible again. */
+  reveal?: boolean;
 };
+
+function initReveal(): void {
+  const root = document.documentElement;
+  play = () => {
+    root.classList.remove("reveal");
+    void root.offsetWidth; // restart the animation
+    root.classList.add("reveal");
+  };
+  play();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") play();
+  });
+}
+
+let play: () => void = () => {};
+
+/** Re-run the soft pop-in, e.g. right after a hidden window was revealed. */
+export function replayReveal(): void {
+  play();
+}
 
 /**
  * Enables the smooth 16px CSS rounded window shell, soft drop shadow,
@@ -16,6 +38,7 @@ export type WinFrameOptions = {
  * Completely no-ops on macOS/Linux so native OS chrome remains untouched.
  */
 export function initWinFrame(opts: WinFrameOptions = {}): void {
+  if (opts.reveal) initReveal();
   if (!IS_WINDOWS) return;
 
   const root = document.documentElement;

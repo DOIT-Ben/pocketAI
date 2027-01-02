@@ -3,10 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { initMacWindowDrag } from "./drag";
 import { segmented } from "./seg";
-import { initWinFrame } from "./winframe";
+import { initWinFrame, replayReveal } from "./winframe";
+import { initJumpNav } from "./jumpnav";
 
 initMacWindowDrag();
-initWinFrame({ resizable: true, useDomFocus: true });
+initWinFrame({ resizable: true, useDomFocus: true, reveal: true });
 
 type ActionDef = {
   id: string;
@@ -192,7 +193,10 @@ function switchTab(tab: "settings" | "about") {
   }
 }
 
+// First frame: tell the host the static page is in place (it may reveal a parked window shortly after).
+window.setTimeout(() => void invoke("settings_painted").catch(() => {}), 40);
 tabSettings.addEventListener("click", () => switchTab("settings"));
+initJumpNav(document.getElementById("jump-nav")!, viewSettings);
 tabAbout.addEventListener("click", () => switchTab("about"));
 
 document.getElementById("close")!.addEventListener("click", () => {
@@ -1619,5 +1623,15 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
     focusSection("actions");
   } else if (location.hash === "#bridge") {
     focusSection("bridge");
+  }
+
+  // Tell the host we are hydrated and painted: it keeps the window hidden until now, so no blank frame ever shows.
+  // (rAF is unreliable while the window is parked off-screen, so give the compositor a short fixed beat instead.)
+  await new Promise<void>((r) => setTimeout(r, 40));
+  try {
+    await invoke("settings_ready");
+    replayReveal();
+  } catch {
+    /* host falls back to revealing the window on its own */
   }
 })();

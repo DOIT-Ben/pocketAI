@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- pocketAI master mark. Same geometry as src-tauri/icons/icon.png; inlined in settings.html (About) and orb.html (orb). -->
+  <defs>
+    <linearGradient id="logo-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6F59EE"/>
+      <stop offset="1" stop-color="#4E39C4"/>
+    </linearGradient>
+  </defs>
+  <path d="M318 122H114Q74 122 74 162V296C74 334 92 356 124 374L230 434Q256 449 282 434L388 374C420 356 440 334 440 296V203"
+        fill="none" stroke="url(#logo-grad)" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M391 92L425 122" fill="none" stroke="#168B84" stroke-width="54" stroke-linecap="round"/>
+</svg>

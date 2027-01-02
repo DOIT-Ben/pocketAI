@@ -29,3 +29,6 @@ __pycache__/
 
 # Local handoff notes
 docs/交接说明_*.md
+
+# Local screenshots / scratch artifacts
+.artifacts/
