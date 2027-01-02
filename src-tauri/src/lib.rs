@@ -3908,6 +3908,53 @@ fn set_floating_orb(app: AppHandle, state: State<AppState>, enabled: bool) -> bo
 }
 
 #[tauri::command]
+async fn reset_floating_orb_position(app: AppHandle) {
+    ORB_DRAG_GEN.fetch_add(1, Ordering::SeqCst);
+    ORB_DRAGGING.store(false, Ordering::SeqCst);
+    let enabled = {
+        let state = app.state::<AppState>();
+        let mut s = lock(&state.settings);
+        s.floating_orb_side = default_orb_side();
+        s.floating_orb_x_ratio = None;
+        s.floating_orb_y_ratio = default_orb_y_ratio();
+        s.floating_orb_monitor = None;
+        save_settings(&app, &s);
+        s.floating_orb_enabled
+    };
+    if !enabled {
+        return;
+    }
+    let app_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(w) = app_ui.get_webview_window("orb") else {
+            return;
+        };
+        selbar::set_activatable(&w, false);
+        if let Ok(Some(primary)) = app_ui.primary_monitor() {
+            let work = monitor_work_area(&primary);
+            let scale = primary.scale_factor();
+            let before_scale = w.scale_factor().unwrap_or(scale);
+            let rect = compute_orb_mode_rect(
+                work,
+                "right",
+                None,
+                default_orb_y_ratio(),
+                "docked",
+                scale,
+            );
+            placement::apply_webview_bounds_atomic(&w, rect);
+            let after_scale = w.scale_factor().unwrap_or(before_scale);
+            if (after_scale - before_scale).abs() > 0.001 {
+                placement::apply_webview_bounds_atomic(&w, rect);
+            }
+        } else {
+            apply_orb_mode_bounds(&app_ui, &w, "docked");
+        }
+        let _ = app_ui.emit_to("orb", "orb-reset", json!({ "side": "right", "docked": true }));
+    });
+}
+
+#[tauri::command]
 fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
     let s = lock(&state.settings);
     OrbInitPayload {
@@ -3985,7 +4032,7 @@ async fn orb_start_drag(app: AppHandle, grab_rx: Option<f64>, grab_ry: Option<f6
                 let mut last_pt = POINT::default();
                 let mut first_tick = true;
 
-                for _ in 0..7500 {
+                loop {
                     if ORB_DRAG_GEN.load(Ordering::SeqCst) != my_gen
                         || !is_primary_mouse_button_down()
                     {
@@ -5377,6 +5424,7 @@ pub fn run() {
             set_default_action,
             set_focus_on_open,
             set_floating_orb,
+            reset_floating_orb_position,
             orb_ready,
             orb_set_mode,
             orb_toggle_main,

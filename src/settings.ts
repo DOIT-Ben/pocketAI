@@ -129,6 +129,7 @@ const hotkeyBtn = document.getElementById("hotkey") as HTMLButtonElement;
 const captureBtn = document.getElementById("capture-hotkey") as HTMLButtonElement;
 const resetHotkeysBtn = document.getElementById("reset-hotkeys") as HTMLButtonElement;
 const floatingOrbSwitch = document.getElementById("floating-orb") as HTMLButtonElement;
+const resetOrbPositionBtn = document.getElementById("reset-orb-position") as HTMLButtonElement;
 const startupSwitch = document.getElementById("startup") as HTMLButtonElement;
 const focusSwitch = document.getElementById("focus-on-open") as HTMLButtonElement;
 const selectionPopupSwitch = document.getElementById("selection-popup") as HTMLButtonElement;
@@ -619,6 +620,21 @@ floatingOrbSwitch.addEventListener("click", async () => {
 
 void listen<boolean>("floating-orb-changed", (ev) => {
   setSwitch(floatingOrbSwitch, Boolean(ev.payload));
+});
+
+let resetOrbLabelTimer: number | undefined;
+resetOrbPositionBtn.addEventListener("click", async () => {
+  resetOrbPositionBtn.disabled = true;
+  try {
+    await invoke("reset_floating_orb_position");
+    resetOrbPositionBtn.textContent = "已重置";
+    window.clearTimeout(resetOrbLabelTimer);
+    resetOrbLabelTimer = window.setTimeout(() => {
+      resetOrbPositionBtn.textContent = "重置";
+    }, 1200);
+  } finally {
+    resetOrbPositionBtn.disabled = false;
+  }
 });
 
 startupSwitch.addEventListener("click", async () => {
