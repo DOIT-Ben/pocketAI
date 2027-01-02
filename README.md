@@ -298,7 +298,19 @@ pocketAI/
 │   ├── quickbar.css / quickbar.ts    # 划词浮窗、⋯ 更多菜单与纯 DOM Markdown 渲染
 │   └── orb.css / orb.ts              # 耳片 / 圆球展开 / 自由停放与靠边吸附状态机
 ├── src-tauri/src/
-│   ├── lib.rs                        # 窗口编排、托盘、O(1) 布局、悬浮球、划词与桥接接入
+│   ├── lib.rs                        # 应用入口、mod 声明、AppState、单实例/热键插件注册与 generate_handler!
+│   ├── inject_scripts.rs             # Windows 网页圆角裁剪与窗口边框标记 JS 注入脚本
+│   ├── settings_store.rs             # Settings/视图状态结构、悬浮球几何纯函数、UTF-8 BOM 读写与异步落盘器
+│   ├── hotkeys.rs                    # 全局唤起/取词热键注册、注销与录键恢复
+│   ├── layout.rs                     # 主窗布局几何、焦点/后台挂起定时器、BoundsSave 与防重入 WindowTasks 队列
+│   ├── client_views.rs               # 四端 site-* 与独立槽 sidecar-* 子 WebView 懒创建、切换与恢复
+│   ├── actionbar.rs                  # 全局取词/剪贴板导入与 AI 动作栏提示词填入协调
+│   ├── tray.rs                       # 系统托盘菜单构造与左键/菜单事件分发
+│   ├── bridge_handlers.rs            # 本地桥接 ask / web-query / URI 协议处理与 TauriBridgeHandler
+│   ├── overlays.rs                   # 划词浮窗 quickbar 与桌面悬浮球 orb 窗口生命周期及 125Hz Win32 拖拽贴边
+│   ├── companion_windows.rs          # 主窗构筑/显隐、设置窗预热/驻留/揭示状态机与反馈伴生窗管理
+│   ├── commands/                     # 全部 87 个 #[tauri::command] 按领域拆分为 settings/overlays/client/actions/window/update/misc
+│   ├── tests.rs / perf_tests.rs      # 核心逻辑单测与本地性能/原子写入/并发落盘回归测试
 │   ├── bridge.rs                     # 零依赖 127.0.0.1 HTTP 桥接、URI 协议与 Ollama 路由
 │   ├── clients.rs                    # 四端官方网页定义、草稿安全填入与预测脚本
 │   ├── actions.rs                    # AI 动作目录、上下文提示词封装与原子写入
@@ -318,6 +330,27 @@ pocketAI/
 ├── tools/                            # Windows 实机悬浮球/划词/桥接/热键/截图验收脚本
 └── docs/images/                      # README 全部实拍界面截图与后台负载对比矢量图
 ```
+
+### 后端模块地图
+
+供后续开发与智能体按职责快速定位小文件（无需通读大文件）：
+
+| 模块路径（`src-tauri/src/`） | 一句话职责 | 关键全局状态归属 |
+| --- | --- | --- |
+| `lib.rs` | 仅保留模块声明、`lock<T>`、`AppState` 与 `run()`（单实例插件第一顺位 + 全局快捷键 + 87 个命令注册 + 生命周期事件） | `AppState`（经 `app.manage` 托管全部共享 `Mutex`/`Arc` 状态） |
+| `inject_scripts.rs` | 存放 Windows 端注入本地/官网 WebView 的 JS 常量与圆角裁剪脚本生成函数 | — |
+| `settings_store.rs` | 管理 `Settings` 与各窗口状态结构、悬浮球几何/多屏计算、UTF-8 BOM 容错读写与合并落盘 `SettingsWriter` | — |
+| `hotkeys.rs` | 统一封装全局唤起与取词快捷键的注册、注销与暂停恢复 | — |
+| `layout.rs` | 负责窗口尺寸常量、主窗与子 WebView 布局、自动聚焦/后台挂起调度、`BoundsSave` 与防 WebView2 重入死锁的 `WindowTasks` 队列 | `ACTION_BAR_OPEN`、`ACTIVE_SIDECAR`、`MAIN_MAXIMIZED`、`PROGRAMMATIC_RESIZE_GEN`、`VISIBILITY_GEN`、`FOCUS_GEN` |
+| `client_views.rs` | 管理四家官网 `site-*` 与独立槽 `sidecar-*` 子 WebView 的懒创建、切换、缩放与圆角同步 | — |
+| `actionbar.rs` | 编排全局取词/剪贴板导入、动作栏 UI 状态推送及草稿安全的提示词注入流程 | — |
+| `tray.rs` | 构建系统托盘菜单并分发左键显隐与右键快捷开关事件 | — |
+| `bridge_handlers.rs` | 实现本地桥接 `ask` / 后台网页快答 `run_web_query` / `pocketai://` URI 派发与 `TauriBridgeHandler` | — |
+| `overlays.rs` | 管理划词浮窗 `quickbar` 与桌面悬浮球 `orb` 的窗口创建、多屏定位、显隐同步与 125Hz Win32 拖拽贴边 | `QUICKBAR_PROGRAMMATIC_MOVE`、`ORB_DRAGGING`、`ORB_DRAG_GEN` |
+| `companion_windows.rs` | 编排主窗构建与显示/隐藏切换、设置窗透明驻留预热与两阶段揭示状态机以及反馈弹窗异步创建 | `SETTINGS_PAINTED`、`SETTINGS_READY`、`SETTINGS_WANT_SHOW`、`SETTINGS_REVEALED`、`SETTINGS_PENDING_SECTION` |
+| `commands/mod.rs` + `commands/*.rs` | 按领域承载全部 87 个 Tauri IPC 命令：`settings`（26）、`overlays`（19）、`client`（11）、`actions`（11）、`window`（10）、`update`（5）、`misc`（5） | — |
+| `tests.rs` / `perf_tests.rs` | 集中存放核心几何/配置单测与原子落盘/性能探测回归测试 | — |
+| `bridge.rs` / `clients.rs` / `actions.rs` / `selbar.rs` / `selection.rs` / `updater.rs` / `keycap.rs` / `memory.rs` / `placement.rs` / `feedback.rs` / `startup.rs` | 各独立底层领域能力实现（HTTP 桥接服务、四端脚本、动作目录、底层鼠键钩子、划词采集、更新、内存挂起、多屏定位、反馈上报、开机自启） | 各模块内部独立私有状态 |
 
 ---
 
