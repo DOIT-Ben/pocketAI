@@ -380,6 +380,44 @@ fn compute_orb_rect(
     }
 }
 
+fn pick_saved_monitor(
+    saved: placement::SavedBounds,
+    monitors: &[placement::SavedBounds],
+) -> Option<usize> {
+    if let Some(idx) = monitors.iter().position(|m| *m == saved) {
+        return Some(idx);
+    }
+    let cx = saved.x.saturating_add((saved.width as i32) / 2);
+    let cy = saved.y.saturating_add((saved.height as i32) / 2);
+    monitors.iter().position(|m| {
+        cx >= m.x
+            && cx < m.x.saturating_add(m.width as i32)
+            && cy >= m.y
+            && cy < m.y.saturating_add(m.height as i32)
+    })
+}
+
+fn monitor_full_bounds(m: &tauri::Monitor) -> placement::SavedBounds {
+    let pos = m.position();
+    let sz = m.size();
+    placement::SavedBounds {
+        x: pos.x,
+        y: pos.y,
+        width: sz.width,
+        height: sz.height,
+    }
+}
+
+fn monitor_work_area(m: &tauri::Monitor) -> placement::WorkArea {
+    let wa = m.work_area();
+    placement::WorkArea {
+        left: wa.position.x,
+        top: wa.position.y,
+        right: wa.position.x + wa.size.width as i32,
+        bottom: wa.position.y + wa.size.height as i32,
+    }
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn clamp_grab_ratio(v: Option<f64>) -> f64 {
     v.filter(|x| x.is_finite()).unwrap_or(0.5).clamp(0.22, 0.78)
@@ -599,6 +637,8 @@ struct Settings {
     floating_orb_x_ratio: Option<f64>, // None = edge-docked; Some(0.02..=0.98) = free-floating
     #[serde(default = "default_orb_y_ratio")]
     floating_orb_y_ratio: f64,     // 0.06..=0.94 vertical ratio on docked monitor
+    #[serde(default)]
+    floating_orb_monitor: Option<placement::SavedBounds>, // full physical monitor rect orb was last dropped on
     #[serde(default = "default_true")]
     selection_popup_enabled: bool, // true: show near-cursor toolbar on mouse selection
     selection_popup_mode: String,  // auto | alt | ctrl
@@ -634,6 +674,7 @@ impl Default for Settings {
             floating_orb_side: default_orb_side(),
             floating_orb_x_ratio: None,
             floating_orb_y_ratio: default_orb_y_ratio(),
+            floating_orb_monitor: None,
             selection_popup_enabled: true,
             selection_popup_mode: "auto".into(),
             selection_excluded_apps: default_excluded_apps(),
@@ -2772,33 +2813,15 @@ fn main_is_open(app: &AppHandle) -> bool {
         .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
-fn orb_monitor_work_and_scale(
+fn window_monitor_work_and_scale(
     app: &AppHandle,
     window: &tauri::WebviewWindow,
 ) -> (placement::WorkArea, f64) {
     if let Ok(Some(m)) = window.current_monitor() {
-        let wa = m.work_area();
-        return (
-            placement::WorkArea {
-                left: wa.position.x,
-                top: wa.position.y,
-                right: wa.position.x + wa.size.width as i32,
-                bottom: wa.position.y + wa.size.height as i32,
-            },
-            m.scale_factor(),
-        );
+        return (monitor_work_area(&m), m.scale_factor());
     }
     if let Ok(Some(m)) = app.primary_monitor() {
-        let wa = m.work_area();
-        return (
-            placement::WorkArea {
-                left: wa.position.x,
-                top: wa.position.y,
-                right: wa.position.x + wa.size.width as i32,
-                bottom: wa.position.y + wa.size.height as i32,
-            },
-            m.scale_factor(),
-        );
+        return (monitor_work_area(&m), m.scale_factor());
     }
     let scale = window.scale_factor().unwrap_or(1.0);
     let work = placement::cursor_monitor(app)
@@ -2812,6 +2835,27 @@ fn orb_monitor_work_and_scale(
     (work, scale)
 }
 
+fn orb_monitor_work_and_scale(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+) -> (placement::WorkArea, f64) {
+    let saved_mon = {
+        let state = app.state::<AppState>();
+        lock(&state.settings).floating_orb_monitor
+    };
+    if let Some(saved) = saved_mon
+        && let Ok(monitors) = app.available_monitors()
+    {
+        let rects: Vec<placement::SavedBounds> =
+            monitors.iter().map(monitor_full_bounds).collect();
+        if let Some(idx) = pick_saved_monitor(saved, &rects) {
+            let m = &monitors[idx];
+            return (monitor_work_area(m), m.scale_factor());
+        }
+    }
+    window_monitor_work_and_scale(app, window)
+}
+
 fn apply_orb_mode_bounds(app: &AppHandle, window: &tauri::WebviewWindow, mode: &str) {
     let (side, x_ratio, y_ratio) = {
         let state = app.state::<AppState>();
@@ -2823,8 +2867,14 @@ fn apply_orb_mode_bounds(app: &AppHandle, window: &tauri::WebviewWindow, mode: &
         )
     };
     let (work, scale) = orb_monitor_work_and_scale(app, window);
+    let before_scale = window.scale_factor().unwrap_or(scale);
     let rect = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
     placement::apply_webview_bounds_atomic(window, rect);
+    let after_scale = window.scale_factor().unwrap_or(before_scale);
+    if (after_scale - before_scale).abs() > 0.001 {
+        let rect2 = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
+        placement::apply_webview_bounds_atomic(window, rect2);
+    }
 }
 
 async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -3039,7 +3089,7 @@ fn position_orb_at_cursor_win(
     let hwnd = HWND(raw.0);
     let before_scale = get_hwnd_dpi_scale(hwnd);
     let (work, _) = monitor_work_and_scale_at_point_win(cx, cy)
-        .unwrap_or_else(|| orb_monitor_work_and_scale(app, window));
+        .unwrap_or_else(|| window_monitor_work_and_scale(app, window));
     let (virt_left, virt_right) = virtual_screen_x_bounds_win();
     let b1 = compute_orb_drag_bounds(
         (cx, cy),
@@ -3073,7 +3123,7 @@ fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
         return;
     };
     let (work, scale) = monitor_work_and_scale_at_point_win(release_pt.0, release_pt.1)
-        .unwrap_or_else(|| orb_monitor_work_and_scale(app, &w));
+        .unwrap_or_else(|| window_monitor_work_and_scale(app, &w));
     let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
     let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
 
@@ -3109,6 +3159,14 @@ fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
     let decision = decide_orb_drop(work, start_rect, scale);
     let new_side = decision.side.to_string();
     let docked = decision.docked;
+    let tcx = (decision.target_rect.x + (decision.target_rect.width as i32) / 2) as f64;
+    let tcy = (decision.target_rect.y + (decision.target_rect.height as i32) / 2) as f64;
+    let home_mon = app
+        .monitor_from_point(tcx, tcy)
+        .ok()
+        .flatten()
+        .or_else(|| w.current_monitor().ok().flatten())
+        .map(|m| monitor_full_bounds(&m));
 
     {
         let state = app.state::<AppState>();
@@ -3116,6 +3174,7 @@ fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_gen: u64) {
         s.floating_orb_side = new_side.clone();
         s.floating_orb_x_ratio = decision.x_ratio;
         s.floating_orb_y_ratio = decision.y_ratio;
+        s.floating_orb_monitor = home_mon;
         save_settings(app, &s);
     }
 
@@ -3176,7 +3235,7 @@ fn snap_orb_to_edge(app: &AppHandle) {
         ORB_DRAGGING.store(false, Ordering::SeqCst);
         return;
     };
-    let (work, scale) = orb_monitor_work_and_scale(app, &w);
+    let (work, scale) = window_monitor_work_and_scale(app, &w);
     let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
     let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
     let current_rect = if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.outer_size()) {
@@ -3201,12 +3260,18 @@ fn snap_orb_to_edge(app: &AppHandle) {
     let _ = (phys_w, phys_h);
     let decision = decide_orb_drop(work, current_rect, scale);
     let new_side = decision.side.to_string();
+    let home_mon = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| monitor_full_bounds(&m));
     {
         let state = app.state::<AppState>();
         let mut s = lock(&state.settings);
         s.floating_orb_side = new_side.clone();
         s.floating_orb_x_ratio = decision.x_ratio;
         s.floating_orb_y_ratio = decision.y_ratio;
+        s.floating_orb_monitor = home_mon;
         save_settings(app, &s);
     }
 
@@ -6055,6 +6120,45 @@ mod tests {
         let exp_l = compute_orb_mode_rect(work, "left", Some(0.35), 0.5, "expanded", 1.5);
         let menu_l = compute_orb_mode_rect(work, "left", Some(0.35), 0.5, "menu", 1.5);
         assert_eq!(exp_l.x, menu_l.x);
+    }
+
+    #[test]
+    fn pick_saved_monitor_prefers_exact_then_containing_center() {
+        let primary = placement::SavedBounds {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let secondary = placement::SavedBounds {
+            x: -2560,
+            y: 0,
+            width: 2560,
+            height: 1600,
+        };
+        let monitors = [primary, secondary];
+
+        // Exact rect match
+        assert_eq!(pick_saved_monitor(secondary, &monitors), Some(1));
+        assert_eq!(pick_saved_monitor(primary, &monitors), Some(0));
+
+        // Shifted/resized slightly but centre still inside secondary monitor
+        let shifted = placement::SavedBounds {
+            x: -2400,
+            y: 100,
+            width: 1920,
+            height: 1200,
+        };
+        assert_eq!(pick_saved_monitor(shifted, &monitors), Some(1));
+
+        // Disconnected monitor far outside all current monitors
+        let gone = placement::SavedBounds {
+            x: 9999,
+            y: 0,
+            width: 100,
+            height: 100,
+        };
+        assert_eq!(pick_saved_monitor(gone, &monitors), None);
     }
 
     #[test]
