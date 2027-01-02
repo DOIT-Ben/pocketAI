@@ -293,7 +293,7 @@ pocketAI/
 │   ├── ui.css                        # 唯一设计令牌与共享基础组件样式
 │   ├── styles.css / main.ts / seg.ts # 主窗口交互、更新角标与胶囊分段选择器
 │   ├── drag.ts                       # macOS 首次冷启动拖动防吞适配
-│   ├── settings.css / settings.ts    # 设置、关于页、自动更新与本地桥接管理
+│   ├── settings.css / settings.ts + settings/ # 设置入口与按面板拆分的 7 个子模块（热键、屏蔽应用、关于更新、技能编辑、本地桥接）
 │   ├── feedback.css / feedback.ts    # 意见反馈（标签、压缩截图、提交回执）
 │   ├── quickbar.css / quickbar.ts    # 划词浮窗、⋯ 更多菜单与纯 DOM Markdown 渲染
 │   └── orb.css / orb.ts              # 耳片 / 圆球展开 / 自由停放与靠边吸附状态机
@@ -311,7 +311,7 @@ pocketAI/
 │   ├── companion_windows.rs          # 主窗构筑/显隐、设置窗预热/驻留/揭示状态机与反馈伴生窗管理
 │   ├── commands/                     # 全部 89 个 #[tauri::command] 按领域拆分为 settings/overlays/client/actions/window/update/misc
 │   ├── tests.rs / perf_tests.rs      # 核心逻辑单测与本地性能/原子写入/并发落盘回归测试
-│   ├── bridge.rs                     # 零依赖 127.0.0.1 HTTP 桥接、URI 协议与 Ollama 路由
+│   ├── bridge/                       # 零依赖 127.0.0.1 HTTP 桥接按职责拆分为 mod/uri/ollama/predict/server/tests
 │   ├── clients.rs                    # 四端官方网页定义、草稿安全填入与预测脚本
 │   ├── actions.rs                    # AI 动作目录、上下文提示词封装与原子写入
 │   ├── selbar.rs                     # 低层鼠标划词检测（WH_MOUSE_LL）与无抢焦浮窗管理
@@ -350,7 +350,8 @@ pocketAI/
 | `companion_windows.rs` | 编排主窗构建与显示/隐藏切换、设置窗透明驻留预热与两阶段揭示状态机以及反馈弹窗异步创建 | `SETTINGS_PAINTED`、`SETTINGS_READY`、`SETTINGS_WANT_SHOW`、`SETTINGS_REVEALED`、`SETTINGS_PENDING_SECTION` |
 | `commands/mod.rs` + `commands/*.rs` | 按领域承载全部 89 个 Tauri IPC 命令：`settings`（26）、`overlays`（19）、`client`（11）、`actions`（11）、`window`（12）、`update`（5）、`misc`（5） | — |
 | `tests.rs` / `perf_tests.rs` | 集中存放核心几何/配置单测与原子落盘/性能探测回归测试 | — |
-| `bridge.rs` / `clients.rs` / `actions.rs` / `selbar.rs` / `selection.rs` / `updater.rs` / `keycap.rs` / `memory.rs` / `placement.rs` / `feedback.rs` / `startup.rs` | 各独立底层领域能力实现（HTTP 桥接服务、四端脚本、动作目录、底层鼠键钩子、划词采集、更新、内存挂起、多屏定位、反馈上报、开机自启） | 各模块内部独立私有状态 |
+| `bridge/`（`mod.rs` / `uri.rs` / `ollama.rs` / `predict.rs` / `server.rs` / `tests.rs`） | 本地 127.0.0.1 HTTP/1.1 桥接服务、`pocketai://` URI 协议、本地 Ollama 客户端与下一条指令预测路由 | `BridgeShared`（经 `AppState` 托管） |
+| `clients.rs` / `actions.rs` / `selbar.rs` / `selection.rs` / `updater.rs` / `keycap.rs` / `memory.rs` / `placement.rs` / `feedback.rs` / `startup.rs` | 各独立底层领域能力实现（四端脚本、动作目录、底层鼠键钩子、划词采集、更新、内存挂起、多屏定位、反馈上报、开机自启） | 各模块内部独立私有状态 |
 
 ---
 
