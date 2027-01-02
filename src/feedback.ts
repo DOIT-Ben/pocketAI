@@ -457,7 +457,6 @@ window.addEventListener("keydown", (e) => {
 });
 
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
-void listen("feedback-revealed", () => replayReveal());
 void listen("feedback-reopen", () => {
   if (!thanksView.hidden) {
     thanksView.hidden = true;
@@ -473,23 +472,31 @@ void listen("feedback-reopen", () => {
   textEl.focus();
 });
 
-window.setTimeout(() => replayReveal(), 1500);
-
 (async () => {
-  try {
-    const meta = await invoke<FeedbackMeta>("get_feedback_meta");
-    applyThemeAttr(meta.theme);
-    if (meta.contact) contactEl.value = meta.contact;
+  const boot = (
+    window as unknown as { __POCKETAI_BOOT__?: Partial<FeedbackMeta> }
+  ).__POCKETAI_BOOT__;
+
+  if (boot?.version) {
+    if (boot.theme) applyThemeAttr(boot.theme);
+    if (boot.contact) contactEl.value = boot.contact;
     syncSendState();
-  } catch {
-    // Still reveal even if metadata fetch fails.
+  } else {
+    try {
+      const meta = await invoke<FeedbackMeta>("get_feedback_meta");
+      applyThemeAttr(meta.theme);
+      if (meta.contact) contactEl.value = meta.contact;
+      syncSendState();
+    } catch {
+      // Still reveal even if metadata fetch fails.
+    }
   }
-  await new Promise<void>((r) => setTimeout(r, 40));
+  replayReveal();
+  await new Promise<void>((r) => setTimeout(r, 12));
   try {
     await invoke("feedback_ready");
   } catch {
     // Host fallback reveals window on its own.
   }
-  replayReveal();
   textEl.focus();
 })();

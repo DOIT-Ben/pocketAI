@@ -256,12 +256,15 @@ function switchTab(tab: "settings" | "about") {
 
 // First frame: tell the host the static page is in place.
 window.setTimeout(() => void invoke("settings_painted").catch(() => {}), 40);
-// Safety net: never stay stuck invisible if reveal events are somehow missed.
-window.setTimeout(() => revealSettingsOnce(), 3000);
-void listen("settings-revealed", () => revealSettingsOnce());
-tabSettings.addEventListener("click", () => switchTab("settings"));
+tabSettings.addEventListener("click", () => {
+  switchTab("settings");
+  void invoke("settings_set_view", { view: "settings" }).catch(() => {});
+});
 initJumpNav(document.getElementById("jump-nav")!, viewSettings);
-tabAbout.addEventListener("click", () => switchTab("about"));
+tabAbout.addEventListener("click", () => {
+  switchTab("about");
+  void invoke("settings_set_view", { view: "about" }).catch(() => {});
+});
 
 document.getElementById("close")!.addEventListener("click", () => {
   void invoke("win_close");
@@ -447,6 +450,10 @@ function focusSection(sec: string, smooth = settingsRevealed) {
     return;
   }
   switchTab("settings");
+  if (sec === "settings") {
+    if (!smooth) viewSettings.scrollTop = 0;
+    return;
+  }
   const targetId = SECTION_IDS[sec];
   if (targetId) {
     document
@@ -1315,7 +1322,14 @@ function startActionReorder(
   window.addEventListener("blur", onCancel);
 }
 
-function renderActions() {
+let lastActionsRenderKey = "";
+function renderActions(force = false) {
+  const key =
+    expandedId === null ? `${defaultActionId}\u0000${JSON.stringify(actions)}` : "";
+  if (!force && key && key === lastActionsRenderKey && actionsCard.childElementCount > 0) {
+    return;
+  }
+  lastActionsRenderKey = key;
   renderActionPresets();
   actionsCard.replaceChildren();
 
@@ -1740,6 +1754,38 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
   }
 });
 
+type SettingsWakePayload = {
+  version: string;
+  settings: SettingsPayload;
+  bridge: BridgeStatusPayload;
+  cached_update: UpdateCheckResult | null;
+  focus_section?: string | null;
+  need_ack?: boolean;
+};
+
+void listen("settings-hidden", () => {
+  if (recordingSlot) cancelRecord(true, "window-hide");
+  disarmQuitConfirm();
+  disarmInlineConfirm();
+  disarmResetConfirm();
+  runningAppsPicker.hidden = true;
+  pickRunningAppBtn.textContent = "从运行中选择";
+});
+
+void listen<SettingsWakePayload>("settings-wake", (ev) => {
+  const p = ev.payload;
+  hydrateSettings(p.settings);
+  renderBridge(p.bridge);
+  renderUpdateInfo(p.cached_update ?? null, false);
+  const target = p.focus_section || "settings";
+  focusSection(target, false);
+  if (p.need_ack) {
+    requestAnimationFrame(() => {
+      void invoke("settings_ready").catch(() => {});
+    });
+  }
+});
+
 (async () => {
   if (IS_MAC) {
     const trayBtn = document.querySelector('#hide-mode button[data-id="tray"]');
@@ -1754,28 +1800,48 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
     if (ctrlModeBtn) ctrlModeBtn.textContent = "按住 ⌃";
   }
 
-  const [s, b, upd] = await Promise.all([
-    invoke<SettingsPayload>("get_settings"),
-    invoke<BridgeStatusPayload>("get_bridge_status"),
-    invoke<UpdateCheckResult | null>("get_cached_update"),
-  ]);
-  hydrateSettings(s);
-  renderBridge(b);
-  renderUpdateInfo(upd, false);
-  aboutVerEl.textContent = `v${await getVersion()} · 稳定版`;
+  const boot = (
+    window as unknown as {
+      __POCKETAI_BOOT__?: {
+        version?: string;
+        settings?: SettingsPayload;
+        bridge?: BridgeStatusPayload;
+        cached_update?: UpdateCheckResult | null;
+      };
+    }
+  ).__POCKETAI_BOOT__;
+
+  if (boot?.settings && boot?.bridge) {
+    // Zero-IPC synchronous hydration before first paint!
+    hydrateSettings(boot.settings);
+    renderBridge(boot.bridge);
+    renderUpdateInfo(boot.cached_update ?? null, false);
+    if (boot.version) {
+      aboutVerEl.textContent = `v${boot.version} · 稳定版`;
+    }
+  } else {
+    const [s, b, upd] = await Promise.all([
+      invoke<SettingsPayload>("get_settings"),
+      invoke<BridgeStatusPayload>("get_bridge_status"),
+      invoke<UpdateCheckResult | null>("get_cached_update"),
+    ]);
+    hydrateSettings(s);
+    renderBridge(b);
+    renderUpdateInfo(upd, false);
+    aboutVerEl.textContent = `v${await getVersion()} · 稳定版`;
+  }
 
   const initialHash = location.hash.replace(/^#/, "");
   if (initialHash === "about" || initialHash in SECTION_IDS) {
     focusSection(initialHash, false);
   }
+  revealSettingsOnce();
 
-  // Tell the host we are hydrated and painted: it keeps the window hidden until now, so no blank frame ever shows.
-  // (rAF is unreliable while the window is parked off-screen, so give the compositor a short fixed beat instead.)
-  await new Promise<void>((r) => setTimeout(r, 40));
+  // Give WebView2 one compositor frame to commit the synchronously hydrated layout, then notify host.
+  await new Promise<void>((r) => setTimeout(r, 12));
   try {
-    const revealed = await invoke<boolean>("settings_ready");
-    if (revealed) revealSettingsOnce();
+    await invoke<boolean>("settings_ready");
   } catch {
-    revealSettingsOnce();
+    /* host falls back to revealing the window on its own */
   }
 })();

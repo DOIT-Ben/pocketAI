@@ -3,7 +3,8 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
 use crate::companion_windows::{
-    dismiss_companion_windows, open_feedback, open_settings, reveal_feedback, FEEDBACK_READY,
+    dismiss_companion_windows, hide_feedback, hide_settings, open_feedback, open_settings,
+    reveal_feedback, FEEDBACK_READY, SETTINGS_CURRENT_VIEW,
 };
 use crate::layout::{flush_pending_bounds_save, schedule_hide_suspend};
 use crate::settings_store::save_settings;
@@ -121,10 +122,21 @@ pub(crate) fn win_toggle_maximize(window: Window) {
     }
 }
 
-/// Main window: CloseRequested is intercepted and only hides. Settings: really closes.
+/// Main window: CloseRequested hides. Settings & Feedback: hide warm-resident for instant reopen.
 #[tauri::command]
-pub(crate) fn win_close(window: Window) {
-    let _ = window.close();
+pub(crate) fn win_close(app: AppHandle, window: Window) {
+    match window.label() {
+        "settings" => hide_settings(&app),
+        "feedback" => hide_feedback(&app),
+        _ => {
+            let _ = window.close();
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) fn settings_set_view(view: String) {
+    *SETTINGS_CURRENT_VIEW.lock().unwrap() = view;
 }
 
 #[tauri::command]

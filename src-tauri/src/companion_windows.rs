@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::json;
 use tauri::webview::WebviewBuilder;
 #[cfg(windows)]
@@ -29,8 +30,8 @@ use crate::layout::{
 use crate::overlays::hide_quickbar;
 #[cfg(not(windows))]
 use crate::settings_store::surface_color_for;
-use crate::settings_store::{sync_window_bg, theme_of, Settings};
-use crate::{clients, lock, memory, placement, AppState};
+use crate::settings_store::{sync_window_bg, theme_of, Settings, SettingsView};
+use crate::{bridge, clients, feedback, lock, memory, placement, startup, updater, AppState};
 
 pub(crate) fn show_main(app: &AppHandle, target_monitor: Option<placement::MonitorInfo>) {
     if let Err(error) = post_window_task(app, Box::new(move |owner| {
@@ -97,15 +98,8 @@ pub(crate) fn main_is_open(app: &AppHandle) -> bool {
 }
 
 pub(crate) fn dismiss_companion_windows(app: &AppHandle) {
-    if let Some(sw) = app.get_webview_window("settings") {
-        #[cfg(windows)]
-        keycap::cancel();
-        resume_paused_hotkeys(app);
-        let _ = sw.close();
-    }
-    if let Some(fw) = app.get_webview_window("feedback") {
-        let _ = fw.hide();
-    }
+    hide_settings(app);
+    hide_feedback(app);
     let should_hide_qb = {
         let state = app.state::<AppState>();
         let qb = lock(&state.quickbar);
@@ -122,7 +116,13 @@ pub(crate) fn is_any_app_window_foreground(app: &AppHandle) -> bool {
     {
         return true;
     }
-    for label in ["settings", "feedback"] {
+    for (label, revealed) in [
+        ("settings", SETTINGS_REVEALED.load(Ordering::SeqCst)),
+        ("feedback", FEEDBACK_REVEALED.load(Ordering::SeqCst)),
+    ] {
+        if !revealed {
+            continue;
+        }
         if let Some(w) = app.get_webview_window(label) {
             #[cfg(windows)]
             if let Ok(raw) = w.hwnd()
@@ -160,9 +160,16 @@ pub(crate) fn hide_main(app: &AppHandle) {
 pub(crate) fn toggle_main(app: &AppHandle, strict: bool) {
     if let Some(w) = app.get_window("main") {
         let main_visible = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
-        let companion_visible = ["settings", "feedback"].iter().any(|label| {
-            app.get_webview_window(label)
-                .is_some_and(|cw| cw.is_visible().unwrap_or(false) && !cw.is_minimized().unwrap_or(false))
+        let companion_visible = [
+            ("settings", SETTINGS_REVEALED.load(Ordering::SeqCst)),
+            ("feedback", FEEDBACK_REVEALED.load(Ordering::SeqCst)),
+        ]
+        .iter()
+        .any(|(label, revealed)| {
+            *revealed
+                && app
+                    .get_webview_window(label)
+                    .is_some_and(|cw| cw.is_visible().unwrap_or(false) && !cw.is_minimized().unwrap_or(false))
         });
         let any_visible = main_visible || companion_visible;
         if main_visible
@@ -181,31 +188,104 @@ pub(crate) fn toggle_main(app: &AppHandle, strict: bool) {
     }
 }
 
-/// Settings window lifecycle. WebView2 does not load pages in a hidden window, so the window is instead built
-/// "parked": fully transparent (layered alpha 0), click-through and without a taskbar button, while still loading and
-/// rendering normally. It is brought on-screen once its front end has painted (and, if quick enough, hydrated), so
-/// users never see an empty frame pop in. `prewarm_settings` lets the title bar start building it while the pointer is
-/// still dwelling on the gear button, which makes the click feel instant.
+/// Warm-resident Settings window lifecycle.
+/// Built once parked (alpha 0, click-through) with full settings/bridge/update snapshot embedded
+/// synchronously in `window.__POCKETAI_BOOT__`, then kept hidden in low-memory mode on close so
+/// every subsequent open wakes in a single frame (<20ms) instead of rebuilding WebView2 (~500ms).
 pub(crate) static SETTINGS_PAINTED: AtomicBool = AtomicBool::new(false);
 pub(crate) static SETTINGS_READY: AtomicBool = AtomicBool::new(false);
 pub(crate) static SETTINGS_WANT_SHOW: AtomicBool = AtomicBool::new(false);
 pub(crate) static SETTINGS_REVEALED: AtomicBool = AtomicBool::new(false);
 pub(crate) static SETTINGS_PENDING_SECTION: Mutex<Option<String>> = Mutex::new(None);
-pub(crate) const SETTINGS_REVEAL_FALLBACK_MS: u64 = 1200;
-pub(crate) const SETTINGS_PREWARM_TTL_MS: u64 = 8000;
+pub(crate) static SETTINGS_CURRENT_VIEW: Mutex<String> = Mutex::new(String::new());
+pub(crate) const SETTINGS_REVEAL_FALLBACK_MS: u64 = 800;
+
+#[derive(Serialize, Clone)]
+pub(crate) struct SettingsWakePayload {
+    pub(crate) version: String,
+    pub(crate) settings: SettingsView,
+    pub(crate) bridge: bridge::BridgeStatusView,
+    pub(crate) cached_update: Option<updater::UpdateCheckResult>,
+    pub(crate) focus_section: Option<String>,
+    pub(crate) need_ack: bool,
+}
+
+pub(crate) fn collect_settings_view(state: &AppState) -> SettingsView {
+    let (actions, actions_error) = {
+        let catalog = lock(&state.actions);
+        (catalog.list(), catalog.load_error.clone())
+    };
+    let settings = lock(&state.settings).clone();
+    let hotkey_error = lock(&state.startup_hotkey_error).clone();
+    let capture_hotkey_error = lock(&state.startup_capture_error).clone();
+    SettingsView {
+        settings,
+        hotkey_error,
+        capture_hotkey_error,
+        launch_at_startup: startup::is_enabled(),
+        actions,
+        actions_error,
+    }
+}
+
+pub(crate) fn build_settings_wake_payload(
+    app: &AppHandle,
+    focus_section: Option<String>,
+    need_ack: bool,
+) -> SettingsWakePayload {
+    let state = app.state::<AppState>();
+    let settings = collect_settings_view(&state);
+    let bridge = state.bridge.status_view();
+    let cached_update = lock(&state.latest_update).clone();
+    SettingsWakePayload {
+        version: app.package_info().version.to_string(),
+        settings,
+        bridge,
+        cached_update,
+        focus_section,
+        need_ack,
+    }
+}
+
+fn center_webview_on_cursor_monitor(app: &AppHandle, w: &tauri::WebviewWindow) {
+    if let (Ok(sz), Some(mon)) = (w.outer_size(), placement::cursor_monitor(app)) {
+        placement::apply_webview_bounds_atomic(w, placement::center_rect(sz.width, sz.height, mon.work));
+    }
+}
+
+pub(crate) fn hide_settings(app: &AppHandle) {
+    SETTINGS_WANT_SHOW.store(false, Ordering::SeqCst);
+    SETTINGS_REVEALED.store(false, Ordering::SeqCst);
+    #[cfg(windows)]
+    keycap::cancel();
+    resume_paused_hotkeys(app);
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = app.emit_to("settings", "settings-hidden", ());
+        placement::set_window_invisible(&w, false);
+        let _ = w.set_skip_taskbar(true);
+        let _ = w.hide();
+    }
+    if let Some(wv) = app.get_webview("settings") {
+        memory::set_memory_low(&wv, true);
+    }
+}
 
 pub(crate) fn reveal_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
-        let first_reveal = !SETTINGS_REVEALED.swap(true, Ordering::SeqCst);
-        if first_reveal {
-            // Same spot it was built at (centred); just make it visible and clickable again.
+        if let Some(wv) = app.get_webview("settings") {
+            memory::set_memory_low(&wv, false);
+        }
+        let first_show = !SETTINGS_REVEALED.swap(true, Ordering::SeqCst);
+        if first_show {
+            center_webview_on_cursor_monitor(app, &w);
             let _ = w.set_skip_taskbar(false);
             placement::set_window_invisible(&w, false);
         }
         let _ = w.show();
-        let _ = w.set_focus();
-        if first_reveal {
-            let _ = app.emit_to("settings", "settings-revealed", ());
+        if let Some(win) = app.get_window("settings") {
+            placement::force_foreground(&win);
+        } else {
+            let _ = w.set_focus();
         }
         let pending = SETTINGS_PENDING_SECTION.lock().unwrap().take();
         if let Some(sec) = pending {
@@ -229,13 +309,24 @@ pub(crate) fn schedule_settings_reveal(app: &AppHandle, ms: u64) {
 }
 
 pub(crate) fn build_settings_window(app: &AppHandle, url: String) {
-    let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
+    let snapshot = build_settings_wake_payload(app, None, false);
+    let theme_mode = snapshot.settings.settings.theme.clone();
     let theme = theme_of(&theme_mode);
-    let boot_js = boot_init_script(
-        &theme_mode,
-        &json!({ "theme": theme_mode }).to_string(),
-        cfg!(windows),
-    );
+    let initial_view = url
+        .split_once('#')
+        .map(|(_, h)| h)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("settings")
+        .to_string();
+    *SETTINGS_CURRENT_VIEW.lock().unwrap() = initial_view;
+    let boot_payload = json!({
+        "theme": theme_mode,
+        "version": snapshot.version,
+        "settings": snapshot.settings,
+        "bridge": snapshot.bridge,
+        "cached_update": snapshot.cached_update,
+    });
+    let boot_js = boot_init_script(&theme_mode, &boot_payload.to_string(), cfg!(windows));
     let (sw, sh) = outer_size_for_card(540.0, 680.0);
     let (min_sw, min_sh) = outer_size_for_card(480.0, 520.0);
     let mut builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
@@ -278,48 +369,81 @@ pub(crate) fn build_settings_window(app: &AppHandle, url: String) {
         let _ = w.set_theme(theme);
         #[cfg(windows)]
         let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
-        let app_on_destroy = app.clone();
-        w.on_window_event(move |ev| {
-            if let WindowEvent::Destroyed = ev {
+        let app_on_event = app.clone();
+        w.on_window_event(move |ev| match ev {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                hide_settings(&app_on_event);
+            }
+            WindowEvent::Destroyed => {
                 SETTINGS_PAINTED.store(false, Ordering::SeqCst);
                 SETTINGS_READY.store(false, Ordering::SeqCst);
                 SETTINGS_WANT_SHOW.store(false, Ordering::SeqCst);
                 SETTINGS_REVEALED.store(false, Ordering::SeqCst);
                 *SETTINGS_PENDING_SECTION.lock().unwrap() = None;
+                *SETTINGS_CURRENT_VIEW.lock().unwrap() = String::new();
                 #[cfg(windows)]
                 keycap::cancel();
-                resume_paused_hotkeys(&app_on_destroy);
+                resume_paused_hotkeys(&app_on_event);
             }
+            _ => {}
         });
     }
 }
 
+pub(crate) fn prewarm_settings_resident(app: &AppHandle) {
+    if app.get_webview_window("settings").is_some() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if app.get_webview_window("settings").is_some() {
+            return;
+        }
+        build_settings_window(&app, "settings.html".to_string());
+    });
+}
+
 pub(crate) fn open_settings(app: &AppHandle, focus_section: Option<String>) {
     let app = app.clone();
+    let target_view = focus_section
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("settings")
+        .to_string();
     // Window creation must not run on the event loop thread on Windows.
     tauri::async_runtime::spawn(async move {
         SETTINGS_WANT_SHOW.store(true, Ordering::SeqCst);
-        if app.get_webview_window("settings").is_some() {
+        if let Some(w) = app.get_webview_window("settings") {
             if SETTINGS_READY.load(Ordering::SeqCst) {
                 let _ = SETTINGS_PENDING_SECTION.lock().unwrap().take();
-                let was_hidden = !SETTINGS_REVEALED.load(Ordering::SeqCst);
-                if was_hidden
-                    && let Some(sec) = focus_section
-                {
-                    let _ = app.emit_to("settings", "settings-focus-section", sec);
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+                let cur_view = {
+                    let mut v = SETTINGS_CURRENT_VIEW.lock().unwrap();
+                    let prev = v.clone();
+                    *v = target_view.clone();
+                    prev
+                };
+                let was_revealed = SETTINGS_REVEALED.load(Ordering::SeqCst);
+                if was_revealed || cur_view == target_view {
+                    // Same view already painted in backing surface: 0ms wait instant wake!
+                    let payload = build_settings_wake_payload(&app, Some(target_view), false);
+                    let _ = app.emit_to("settings", "settings-wake", &payload);
                     reveal_settings(&app);
                 } else {
-                    reveal_settings(&app);
-                    if let Some(sec) = focus_section {
-                        let _ = app.emit_to("settings", "settings-focus-section", sec);
+                    // Hidden on a different tab/section: repaint 1 frame while alpha=0 so zero wrong-tab flash.
+                    if let Some(wv) = app.get_webview("settings") {
+                        memory::set_memory_low(&wv, false);
                     }
+                    placement::set_window_invisible(&w, true);
+                    let _ = w.show();
+                    let payload = build_settings_wake_payload(&app, Some(target_view), true);
+                    let _ = app.emit_to("settings", "settings-wake", &payload);
+                    schedule_settings_reveal(&app, 90);
                 }
             } else {
                 // Prewarmed or just created and still loading: `settings_ready` reveals it once hydrated.
-                if focus_section.is_some() {
-                    *SETTINGS_PENDING_SECTION.lock().unwrap() = focus_section;
-                }
+                *SETTINGS_PENDING_SECTION.lock().unwrap() = Some(target_view.clone());
+                *SETTINGS_CURRENT_VIEW.lock().unwrap() = target_view;
                 schedule_settings_reveal(&app, SETTINGS_REVEAL_FALLBACK_MS);
             }
             return;
@@ -335,19 +459,36 @@ pub(crate) fn open_settings(app: &AppHandle, focus_section: Option<String>) {
 
 pub(crate) static FEEDBACK_READY: AtomicBool = AtomicBool::new(false);
 pub(crate) static FEEDBACK_REVEALED: AtomicBool = AtomicBool::new(false);
-const FEEDBACK_REVEAL_FALLBACK_MS: u64 = 1200;
+const FEEDBACK_REVEAL_FALLBACK_MS: u64 = 800;
+
+pub(crate) fn hide_feedback(app: &AppHandle) {
+    FEEDBACK_REVEALED.store(false, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("feedback") {
+        placement::set_window_invisible(&w, false);
+        let _ = w.set_skip_taskbar(true);
+        let _ = w.hide();
+    }
+    if let Some(wv) = app.get_webview("feedback") {
+        memory::set_memory_low(&wv, true);
+    }
+}
 
 pub(crate) fn reveal_feedback(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("feedback") {
-        let first_reveal = !FEEDBACK_REVEALED.swap(true, Ordering::SeqCst);
-        if first_reveal {
+        if let Some(wv) = app.get_webview("feedback") {
+            memory::set_memory_low(&wv, false);
+        }
+        let first_show = !FEEDBACK_REVEALED.swap(true, Ordering::SeqCst);
+        if first_show {
+            center_webview_on_cursor_monitor(app, &w);
             let _ = w.set_skip_taskbar(false);
             placement::set_window_invisible(&w, false);
         }
         let _ = w.show();
-        let _ = w.set_focus();
-        if first_reveal {
-            let _ = app.emit_to("feedback", "feedback-revealed", ());
+        if let Some(win) = app.get_window("feedback") {
+            placement::force_foreground(&win);
+        } else {
+            let _ = w.set_focus();
         }
     }
 }
@@ -375,11 +516,21 @@ pub(crate) fn open_feedback(app: &AppHandle) {
             }
             return;
         }
-        let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
+        let (theme_mode, contact) = {
+            let state = app.state::<AppState>();
+            let s = lock(&state.settings);
+            (s.theme.clone(), s.feedback_contact.clone())
+        };
         let theme = theme_of(&theme_mode);
         let boot_js = boot_init_script(
             &theme_mode,
-            &json!({ "theme": theme_mode }).to_string(),
+            &json!({
+                "theme": theme_mode,
+                "version": app.package_info().version.to_string(),
+                "contact": contact,
+                "issues_url": feedback::GITHUB_ISSUES_URL,
+            })
+            .to_string(),
             cfg!(windows),
         );
         let (fw, fh) = outer_size_for_card(460.0, 540.0);
@@ -427,11 +578,17 @@ pub(crate) fn open_feedback(app: &AppHandle) {
             let _ = w.set_theme(theme);
             #[cfg(windows)]
             let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
-            w.on_window_event(|ev| {
-                if let WindowEvent::Destroyed = ev {
+            let app_on_event = app.clone();
+            w.on_window_event(move |ev| match ev {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    hide_feedback(&app_on_event);
+                }
+                WindowEvent::Destroyed => {
                     FEEDBACK_READY.store(false, Ordering::SeqCst);
                     FEEDBACK_REVEALED.store(false, Ordering::SeqCst);
                 }
+                _ => {}
             });
             schedule_feedback_reveal(&app, FEEDBACK_REVEAL_FALLBACK_MS);
         }

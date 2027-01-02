@@ -9,8 +9,8 @@ use crate::actionbar::close_actionbar_internal;
 use crate::client_views::show_client;
 use crate::commands::actions::emit_actions_changed;
 use crate::companion_windows::{
-    build_settings_window, reveal_settings, SETTINGS_PAINTED, SETTINGS_PREWARM_TTL_MS,
-    SETTINGS_READY, SETTINGS_REVEALED, SETTINGS_WANT_SHOW,
+    collect_settings_view, prewarm_settings_resident, reveal_settings, SETTINGS_PAINTED,
+    SETTINGS_READY, SETTINGS_WANT_SHOW,
 };
 use crate::hotkeys::{register_all_hotkeys, resume_paused_hotkeys, unregister_all_hotkeys};
 #[cfg(windows)]
@@ -36,6 +36,7 @@ pub(crate) fn settings_painted() {
 }
 
 /// Front end finished hydrating its controls. Returns whether the window was revealed now.
+/// If loaded purely in background prewarm, parks cleanly as a hidden low-memory resident window.
 #[tauri::command]
 pub(crate) fn settings_ready(app: AppHandle) -> bool {
     SETTINGS_READY.store(true, Ordering::SeqCst);
@@ -43,49 +44,27 @@ pub(crate) fn settings_ready(app: AppHandle) -> bool {
         reveal_settings(&app);
         true
     } else {
+        if let Some(w) = app.get_webview_window("settings") {
+            placement::set_window_invisible(&w, false);
+            let _ = w.set_skip_taskbar(true);
+            let _ = w.hide();
+        }
+        if let Some(wv) = app.get_webview("settings") {
+            memory::set_memory_low(&wv, true);
+        }
         false
     }
 }
 
-/// Pointer is dwelling on the gear button: start building the settings window parked so the click feels instant.
+/// Ensure the warm-resident settings window exists so opening it is instant.
 #[tauri::command]
 pub(crate) fn prewarm_settings(app: AppHandle) {
-    if app.get_webview_window("settings").is_some() {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        if app.get_webview_window("settings").is_some() {
-            return;
-        }
-        build_settings_window(&app, "settings.html".to_string());
-        tokio::time::sleep(Duration::from_millis(SETTINGS_PREWARM_TTL_MS)).await;
-        // Never opened: drop it again so the idle footprint stays tiny.
-        if !SETTINGS_WANT_SHOW.load(Ordering::SeqCst)
-            && !SETTINGS_REVEALED.load(Ordering::SeqCst)
-            && let Some(w) = app.get_webview_window("settings")
-        {
-            let _ = w.close();
-        }
-    });
+    prewarm_settings_resident(&app);
 }
 
 #[tauri::command]
 pub(crate) fn get_settings(state: State<AppState>) -> SettingsView {
-    let (actions, actions_error) = {
-        let catalog = lock(&state.actions);
-        (catalog.list(), catalog.load_error.clone())
-    };
-    let settings = lock(&state.settings).clone();
-    let hotkey_error = lock(&state.startup_hotkey_error).clone();
-    let capture_hotkey_error = lock(&state.startup_capture_error).clone();
-    SettingsView {
-        settings,
-        hotkey_error,
-        capture_hotkey_error,
-        launch_at_startup: startup::is_enabled(),
-        actions,
-        actions_error,
-    }
+    collect_settings_view(&state)
 }
 
 #[tauri::command]

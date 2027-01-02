@@ -50,7 +50,9 @@ use bridge_handlers::{dispatch_bridge_uri, TauriBridgeHandler};
 use overlays::{ensure_quickbar_window, hide_quickbar, present_quickbar, show_floating_orb};
 #[cfg(target_os = "macos")]
 use companion_windows::main_is_open;
-use companion_windows::{open_feedback, open_settings, show_main, toggle_main};
+use companion_windows::{
+    open_feedback, open_settings, prewarm_settings_resident, show_main, toggle_main,
+};
 
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,6 +201,7 @@ pub fn run() {
             commands::window::win_close,
             commands::window::show_settings,
             commands::window::show_settings_section,
+            commands::window::settings_set_view,
             commands::window::show_feedback,
             commands::window::feedback_ready,
             commands::misc::get_feedback_meta,
@@ -357,6 +360,14 @@ pub fn run() {
                             let _ = app_upd.emit_to("settings", "update-available", &res);
                         }
                     }
+                });
+            }
+
+            if !open_settings_about_arg && !open_settings_bridge_arg && !open_settings_arg {
+                let app_warm_settings = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    prewarm_settings_resident(&app_warm_settings);
                 });
             }
 

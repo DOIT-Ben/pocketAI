@@ -226,13 +226,9 @@ button:disabled { cursor: not-allowed; }
   transform: translateX(16px);
 }
 
-/* Soft reveal used when a chrome surface appears (action bar, settings window) */
+/* Soft reveal used when an inline chrome strip appears (action bar) */
 @keyframes reveal-in {
   from { opacity: 0; transform: translateY(-3px); }
-  to { opacity: 1; transform: none; }
-}
-@keyframes reveal-pop {
-  from { opacity: 0; transform: scale(0.985); }
   to { opacity: 1; transform: none; }
 }
 
@@ -240,11 +236,9 @@ button:disabled { cursor: not-allowed; }
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
 
-/* Window reveal (settings / feedback): stay invisible until hydrated, then play a single soft pop-in */
-:root.reveal-armed .shell { opacity: 0; }
-:root.reveal-armed .switch,
-:root.reveal-armed .switch::after { transition: none !important; }
-:root.reveal .shell { animation: reveal-pop 140ms var(--ease) both; }
+/* Suppress switch slide transitions during initial synchronous hydration before first paint */
+:root:not([data-ready="true"]) .switch,
+:root:not([data-ready="true"]) .switch::after { transition: none !important; }
 
 /* Windows custom smooth 16px rounded frame & 8-direction native resize strips */
 :root[data-win-frame="true"],
