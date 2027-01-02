@@ -3,10 +3,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager};
 
 use crate::actionbar::present_selection;
+use crate::overlays::{sync_floating_orb_runtime, sync_selection_popup_runtime};
 use crate::settings_store::{orb_tray_label, quickbar_tray_label, save_settings, Settings};
 use crate::{
-    app_quit, lock, open_feedback, open_settings, placement, selection, sync_floating_orb_runtime,
-    sync_selection_popup_runtime, toggle_main, AppState,
+    app_quit, lock, open_feedback, open_settings, placement, selection, toggle_main, AppState,
 };
 
 pub(crate) fn setup_tray(app: &tauri::App, handle: &AppHandle, settings: &Settings) -> tauri::Result<()> {
