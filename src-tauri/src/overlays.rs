@@ -8,10 +8,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Windo
 
 use crate::companion_windows::main_is_open;
 use crate::inject_scripts::boot_init_script;
-use crate::layout::{
-    ORB_DOCKED_H, ORB_DOCKED_W, ORB_EXPANDED_H, ORB_EXPANDED_W, QUICKBAR_PILL_H,
-    QUICKBAR_PILL_W,
-};
+use crate::layout::{ORB_DOCKED_H, ORB_DOCKED_W, QUICKBAR_PILL_H, QUICKBAR_PILL_W};
+#[cfg(windows)]
+use crate::layout::{ORB_EXPANDED_H, ORB_EXPANDED_W};
 #[cfg(windows)]
 use crate::settings_store::{compute_orb_drag_bounds, compute_orb_rect, interpolate_orb_snap_rect};
 use crate::settings_store::{
