@@ -6,10 +6,11 @@ use serde::{Deserialize, Serialize};
 use tauri::window::Color;
 use tauri::{AppHandle, Manager, Theme, Window};
 
-use crate::{
-    actions, lock, placement, selbar, AppState, ORB_DOCKED_H, ORB_DOCKED_W, ORB_EDGE_SNAP_MARGIN,
-    ORB_EXPANDED_H, ORB_EXPANDED_W, ORB_MENU_H, ORB_MENU_W,
+use crate::layout::{
+    ORB_DOCKED_H, ORB_DOCKED_W, ORB_EDGE_SNAP_MARGIN, ORB_EXPANDED_H, ORB_EXPANDED_W, ORB_MENU_H,
+    ORB_MENU_W,
 };
+use crate::{actions, lock, placement, selbar, AppState};
 
 pub(crate) fn default_true() -> bool {
     true
