@@ -21,6 +21,7 @@ mod actions;
 mod bridge;
 mod clients;
 mod feedback;
+pub(crate) mod hotkeys;
 #[cfg(windows)]
 mod inject_scripts;
 #[cfg(windows)]
@@ -36,6 +37,7 @@ mod updater;
 #[cfg(windows)]
 use inject_scripts::{WIN_FRAME_INIT_JS, site_corner_clip_script};
 use settings_store::*;
+use hotkeys::{register_all_hotkeys, resume_paused_hotkeys, unregister_all_hotkeys};
 
 const TITLEBAR_H: f64 = 40.0;
 const ACTIONBAR_H: f64 = 40.0;
@@ -138,66 +140,6 @@ pub(crate) struct AppState {
     pub(crate) latest_update: Mutex<Option<updater::UpdateCheckResult>>,
     pub(crate) tray_quickbar_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     pub(crate) tray_orb_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-}
-
-// ---------------------------------------------------------------- hotkeys
-
-fn unregister_all_hotkeys(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let (toggle, capture) = {
-        let s = state.settings.lock().unwrap();
-        (s.hotkey.clone(), s.capture_hotkey.clone())
-    };
-    let gs = app.global_shortcut();
-    for raw in [toggle, capture] {
-        if let Ok(sc) = raw.parse::<Shortcut>() {
-            let _ = gs.unregister(sc);
-        }
-    }
-}
-
-fn register_all_hotkeys(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let (toggle, capture) = {
-        let s = state.settings.lock().unwrap();
-        (s.hotkey.clone(), s.capture_hotkey.clone())
-    };
-    let gs = app.global_shortcut();
-
-    let toggle_err = match toggle.parse::<Shortcut>() {
-        Ok(sc) => {
-            if gs.register(sc).is_err() {
-                Some(format!("唤起快捷键 {toggle} 已被其他程序占用，请重新录入"))
-            } else {
-                None
-            }
-        }
-        Err(_) => Some(format!("唤起快捷键 {toggle} 无效，请重新录入")),
-    };
-    *state.startup_hotkey_error.lock().unwrap() = toggle_err;
-
-    let capture_err = if capture.trim().is_empty() {
-        None
-    } else {
-        match capture.parse::<Shortcut>() {
-            Ok(sc) => {
-                if gs.register(sc).is_err() {
-                    Some(format!("取词快捷键 {capture} 已被其他程序占用，请重新录入"))
-                } else {
-                    None
-                }
-            }
-            Err(_) => Some(format!("取词快捷键 {capture} 无效，请重新录入")),
-        }
-    };
-    *state.startup_capture_error.lock().unwrap() = capture_err;
-}
-
-fn resume_paused_hotkeys(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    if state.hotkey_paused.swap(false, Ordering::SeqCst) {
-        register_all_hotkeys(app);
-    }
 }
 
 // ------------------------------------------------------------------ layout
