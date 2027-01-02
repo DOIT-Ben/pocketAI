@@ -903,7 +903,7 @@ function resetToPill(payload: QuickbarShowPayload) {
   updateSpeakButtons();
 
   const desiredW = currentPillWidth();
-  if (desiredW !== PILL_BASE_W) {
+  if (Math.abs(window.innerWidth - desiredW) > 2) {
     void invoke("quickbar_resize", {
       width: desiredW,
       height: PILL_H,
@@ -1088,6 +1088,28 @@ void listen("quickbar-hidden", () => {
   cardQuote.textContent = "";
   lastConversationUrl = null;
   currentCustomInstruction = null;
+  cardOpen = false;
+  askMode = false;
+  loading = false;
+  pinned = false;
+  pillMenuOpen = false;
+  pillMoreOpen = false;
+  cardMenuOpen = false;
+  // Reset DOM shell back to clean pill while hidden so the next show never flashes an old Answer Card.
+  stage.dataset.view = "pill";
+  pillBar.hidden = false;
+  pillMain.hidden = false;
+  pillAskForm.hidden = true;
+  answerCard.hidden = true;
+  pillModelMenu.hidden = true;
+  pillMoreMenu.hidden = true;
+  cardModelMenu.hidden = true;
+  btnPin.setAttribute("aria-pressed", "false");
+  btnPillModel.setAttribute("aria-expanded", "false");
+  btnPillMore.setAttribute("aria-expanded", "false");
+  btnCardModel.setAttribute("aria-expanded", "false");
+  btnCopy.textContent = "复制";
+  btnCopy.classList.remove("copied");
   if (copyHideTimer !== null) clearTimeout(copyHideTimer);
   copyHideTimer = null;
   stopSpeaking();

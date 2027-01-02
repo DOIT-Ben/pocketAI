@@ -1,6 +1,10 @@
+use std::sync::atomic::Ordering;
+
 use tauri::{AppHandle, Emitter, Manager, State, Window};
 
-use crate::companion_windows::{dismiss_companion_windows, open_feedback, open_settings};
+use crate::companion_windows::{
+    dismiss_companion_windows, open_feedback, open_settings, reveal_feedback, FEEDBACK_READY,
+};
 use crate::layout::{flush_pending_bounds_save, schedule_hide_suspend};
 use crate::settings_store::save_settings;
 use crate::{placement, AppState};
@@ -136,4 +140,11 @@ pub(crate) fn show_settings_section(app: AppHandle, section: String) {
 #[tauri::command]
 pub(crate) fn show_feedback(app: AppHandle) {
     open_feedback(&app);
+}
+
+#[tauri::command]
+pub(crate) fn feedback_ready(app: AppHandle) -> bool {
+    FEEDBACK_READY.store(true, Ordering::SeqCst);
+    reveal_feedback(&app);
+    true
 }

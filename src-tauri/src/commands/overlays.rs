@@ -24,8 +24,9 @@ use crate::overlays::{
 #[cfg(target_os = "macos")]
 use crate::overlays::snap_orb_to_edge;
 use crate::overlays::{
-    apply_orb_mode_bounds, apply_quickbar_bounds, hide_quickbar, sync_selection_popup_runtime,
-    webview_window_hwnd, work_area_and_scale_for_anchor, ORB_DRAGGING, ORB_DRAG_GEN,
+    apply_orb_mode_bounds, apply_quickbar_bounds, hide_quickbar, reveal_orb_if_enabled,
+    sync_selection_popup_runtime, webview_window_hwnd, work_area_and_scale_for_anchor,
+    ORB_DRAGGING, ORB_DRAG_GEN, ORB_READY,
 };
 #[cfg(windows)]
 use crate::settings_store::clamp_grab_ratio;
@@ -84,14 +85,24 @@ pub(crate) async fn reset_floating_orb_position(app: AppHandle) {
 
 #[tauri::command]
 pub(crate) fn orb_ready(app: AppHandle, state: State<AppState>) -> OrbInitPayload {
-    let s = lock(&state.settings);
-    OrbInitPayload {
-        side: s.floating_orb_side.clone(),
-        docked: s.floating_orb_x_ratio.is_none(),
-        theme: s.theme.clone(),
-        main_open: main_is_open(&app),
-        selection_popup_enabled: s.selection_popup_enabled,
+    let (enabled, payload) = {
+        let s = lock(&state.settings);
+        (
+            s.floating_orb_enabled,
+            OrbInitPayload {
+                side: s.floating_orb_side.clone(),
+                docked: s.floating_orb_x_ratio.is_none(),
+                theme: s.theme.clone(),
+                main_open: main_is_open(&app),
+                selection_popup_enabled: s.selection_popup_enabled,
+            },
+        )
+    };
+    ORB_READY.store(true, Ordering::SeqCst);
+    if enabled {
+        reveal_orb_if_enabled(&app);
     }
+    payload
 }
 
 #[tauri::command]

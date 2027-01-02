@@ -880,6 +880,12 @@ textarea.field { min-height: 68px; resize: vertical; }
 .update-progress-bar { background: var(--brand); }
 .tab-btn.has-update::after { background: var(--brand); }
 .pill-btn.danger-confirm { color: var(--on-color); }
+.text-btn.danger-confirm {
+  color: var(--danger);
+  background: var(--danger-soft);
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+}
 .tab-btn:focus-visible { outline-offset: -2px; }
 
 /* Readable secondary copy (11.5 -> 12px) */

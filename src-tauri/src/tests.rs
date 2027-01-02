@@ -314,6 +314,27 @@ fn outer_size_for_card_adds_double_gutter() {
     }
 }
 
+#[test]
+fn quickbar_pill_width_matches_action_name_lengths() {
+    let default_actions = vec![
+        actions::ActionDef { id: "translate".into(), name: "翻译".into(), instruction: String::new(), builtin: true, overridden: false },
+        actions::ActionDef { id: "explain".into(), name: "解释".into(), instruction: String::new(), builtin: true, overridden: false },
+        actions::ActionDef { id: "summarize".into(), name: "总结".into(), instruction: String::new(), builtin: true, overridden: false },
+        actions::ActionDef { id: "polish".into(), name: "润色".into(), instruction: String::new(), builtin: true, overridden: false },
+    ];
+    assert_eq!(compute_quickbar_pill_width(&default_actions), 562.0);
+
+    let longer = vec![
+        actions::ActionDef { id: "question".into(), name: "随手问".into(), instruction: String::new(), builtin: true, overridden: false },
+        actions::ActionDef { id: "code".into(), name: "逐行代码解释".into(), instruction: String::new(), builtin: false, overridden: false },
+        actions::ActionDef { id: "pros".into(), name: "总结优缺点".into(), instruction: String::new(), builtin: false, overridden: false },
+        actions::ActionDef { id: "translate".into(), name: "翻译".into(), instruction: String::new(), builtin: true, overridden: false },
+        actions::ActionDef { id: "explain".into(), name: "解释".into(), instruction: String::new(), builtin: true, overridden: false },
+    ];
+    // 6 + 5 + 2 + 2 = 15 units -> extra 7 -> 562 + 91 = 653
+    assert_eq!(compute_quickbar_pill_width(&longer), 653.0);
+}
+
 #[cfg(windows)]
 #[test]
 fn site_corner_clip_script_embeds_radius_and_hook() {

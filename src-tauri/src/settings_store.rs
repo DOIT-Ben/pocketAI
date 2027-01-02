@@ -582,6 +582,20 @@ pub(crate) fn save_settings(app: &AppHandle, s: &MutexGuard<'_, Settings>) {
     app.state::<AppState>().settings_writer.enqueue(s);
 }
 
+pub(crate) fn compute_quickbar_pill_width(actions: &[crate::actions::ActionDef]) -> f64 {
+    const PILL_MAX_ACTIONS: usize = 4;
+    const PILL_BASE_W: f64 = 562.0;
+    let units: usize = actions
+        .iter()
+        .filter(|a| a.id != "question")
+        .take(PILL_MAX_ACTIONS)
+        .map(|a| a.name.chars().count().clamp(2, 6))
+        .sum();
+    let total_units = if units == 0 { 8 } else { units };
+    let extra = total_units.saturating_sub(8) as f64;
+    (PILL_BASE_W + extra * 13.0).min(700.0)
+}
+
 pub(crate) fn theme_of(mode: &str) -> Option<Theme> {
     match mode {
         "light" => Some(Theme::Light),

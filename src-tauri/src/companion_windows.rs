@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde_json::json;
 use tauri::webview::WebviewBuilder;
 #[cfg(windows)]
 use tauri::window::Color;
@@ -14,8 +15,7 @@ use tauri::{
 use crate::actionbar::emit_selection_ui;
 use crate::client_views::show_client;
 use crate::hotkeys::resume_paused_hotkeys;
-#[cfg(windows)]
-use crate::inject_scripts::WIN_FRAME_INIT_JS;
+use crate::inject_scripts::boot_init_script;
 #[cfg(windows)]
 use crate::keycap;
 #[cfg(not(windows))]
@@ -231,6 +231,11 @@ pub(crate) fn schedule_settings_reveal(app: &AppHandle, ms: u64) {
 pub(crate) fn build_settings_window(app: &AppHandle, url: String) {
     let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
     let theme = theme_of(&theme_mode);
+    let boot_js = boot_init_script(
+        &theme_mode,
+        &json!({ "theme": theme_mode }).to_string(),
+        cfg!(windows),
+    );
     let (sw, sh) = outer_size_for_card(540.0, 680.0);
     let (min_sw, min_sh) = outer_size_for_card(480.0, 520.0);
     let mut builder = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App(url.into()))
@@ -244,6 +249,7 @@ pub(crate) fn build_settings_window(app: &AppHandle, url: String) {
         .accept_first_mouse(true)
         .focused(false)
         .skip_taskbar(true)
+        .initialization_script(boot_js)
         .center();
     #[cfg(target_os = "macos")]
     {
@@ -258,8 +264,7 @@ pub(crate) fn build_settings_window(app: &AppHandle, url: String) {
         builder = builder
             .decorations(false)
             .transparent(true)
-            .shadow(false)
-            .initialization_script(WIN_FRAME_INIT_JS);
+            .shadow(false);
     }
     #[cfg(all(not(target_os = "macos"), not(windows)))]
     {
@@ -297,9 +302,18 @@ pub(crate) fn open_settings(app: &AppHandle, focus_section: Option<String>) {
         if app.get_webview_window("settings").is_some() {
             if SETTINGS_READY.load(Ordering::SeqCst) {
                 let _ = SETTINGS_PENDING_SECTION.lock().unwrap().take();
-                reveal_settings(&app);
-                if let Some(sec) = focus_section {
+                let was_hidden = !SETTINGS_REVEALED.load(Ordering::SeqCst);
+                if was_hidden
+                    && let Some(sec) = focus_section
+                {
                     let _ = app.emit_to("settings", "settings-focus-section", sec);
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                    reveal_settings(&app);
+                } else {
+                    reveal_settings(&app);
+                    if let Some(sec) = focus_section {
+                        let _ = app.emit_to("settings", "settings-focus-section", sec);
+                    }
                 }
             } else {
                 // Prewarmed or just created and still loading: `settings_ready` reveals it once hydrated.
@@ -319,16 +333,55 @@ pub(crate) fn open_settings(app: &AppHandle, focus_section: Option<String>) {
     });
 }
 
+pub(crate) static FEEDBACK_READY: AtomicBool = AtomicBool::new(false);
+pub(crate) static FEEDBACK_REVEALED: AtomicBool = AtomicBool::new(false);
+const FEEDBACK_REVEAL_FALLBACK_MS: u64 = 1200;
+
+pub(crate) fn reveal_feedback(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("feedback") {
+        let first_reveal = !FEEDBACK_REVEALED.swap(true, Ordering::SeqCst);
+        if first_reveal {
+            let _ = w.set_skip_taskbar(false);
+            placement::set_window_invisible(&w, false);
+        }
+        let _ = w.show();
+        let _ = w.set_focus();
+        if first_reveal {
+            let _ = app.emit_to("feedback", "feedback-revealed", ());
+        }
+    }
+}
+
+fn schedule_feedback_reveal(app: &AppHandle, ms: u64) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+        if !FEEDBACK_REVEALED.load(Ordering::SeqCst) && app.get_webview_window("feedback").is_some()
+        {
+            reveal_feedback(&app);
+        }
+    });
+}
+
 pub(crate) fn open_feedback(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(w) = app.get_webview_window("feedback") {
-            let _ = w.show();
-            let _ = w.set_focus();
+        if app.get_webview_window("feedback").is_some() {
+            let _ = app.emit_to("feedback", "feedback-reopen", ());
+            if FEEDBACK_READY.load(Ordering::SeqCst) {
+                reveal_feedback(&app);
+            } else {
+                schedule_feedback_reveal(&app, FEEDBACK_REVEAL_FALLBACK_MS);
+            }
             return;
         }
         let theme_mode = app.state::<AppState>().settings.lock().unwrap().theme.clone();
         let theme = theme_of(&theme_mode);
+        let boot_js = boot_init_script(
+            &theme_mode,
+            &json!({ "theme": theme_mode }).to_string(),
+            cfg!(windows),
+        );
         let (fw, fh) = outer_size_for_card(460.0, 540.0);
         let (min_fw, min_fh) = outer_size_for_card(420.0, 460.0);
         let mut builder = WebviewWindowBuilder::new(
@@ -344,6 +397,9 @@ pub(crate) fn open_feedback(app: &AppHandle) {
         .minimizable(false)
         .always_on_top(true)
         .accept_first_mouse(true)
+        .focused(false)
+        .skip_taskbar(true)
+        .initialization_script(boot_js)
         .center();
         #[cfg(target_os = "macos")]
         {
@@ -358,18 +414,26 @@ pub(crate) fn open_feedback(app: &AppHandle) {
             builder = builder
                 .decorations(false)
                 .transparent(true)
-                .shadow(false)
-                .initialization_script(WIN_FRAME_INIT_JS);
+                .shadow(false);
         }
         #[cfg(all(not(target_os = "macos"), not(windows)))]
         {
             builder = builder.decorations(false).shadow(true);
         }
         if let Ok(w) = builder.build() {
+            placement::set_window_invisible(&w, true);
+            let _ = w.set_skip_taskbar(true);
             placement::configure_macos_webview_window(&w);
             let _ = w.set_theme(theme);
             #[cfg(windows)]
             let _ = w.set_background_color(Some(Color(0, 0, 0, 0)));
+            w.on_window_event(|ev| {
+                if let WindowEvent::Destroyed = ev {
+                    FEEDBACK_READY.store(false, Ordering::SeqCst);
+                    FEEDBACK_REVEALED.store(false, Ordering::SeqCst);
+                }
+            });
+            schedule_feedback_reveal(&app, FEEDBACK_REVEAL_FALLBACK_MS);
         }
     });
 }
@@ -429,14 +493,26 @@ pub(crate) fn build_main_window(
         );
     }
 
+    let client = clients::find_or_default(&settings.client);
+    let ui_boot_js = boot_init_script(
+        &settings.theme,
+        &json!({
+            "theme": settings.theme,
+            "client": client.id,
+            "pinned": settings.pinned,
+        })
+        .to_string(),
+        cfg!(windows),
+    );
     let (w, h) = logical_size(&window);
     #[cfg(windows)]
     let ui_builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
         .transparent(true)
-        .initialization_script(WIN_FRAME_INIT_JS)
+        .initialization_script(ui_boot_js)
         .accept_first_mouse(true);
     #[cfg(not(windows))]
     let ui_builder = WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+        .initialization_script(ui_boot_js)
         .accept_first_mouse(true);
     #[cfg(windows)]
     let (ui_w, ui_h) = (w, h);
@@ -450,7 +526,6 @@ pub(crate) fn build_main_window(
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(ui_w, ui_h),
     )?;
-    let client = clients::find_or_default(&settings.client);
     if !start_background
         && let Err(error) = show_client(&handle, &window, client.id)
     {

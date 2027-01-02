@@ -55,6 +55,18 @@ function renderPin(on: boolean) {
   pin.setAttribute("aria-pressed", String(on));
 }
 
+// Synchronously hydrate theme, active client pill, and pin icon before first paint.
+const boot = (
+  window as unknown as {
+    __POCKETAI_BOOT__?: { theme?: string; client?: string; pinned?: boolean };
+  }
+).__POCKETAI_BOOT__;
+if (boot) {
+  if (boot.theme) applyThemeAttr(boot.theme);
+  if (boot.client) seg.set(boot.client);
+  if (typeof boot.pinned === "boolean") renderPin(boot.pinned);
+}
+
 const toggleActionsBtn = document.getElementById("toggle-actions")!;
 function renderActionsOpen(open: boolean) {
   toggleActionsBtn.classList.toggle("on", open);

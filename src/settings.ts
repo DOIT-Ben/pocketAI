@@ -180,8 +180,67 @@ const btnCloseNotes = document.getElementById("btn-close-notes") as HTMLButtonEl
 const autoCheckSwitch = document.getElementById("auto-check-updates") as HTMLButtonElement;
 const btnCopyDiag = document.getElementById("btn-copy-diag") as HTMLButtonElement;
 
+type ArmedInlineConfirm = {
+  btn: HTMLButtonElement;
+  idleLabel: string;
+  timer: number;
+};
+
+let armedInlineConfirm: ArmedInlineConfirm | null = null;
+
+function disarmInlineConfirm() {
+  if (!armedInlineConfirm) return;
+  const cur = armedInlineConfirm;
+  armedInlineConfirm = null;
+  window.clearTimeout(cur.timer);
+  if (cur.btn.isConnected) {
+    cur.btn.textContent = cur.idleLabel;
+    cur.btn.classList.remove("danger-confirm");
+  }
+}
+
+/**
+ * Lightweight two-step inline confirmation for destructive/reset actions.
+ * Returns `true` only on the second click while armed; first click arms and auto-reverts.
+ */
+function consumeInlineConfirm(
+  btn: HTMLButtonElement,
+  confirmLabel: string,
+  idleLabel: string,
+  timeoutMs = 3500,
+): boolean {
+  if (armedInlineConfirm && armedInlineConfirm.btn === btn) {
+    disarmInlineConfirm();
+    return true;
+  }
+  disarmInlineConfirm();
+  btn.textContent = confirmLabel;
+  btn.classList.add("danger-confirm");
+  const timer = window.setTimeout(() => {
+    if (armedInlineConfirm?.btn === btn) disarmInlineConfirm();
+  }, timeoutMs);
+  armedInlineConfirm = { btn, idleLabel, timer };
+  return false;
+}
+
+function flashButtonLabel(btn: HTMLButtonElement, tempLabel: string, idleLabel: string, ms = 1200) {
+  btn.textContent = tempLabel;
+  window.setTimeout(() => {
+    if (btn.isConnected && armedInlineConfirm?.btn !== btn) {
+      btn.textContent = idleLabel;
+    }
+  }, ms);
+}
+
+let settingsRevealed = false;
+function revealSettingsOnce() {
+  settingsRevealed = true;
+  replayReveal();
+}
+
 function switchTab(tab: "settings" | "about") {
   disarmQuitConfirm();
+  disarmInlineConfirm();
   const isAbout = tab === "about";
   tabSettings.setAttribute("aria-selected", String(!isAbout));
   tabAbout.setAttribute("aria-selected", String(isAbout));
@@ -198,8 +257,8 @@ function switchTab(tab: "settings" | "about") {
 // First frame: tell the host the static page is in place.
 window.setTimeout(() => void invoke("settings_painted").catch(() => {}), 40);
 // Safety net: never stay stuck invisible if reveal events are somehow missed.
-window.setTimeout(() => replayReveal(), 3000);
-void listen("settings-revealed", () => replayReveal());
+window.setTimeout(() => revealSettingsOnce(), 3000);
+void listen("settings-revealed", () => revealSettingsOnce());
 tabSettings.addEventListener("click", () => switchTab("settings"));
 initJumpNav(document.getElementById("jump-nav")!, viewSettings);
 tabAbout.addEventListener("click", () => switchTab("about"));
@@ -280,15 +339,19 @@ btnQuitApp.addEventListener("click", () => {
 });
 
 document.addEventListener("pointerdown", (e) => {
-  if (!quitConfirmArmed) return;
   const target = e.target as Node | null;
-  if (target && btnQuitApp.contains(target)) return;
-  disarmQuitConfirm();
+  if (quitConfirmArmed && !(target && btnQuitApp.contains(target))) {
+    disarmQuitConfirm();
+  }
+  if (armedInlineConfirm && !(target && armedInlineConfirm.btn.contains(target))) {
+    disarmInlineConfirm();
+  }
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && quitConfirmArmed) {
-    disarmQuitConfirm();
+  if (e.key === "Escape") {
+    if (quitConfirmArmed) disarmQuitConfirm();
+    if (armedInlineConfirm) disarmInlineConfirm();
   }
 });
 
@@ -369,21 +432,29 @@ zoomResetBtn.addEventListener("click", () => void applyZoom(100));
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
 void listen<string>("window-mode-changed", (ev) => windowMode.set(ev.payload, true));
 
-function focusSection(sec: string) {
+const SECTION_IDS: Record<string, string> = {
+  appearance: "sec-appearance",
+  hotkeys: "sec-hotkeys",
+  quickbar: "sec-quickbar",
+  general: "sec-general",
+  actions: "sec-actions",
+  bridge: "sec-bridge",
+};
+
+function focusSection(sec: string, smooth = settingsRevealed) {
   if (sec === "about") {
     switchTab("about");
     return;
   }
   switchTab("settings");
-  if (sec === "quickbar") {
-    document.getElementById("sec-quickbar")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  } else if (sec === "actions") {
-    document.getElementById("sec-actions")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  } else if (sec === "bridge") {
-    document.getElementById("sec-bridge")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const targetId = SECTION_IDS[sec];
+  if (targetId) {
+    document
+      .getElementById(targetId)
+      ?.scrollIntoView({ behavior: smooth ? "smooth" : "instant", block: "start" });
   }
 }
-void listen<string>("settings-focus-section", (ev) => focusSection(ev.payload));
+void listen<string>("settings-focus-section", (ev) => focusSection(ev.payload, settingsRevealed));
 
 // ----------------------------------------------------------- hotkey recorder
 
@@ -631,7 +702,10 @@ captureBtn.addEventListener("click", () => startRecord("capture"));
 
 resetHotkeysBtn.addEventListener("click", async () => {
   if (recordingSlot) {
-    cancelRecord(false, "reset");
+    cancelRecord(true, "reset-arm");
+  }
+  if (!consumeInlineConfirm(resetHotkeysBtn, "确认恢复？", "恢复默认")) {
+    return;
   }
   await enqueueHotkeyOp(async () => {
     const res = await invoke<{
@@ -644,6 +718,7 @@ resetHotkeysBtn.addEventListener("click", async () => {
     showKeys(hotkeyBtn, res.hotkey);
     showKeys(captureBtn, res.capture_hotkey);
     msg.textContent = res.error ?? "";
+    if (!res.error) flashButtonLabel(resetHotkeysBtn, "已恢复", "恢复默认", 1200);
   });
 });
 
@@ -885,9 +960,13 @@ excludedAppInput.addEventListener("keydown", (e) => {
   }
 });
 resetExcludedAppsBtn.addEventListener("click", async () => {
+  if (!consumeInlineConfirm(resetExcludedAppsBtn, "确认恢复？", "恢复默认")) {
+    return;
+  }
   const updated = await invoke<string[]>("reset_excluded_apps");
   renderExcludedApps(updated);
   if (!runningAppsPicker.hidden) void refreshRunningAppsPicker();
+  flashButtonLabel(resetExcludedAppsBtn, "已恢复", "恢复默认", 1200);
 });
 
 void listen<{ enabled: boolean; mode: string }>("selection-popup-changed", (ev) => {
@@ -1342,6 +1421,7 @@ function renderActions() {
         resetBtn.className = "text-btn muted";
         resetBtn.textContent = "恢复默认";
         resetBtn.addEventListener("click", async () => {
+          if (!consumeInlineConfirm(resetBtn, "确认恢复？", "恢复默认")) return;
           try {
             actions = await invoke<ActionDef[]>("reset_builtin_action", { id: item.id });
             actionsMsg.textContent = "";
@@ -1358,6 +1438,7 @@ function renderActions() {
         delBtn.className = "text-btn danger";
         delBtn.textContent = "删除";
         delBtn.addEventListener("click", async () => {
+          if (!consumeInlineConfirm(delBtn, "确认删除？", "删除")) return;
           try {
             actions = await invoke<ActionDef[]>("delete_custom_action", { id: item.id });
             expandedId = null;
@@ -1517,10 +1598,21 @@ bridgeCopyBtn.addEventListener("click", async () => {
   }
 });
 
+let bridgeTokenHintTimer: number | null = null;
 bridgeResetBtn.addEventListener("click", async () => {
+  if (!consumeInlineConfirm(bridgeResetBtn, "确认重置？", "重置密钥")) {
+    return;
+  }
   const updated = await invoke<BridgeStatusPayload>("reset_bridge_token");
   renderBridge(updated);
   bridgeMsg.textContent = "";
+  flashButtonLabel(bridgeResetBtn, "已重置", "重置密钥", 1500);
+  bridgeTokenMaskEl.textContent = "密钥已更新，请重新复制配置";
+  if (bridgeTokenHintTimer !== null) window.clearTimeout(bridgeTokenHintTimer);
+  bridgeTokenHintTimer = window.setTimeout(() => {
+    bridgeTokenHintTimer = null;
+    if (bridgeState) bridgeTokenMaskEl.textContent = maskToken(bridgeState.token);
+  }, 3000);
 });
 
 ollamaProbeBtn.addEventListener("click", async () => {
@@ -1672,14 +1764,9 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
   renderUpdateInfo(upd, false);
   aboutVerEl.textContent = `v${await getVersion()} · 稳定版`;
 
-  if (location.hash === "#about") {
-    focusSection("about");
-  } else if (location.hash === "#quickbar") {
-    focusSection("quickbar");
-  } else if (location.hash === "#actions") {
-    focusSection("actions");
-  } else if (location.hash === "#bridge") {
-    focusSection("bridge");
+  const initialHash = location.hash.replace(/^#/, "");
+  if (initialHash === "about" || initialHash in SECTION_IDS) {
+    focusSection(initialHash, false);
   }
 
   // Tell the host we are hydrated and painted: it keeps the window hidden until now, so no blank frame ever shows.
@@ -1687,8 +1774,8 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
   await new Promise<void>((r) => setTimeout(r, 40));
   try {
     const revealed = await invoke<boolean>("settings_ready");
-    if (revealed) replayReveal();
+    if (revealed) revealSettingsOnce();
   } catch {
-    replayReveal();
+    revealSettingsOnce();
   }
 })();

@@ -1,5 +1,20 @@
-#[cfg(windows)]
-pub(crate) const WIN_FRAME_INIT_JS: &str = "if(document.documentElement){document.documentElement.dataset.winFrame='true';}else{document.addEventListener('readystatechange',function(){if(document.documentElement)document.documentElement.dataset.winFrame='true';},{once:true});}";
+/// Injects synchronous initial boot state (`window.__POCKETAI_BOOT__`, forced `data-theme`,
+/// and Windows custom frame marker) before first paint to prevent theme/layout flashes.
+pub(crate) fn boot_init_script(theme: &str, boot_json: &str, win_frame: bool) -> String {
+    let theme_js = match theme {
+        "light" => "el.dataset.theme='light';",
+        "dark" => "el.dataset.theme='dark';",
+        _ => "",
+    };
+    let frame_js = if win_frame {
+        "el.dataset.winFrame='true';"
+    } else {
+        ""
+    };
+    format!(
+        "(function(){{window.__POCKETAI_BOOT__={boot_json};function a(){{var el=document.documentElement;if(!el)return;{frame_js}{theme_js}}}if(document.documentElement){{a();}}else{{document.addEventListener('readystatechange',a,{{once:true}});}}}})();"
+    )
+}
 
 #[cfg(windows)]
 pub(crate) fn site_corner_clip_script(initial_radius: u32) -> String {

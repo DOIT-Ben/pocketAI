@@ -75,6 +75,22 @@ function applyVisualState(next: OrbState) {
   menu.hidden = next !== "menu";
 }
 
+// Synchronously hydrate side/docked/theme/mainOpen before first paint.
+const boot = (
+  window as unknown as { __POCKETAI_BOOT__?: Partial<OrbInitPayload> }
+).__POCKETAI_BOOT__;
+if (boot) {
+  if (boot.side === "left" || boot.side === "right") side = boot.side;
+  if (typeof boot.docked === "boolean") docked = boot.docked;
+  if (typeof boot.main_open === "boolean") mainOpen = boot.main_open;
+  if (typeof boot.selection_popup_enabled === "boolean") {
+    selectionPopupEnabled = boot.selection_popup_enabled;
+  }
+  if (boot.theme) applyThemeAttr(boot.theme);
+  syncMenuLabels();
+  applyVisualState(docked ? "docked" : "expanded");
+}
+
 function expandOrb() {
   clearTimers();
   if (state === "menu") return;

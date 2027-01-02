@@ -21,8 +21,7 @@ pub(crate) mod client_views;
 pub(crate) mod commands;
 mod feedback;
 pub(crate) mod hotkeys;
-#[cfg(windows)]
-mod inject_scripts;
+pub(crate) mod inject_scripts;
 #[cfg(windows)]
 mod keycap;
 pub(crate) mod layout;
@@ -41,7 +40,7 @@ pub(crate) mod companion_windows;
 use inject_scripts::site_corner_clip_script;
 use settings_store::{actions_path, config_dir, load_settings, settings_path, QuickbarState, SelectionState, Settings, SettingsWriter};
 #[cfg(test)]
-use settings_store::{clamp_grab_ratio, compute_orb_drag_bounds, compute_orb_mode_rect, compute_orb_rect, decide_orb_drop, interpolate_orb_snap_rect, load_settings_from_path, pick_saved_monitor, save_settings_to_path};
+use settings_store::{clamp_grab_ratio, compute_orb_drag_bounds, compute_orb_mode_rect, compute_orb_rect, compute_quickbar_pill_width, decide_orb_drop, interpolate_orb_snap_rect, load_settings_from_path, pick_saved_monitor, save_settings_to_path};
 use hotkeys::register_all_hotkeys;
 use layout::{drain_window_tasks, flush_pending_bounds_save, schedule_focus_composer, RuntimeCache, WindowTasks};
 #[cfg(test)]
@@ -201,6 +200,7 @@ pub fn run() {
             commands::window::show_settings,
             commands::window::show_settings_section,
             commands::window::show_feedback,
+            commands::window::feedback_ready,
             commands::misc::get_feedback_meta,
             commands::misc::submit_feedback,
             commands::misc::open_external_url,

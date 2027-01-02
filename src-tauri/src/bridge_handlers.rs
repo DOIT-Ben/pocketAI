@@ -129,6 +129,7 @@ pub(crate) async fn open_predict_window_inner(
         }
         return Ok((label, false));
     }
+    let theme_mode = lock(&state.settings).theme.clone();
     let url = Url::parse(target.home).map_err(|e| e.to_string())?;
     let w = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(format!("pocketAI 网页算力 · {}", target.name))
@@ -138,6 +139,7 @@ pub(crate) async fn open_predict_window_inner(
         .center()
         .build()
         .map_err(|e| e.to_string())?;
+    let _ = w.set_theme(crate::settings_store::theme_of(&theme_mode));
     if visible {
         let _ = w.set_focus();
     }

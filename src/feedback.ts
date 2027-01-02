@@ -457,8 +457,23 @@ window.addEventListener("keydown", (e) => {
 });
 
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
+void listen("feedback-revealed", () => replayReveal());
+void listen("feedback-reopen", () => {
+  if (!thanksView.hidden) {
+    thanksView.hidden = true;
+    formView.hidden = false;
+    textEl.value = "";
+    selectedTags = [];
+    images = [];
+    lastReceiptId = "";
+    clearStatus();
+    renderTags();
+    renderImages();
+  }
+  textEl.focus();
+});
 
-window.setTimeout(() => replayReveal(), 1200);
+window.setTimeout(() => replayReveal(), 1500);
 
 (async () => {
   try {
@@ -466,8 +481,15 @@ window.setTimeout(() => replayReveal(), 1200);
     applyThemeAttr(meta.theme);
     if (meta.contact) contactEl.value = meta.contact;
     syncSendState();
-  } finally {
-    requestAnimationFrame(() => replayReveal());
-    textEl.focus();
+  } catch {
+    // Still reveal even if metadata fetch fails.
   }
+  await new Promise<void>((r) => setTimeout(r, 40));
+  try {
+    await invoke("feedback_ready");
+  } catch {
+    // Host fallback reveals window on its own.
+  }
+  replayReveal();
+  textEl.focus();
 })();

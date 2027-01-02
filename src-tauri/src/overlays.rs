@@ -1,5 +1,4 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[cfg(windows)]
 use std::time::Duration;
 
 use serde::Serialize;
@@ -7,6 +6,8 @@ use serde_json::json;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+use crate::companion_windows::main_is_open;
+use crate::inject_scripts::boot_init_script;
 use crate::layout::{
     ORB_DOCKED_H, ORB_DOCKED_W, ORB_EXPANDED_H, ORB_EXPANDED_W, QUICKBAR_PILL_H,
     QUICKBAR_PILL_W,
@@ -14,16 +15,16 @@ use crate::layout::{
 #[cfg(windows)]
 use crate::settings_store::{compute_orb_drag_bounds, compute_orb_rect, interpolate_orb_snap_rect};
 use crate::settings_store::{
-    compute_orb_mode_rect, decide_orb_drop, monitor_full_bounds, monitor_work_area,
-    orb_tray_label, pick_saved_monitor, quickbar_tray_label, save_settings, theme_of,
-    QuickbarShowPayload,
+    compute_orb_mode_rect, compute_quickbar_pill_width, decide_orb_drop, monitor_full_bounds,
+    monitor_work_area, orb_tray_label, pick_saved_monitor, quickbar_tray_label, save_settings,
+    theme_of, QuickbarShowPayload,
 };
-use crate::companion_windows::main_is_open;
 use crate::{lock, placement, selbar, AppState};
 
 pub(crate) static QUICKBAR_PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static ORB_DRAGGING: AtomicBool = AtomicBool::new(false);
 pub(crate) static ORB_DRAG_GEN: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ORB_READY: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn webview_window_hwnd(window: &tauri::WebviewWindow) -> isize {
     #[cfg(windows)]
@@ -47,6 +48,7 @@ pub(crate) async fn ensure_quickbar_window(app: &AppHandle) -> Result<tauri::Web
         return Ok(w);
     }
     let theme_mode = lock(&state.settings).theme.clone();
+    let boot_js = boot_init_script(&theme_mode, &json!({ "theme": theme_mode }).to_string(), false);
     let w = WebviewWindowBuilder::new(app, "quickbar", WebviewUrl::App("quickbar.html".into()))
         .title("pocketAI 划词")
         .inner_size(QUICKBAR_PILL_W, QUICKBAR_PILL_H)
@@ -60,6 +62,7 @@ pub(crate) async fn ensure_quickbar_window(app: &AppHandle) -> Result<tauri::Web
         .skip_taskbar(true)
         .accept_first_mouse(true)
         .visible(false)
+        .initialization_script(boot_js)
         .build()
         .map_err(|e| e.to_string())?;
     let _ = w.set_theme(theme_of(&theme_mode));
@@ -157,11 +160,12 @@ pub(crate) async fn present_quickbar(
     {
         return;
     }
+    let actions_list = lock(&state.actions).list();
     let (work, scale) = work_area_and_scale_for_anchor(&app, &w, anchor);
-    let phys_w = (QUICKBAR_PILL_W * scale).round().max(1.0) as u32;
+    let pill_w = compute_quickbar_pill_width(&actions_list);
+    let phys_w = (pill_w * scale).round().max(1.0) as u32;
     let phys_h = (QUICKBAR_PILL_H * scale).round().max(1.0) as u32;
     let rect = selbar::compute_popup_rect(anchor, phys_w, phys_h, work, true);
-    let actions_list = lock(&state.actions).list();
     let payload = QuickbarShowPayload {
         text,
         client,
@@ -258,7 +262,27 @@ pub(crate) async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewW
     if let Some(w) = app.get_webview_window("orb") {
         return Ok(w);
     }
-    let theme_mode = lock(&state.settings).theme.clone();
+    let (theme_mode, side, docked, sel_en) = {
+        let s = lock(&state.settings);
+        (
+            s.theme.clone(),
+            s.floating_orb_side.clone(),
+            s.floating_orb_x_ratio.is_none(),
+            s.selection_popup_enabled,
+        )
+    };
+    let boot_js = boot_init_script(
+        &theme_mode,
+        &json!({
+            "theme": theme_mode,
+            "side": side,
+            "docked": docked,
+            "main_open": main_is_open(app),
+            "selection_popup_enabled": sel_en,
+        })
+        .to_string(),
+        false,
+    );
     let w = WebviewWindowBuilder::new(app, "orb", WebviewUrl::App("orb.html".into()))
         .title("pocketAI 悬浮球")
         .inner_size(ORB_DOCKED_W, ORB_DOCKED_H)
@@ -272,6 +296,7 @@ pub(crate) async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewW
         .skip_taskbar(true)
         .accept_first_mouse(true)
         .visible(false)
+        .initialization_script(boot_js)
         .build()
         .map_err(|e| e.to_string())?;
     let _ = w.set_theme(theme_of(&theme_mode));
@@ -279,8 +304,8 @@ pub(crate) async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewW
     let _ = w.set_visible_on_all_workspaces(true);
     selbar::sync_orb_state(webview_window_hwnd(&w), false);
     let app_close = app.clone();
-    w.on_window_event(move |ev| {
-        if let WindowEvent::CloseRequested { api, .. } = ev {
+    w.on_window_event(move |ev| match ev {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let (side, docked) = {
                 let state = app_close.state::<AppState>();
@@ -293,16 +318,20 @@ pub(crate) async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewW
             }
             let _ = app_close.emit_to("orb", "orb-reset", json!({ "side": side, "docked": docked }));
         }
+        WindowEvent::Destroyed => {
+            ORB_READY.store(false, Ordering::SeqCst);
+        }
+        _ => {}
     });
     Ok(w)
 }
 
-pub(crate) async fn show_floating_orb(app: AppHandle) {
-    let Ok(w) = ensure_orb_window(&app).await else {
-        return;
-    };
+pub(crate) fn reveal_orb_if_enabled(app: &AppHandle) {
     let app_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
+        let Some(w) = app_ui.get_webview_window("orb") else {
+            return;
+        };
         let (enabled, side, docked) = {
             let state = app_ui.state::<AppState>();
             let s = lock(&state.settings);
@@ -320,6 +349,24 @@ pub(crate) async fn show_floating_orb(app: AppHandle) {
         selbar::sync_orb_state(webview_window_hwnd(&w), true);
         let _ = app_ui.emit_to("orb", "orb-reset", json!({ "side": side, "docked": docked }));
         let _ = app_ui.emit_to("orb", "orb-main-state", main_is_open(&app_ui));
+    });
+}
+
+pub(crate) async fn show_floating_orb(app: AppHandle) {
+    if ensure_orb_window(&app).await.is_err() {
+        return;
+    }
+    if ORB_READY.load(Ordering::SeqCst) {
+        reveal_orb_if_enabled(&app);
+        return;
+    }
+    // Wait for `orb_ready` so first paint already reflects saved side/docked/theme; fallback after 700ms.
+    let app_fb = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        if !ORB_READY.load(Ordering::SeqCst) {
+            reveal_orb_if_enabled(&app_fb);
+        }
     });
 }
 
