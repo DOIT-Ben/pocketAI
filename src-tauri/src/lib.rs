@@ -3423,20 +3423,22 @@ static SETTINGS_READY: AtomicBool = AtomicBool::new(false);
 static SETTINGS_WANT_SHOW: AtomicBool = AtomicBool::new(false);
 static SETTINGS_REVEALED: AtomicBool = AtomicBool::new(false);
 static SETTINGS_PENDING_SECTION: Mutex<Option<String>> = Mutex::new(None);
-/// How long a painted-but-still-hydrating window may wait for its data before it is shown anyway.
-const SETTINGS_HYDRATE_GRACE_MS: u64 = 120;
-const SETTINGS_REVEAL_FALLBACK_MS: u64 = 2500;
+const SETTINGS_REVEAL_FALLBACK_MS: u64 = 1200;
 const SETTINGS_PREWARM_TTL_MS: u64 = 8000;
 
 fn reveal_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
-        if !SETTINGS_REVEALED.swap(true, Ordering::SeqCst) {
+        let first_reveal = !SETTINGS_REVEALED.swap(true, Ordering::SeqCst);
+        if first_reveal {
             // Same spot it was built at (centred); just make it visible and clickable again.
             let _ = w.set_skip_taskbar(false);
             placement::set_window_invisible(&w, false);
         }
         let _ = w.show();
         let _ = w.set_focus();
+        if first_reveal {
+            let _ = app.emit_to("settings", "settings-revealed", ());
+        }
         let pending = SETTINGS_PENDING_SECTION.lock().unwrap().take();
         if let Some(sec) = pending {
             let _ = app.emit_to("settings", "settings-focus-section", sec);
@@ -3532,12 +3534,9 @@ fn open_settings(app: &AppHandle, focus_section: Option<String>) {
                     let _ = app.emit_to("settings", "settings-focus-section", sec);
                 }
             } else {
-                // Prewarmed or just created and still loading: `settings_painted` / `settings_ready` reveal it.
+                // Prewarmed or just created and still loading: `settings_ready` reveals it once hydrated.
                 if focus_section.is_some() {
                     *SETTINGS_PENDING_SECTION.lock().unwrap() = focus_section;
-                }
-                if SETTINGS_PAINTED.load(Ordering::SeqCst) {
-                    schedule_settings_reveal(&app, SETTINGS_HYDRATE_GRACE_MS);
                 }
                 schedule_settings_reveal(&app, SETTINGS_REVEAL_FALLBACK_MS);
             }
@@ -3554,19 +3553,19 @@ fn open_settings(app: &AppHandle, focus_section: Option<String>) {
 
 /// Front end parsed its markup and styles (first frame is about to paint).
 #[tauri::command]
-fn settings_painted(app: AppHandle) {
+fn settings_painted() {
     SETTINGS_PAINTED.store(true, Ordering::SeqCst);
-    if SETTINGS_WANT_SHOW.load(Ordering::SeqCst) && !SETTINGS_READY.load(Ordering::SeqCst) {
-        schedule_settings_reveal(&app, SETTINGS_HYDRATE_GRACE_MS);
-    }
 }
 
-/// Front end finished hydrating its controls.
+/// Front end finished hydrating its controls. Returns whether the window was revealed now.
 #[tauri::command]
-fn settings_ready(app: AppHandle) {
+fn settings_ready(app: AppHandle) -> bool {
     SETTINGS_READY.store(true, Ordering::SeqCst);
     if SETTINGS_WANT_SHOW.load(Ordering::SeqCst) {
         reveal_settings(&app);
+        true
+    } else {
+        false
     }
 }
 

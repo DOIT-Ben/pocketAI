@@ -240,7 +240,10 @@ button:disabled { cursor: not-allowed; }
   * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
 }
 
-/* Window reveal (settings / feedback): soft pop-in when the window is created or shown again */
+/* Window reveal (settings / feedback): stay invisible until hydrated, then play a single soft pop-in */
+:root.reveal-armed .shell { opacity: 0; }
+:root.reveal-armed .switch,
+:root.reveal-armed .switch::after { transition: none !important; }
 :root.reveal .shell { animation: reveal-pop 140ms var(--ease) both; }
 
 /* Windows custom smooth 16px rounded frame & 8-direction native resize strips */

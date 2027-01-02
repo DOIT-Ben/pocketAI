@@ -181,6 +181,7 @@ const autoCheckSwitch = document.getElementById("auto-check-updates") as HTMLBut
 const btnCopyDiag = document.getElementById("btn-copy-diag") as HTMLButtonElement;
 
 function switchTab(tab: "settings" | "about") {
+  disarmQuitConfirm();
   const isAbout = tab === "about";
   tabSettings.setAttribute("aria-selected", String(!isAbout));
   tabAbout.setAttribute("aria-selected", String(isAbout));
@@ -194,8 +195,11 @@ function switchTab(tab: "settings" | "about") {
   }
 }
 
-// First frame: tell the host the static page is in place (it may reveal a parked window shortly after).
+// First frame: tell the host the static page is in place.
 window.setTimeout(() => void invoke("settings_painted").catch(() => {}), 40);
+// Safety net: never stay stuck invisible if reveal events are somehow missed.
+window.setTimeout(() => replayReveal(), 3000);
+void listen("settings-revealed", () => replayReveal());
 tabSettings.addEventListener("click", () => switchTab("settings"));
 initJumpNav(document.getElementById("jump-nav")!, viewSettings);
 tabAbout.addEventListener("click", () => switchTab("about"));
@@ -247,8 +251,45 @@ document.getElementById("open-config")!.addEventListener("click", () => {
 document.getElementById("open-config-chip")!.addEventListener("click", () => {
   void invoke("open_config_dir");
 });
+let quitConfirmTimer: number | null = null;
+let quitConfirmArmed = false;
+
+function disarmQuitConfirm() {
+  if (quitConfirmTimer !== null) {
+    window.clearTimeout(quitConfirmTimer);
+    quitConfirmTimer = null;
+  }
+  if (!quitConfirmArmed) return;
+  quitConfirmArmed = false;
+  btnQuitApp.textContent = "退出 pocketAI";
+  btnQuitApp.classList.remove("danger-confirm");
+}
+
 btnQuitApp.addEventListener("click", () => {
+  if (!quitConfirmArmed) {
+    quitConfirmArmed = true;
+    btnQuitApp.textContent = "确认退出？";
+    btnQuitApp.classList.add("danger-confirm");
+    quitConfirmTimer = window.setTimeout(() => {
+      disarmQuitConfirm();
+    }, 4000);
+    return;
+  }
+  disarmQuitConfirm();
   void invoke("app_quit");
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (!quitConfirmArmed) return;
+  const target = e.target as Node | null;
+  if (target && btnQuitApp.contains(target)) return;
+  disarmQuitConfirm();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && quitConfirmArmed) {
+    disarmQuitConfirm();
+  }
 });
 
 // ---------------------------------------------------------------- appearance
@@ -1645,9 +1686,9 @@ void listen<ActionDef[]>("actions-changed", (ev) => {
   // (rAF is unreliable while the window is parked off-screen, so give the compositor a short fixed beat instead.)
   await new Promise<void>((r) => setTimeout(r, 40));
   try {
-    await invoke("settings_ready");
-    replayReveal();
+    const revealed = await invoke<boolean>("settings_ready");
+    if (revealed) replayReveal();
   } catch {
-    /* host falls back to revealing the window on its own */
+    replayReveal();
   }
 })();

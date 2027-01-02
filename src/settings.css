@@ -668,6 +668,17 @@ textarea.field { min-height: 68px; resize: vertical; }
   border-color: rgba(220, 76, 78, 0.35);
   background: rgba(220, 76, 78, 0.06);
 }
+.about-btn.danger-confirm {
+  color: var(--on-color);
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.about-btn.danger-confirm:hover:not(:disabled) {
+  color: var(--on-color);
+  background: var(--danger);
+  border-color: var(--danger);
+  opacity: 0.9;
+}
 
 .update-banner {
   padding-top: 12px;

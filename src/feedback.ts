@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { initMacWindowDrag } from "./drag";
 import { segmented } from "./seg";
-import { initWinFrame } from "./winframe";
+import { initWinFrame, replayReveal } from "./winframe";
 
 initMacWindowDrag();
 initWinFrame({ resizable: true, useDomFocus: true, reveal: true });
@@ -458,10 +458,16 @@ window.addEventListener("keydown", (e) => {
 
 void listen<string>("theme-changed", (ev) => applyThemeAttr(ev.payload));
 
+window.setTimeout(() => replayReveal(), 1200);
+
 (async () => {
-  const meta = await invoke<FeedbackMeta>("get_feedback_meta");
-  applyThemeAttr(meta.theme);
-  if (meta.contact) contactEl.value = meta.contact;
-  syncSendState();
-  textEl.focus();
+  try {
+    const meta = await invoke<FeedbackMeta>("get_feedback_meta");
+    applyThemeAttr(meta.theme);
+    if (meta.contact) contactEl.value = meta.contact;
+    syncSendState();
+  } finally {
+    requestAnimationFrame(() => replayReveal());
+    textEl.focus();
+  }
 })();

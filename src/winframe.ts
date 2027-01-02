@@ -14,15 +14,36 @@ export type WinFrameOptions = {
 
 function initReveal(): void {
   const root = document.documentElement;
+  let played = false;
+  let cleanupTimer: number | null = null;
+  root.classList.add("reveal-armed");
+
   play = () => {
-    root.classList.remove("reveal");
-    void root.offsetWidth; // restart the animation
+    if (played) return;
+    played = true;
+    root.classList.remove("reveal-armed");
     root.classList.add("reveal");
+
+    const finish = () => {
+      if (cleanupTimer !== null) {
+        window.clearTimeout(cleanupTimer);
+        cleanupTimer = null;
+      }
+      root.classList.remove("reveal");
+    };
+
+    const shell = document.querySelector(".shell");
+    if (shell) {
+      const onEnd = (ev: Event) => {
+        if (ev.target === shell) {
+          shell.removeEventListener("animationend", onEnd);
+          finish();
+        }
+      };
+      shell.addEventListener("animationend", onEnd);
+    }
+    cleanupTimer = window.setTimeout(finish, 220);
   };
-  play();
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") play();
-  });
 }
 
 let play: () => void = () => {};
