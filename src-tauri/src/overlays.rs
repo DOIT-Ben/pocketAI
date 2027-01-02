@@ -18,7 +18,8 @@ use crate::settings_store::{
     orb_tray_label, pick_saved_monitor, quickbar_tray_label, save_settings, theme_of,
     QuickbarShowPayload,
 };
-use crate::{lock, main_is_open, placement, selbar, AppState};
+use crate::companion_windows::main_is_open;
+use crate::{lock, placement, selbar, AppState};
 
 pub(crate) static QUICKBAR_PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
 pub(crate) static ORB_DRAGGING: AtomicBool = AtomicBool::new(false);

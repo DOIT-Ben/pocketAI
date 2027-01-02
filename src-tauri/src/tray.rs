@@ -5,9 +5,8 @@ use tauri::{AppHandle, Manager};
 use crate::actionbar::present_selection;
 use crate::overlays::{sync_floating_orb_runtime, sync_selection_popup_runtime};
 use crate::settings_store::{orb_tray_label, quickbar_tray_label, save_settings, Settings};
-use crate::{
-    app_quit, lock, open_feedback, open_settings, placement, selection, toggle_main, AppState,
-};
+use crate::companion_windows::{open_feedback, open_settings, toggle_main};
+use crate::{app_quit, lock, placement, selection, AppState};
 
 pub(crate) fn setup_tray(app: &tauri::App, handle: &AppHandle, settings: &Settings) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "显示 / 收起", true, None::<&str>)?;

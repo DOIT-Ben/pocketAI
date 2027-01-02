@@ -7,7 +7,8 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 use crate::actionbar::{apply_selection_action_inner, emit_selection_ui};
 use crate::client_views::activate_client;
 use crate::layout::{client_index, on_window_thread, ACTION_BAR_OPEN};
-use crate::{bridge, clients, lock, memory, placement, show_main_now, AppState};
+use crate::companion_windows::show_main_now;
+use crate::{bridge, clients, lock, memory, placement, AppState};
 
 pub(crate) async fn handle_bridge_ask(app: AppHandle, req: bridge::BridgeAskRequest) -> Result<serde_json::Value, String> {
     let state = app.state::<AppState>();

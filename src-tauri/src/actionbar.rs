@@ -8,7 +8,8 @@ use crate::layout::{
     active_webview_label, layout, on_window_thread, ACTION_BAR_OPEN, ACTIVE_SIDECAR,
 };
 use crate::settings_store::SelectionUiPayload;
-use crate::{actions, clients, lock, memory, placement, selection, show_main_now, AppState};
+use crate::companion_windows::show_main_now;
+use crate::{actions, clients, lock, memory, placement, selection, AppState};
 
 pub(crate) fn emit_selection_ui(
     app: &AppHandle,

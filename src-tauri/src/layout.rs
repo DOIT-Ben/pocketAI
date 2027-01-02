@@ -7,7 +7,8 @@ use tauri::{
 };
 
 use crate::settings_store::save_settings;
-use crate::{clients, lock, main_is_open, memory, placement, AppState};
+use crate::companion_windows::main_is_open;
+use crate::{clients, lock, memory, placement, AppState};
 
 pub(crate) const TITLEBAR_H: f64 = 40.0;
 pub(crate) const ACTIONBAR_H: f64 = 40.0;
