@@ -270,6 +270,10 @@ pub fn run() {
                 });
             }
 
+            layout::ACTIVE_CLIENT_IDX.store(
+                layout::client_index(&settings.client),
+                std::sync::atomic::Ordering::SeqCst,
+            );
             let client_id = companion_windows::build_main_window(app, handle.clone(), &settings, start_background)?;
 
             drain_window_tasks(&handle);
@@ -299,6 +303,7 @@ pub fn run() {
                             let source_app = selection::process_basename(source_hwnd);
                             if let Some(text) = selection::capture_for_mouse_popup(
                                 source_hwnd,
+                                source_app.as_deref(),
                                 anchor.down_x,
                                 anchor.down_y,
                                 anchor.cursor_x,
@@ -363,7 +368,11 @@ pub fn run() {
                 });
             }
 
-            if !open_settings_about_arg && !open_settings_bridge_arg && !open_settings_arg {
+            if !start_background
+                && !open_settings_about_arg
+                && !open_settings_bridge_arg
+                && !open_settings_arg
+            {
                 let app_warm_settings = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_millis(800)).await;

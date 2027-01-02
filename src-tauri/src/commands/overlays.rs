@@ -76,6 +76,7 @@ pub(crate) async fn reset_floating_orb_position(app: AppHandle) {
             if (after_scale - before_scale).abs() > 0.001 {
                 placement::apply_webview_bounds_atomic(&w, rect);
             }
+            selbar::update_orb_rect(rect);
         } else {
             apply_orb_mode_bounds(&app_ui, &w, "docked");
         }

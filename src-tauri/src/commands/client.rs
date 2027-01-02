@@ -6,7 +6,7 @@ use crate::actionbar::{close_actionbar_internal, emit_selection_ui};
 use crate::bridge_handlers::open_predict_window_inner;
 use crate::client_views::{activate_client, show_client, show_sidecar};
 use crate::layout::{
-    active_webview_label, layout, on_window_thread, schedule_focus_composer, ACTION_BAR_OPEN,
+    active_webview_label_fast, layout, on_window_thread, schedule_focus_composer, ACTION_BAR_OPEN,
     ACTIVE_SIDECAR,
 };
 use crate::{bridge, clients, lock, AppState};
@@ -23,10 +23,9 @@ pub(crate) async fn set_client(app: AppHandle, id: String) -> Result<(), String>
 }
 
 #[tauri::command]
-pub(crate) fn reload_client(app: AppHandle, state: State<AppState>) {
-    let id = lock(&state.settings).client.clone();
-    let label = active_webview_label(&id);
-    if let Some(v) = app.get_webview(&label) {
+pub(crate) fn reload_client(app: AppHandle) {
+    let label = active_webview_label_fast();
+    if let Some(v) = app.get_webview(label) {
         let _ = v.reload();
     }
 }

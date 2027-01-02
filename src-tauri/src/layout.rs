@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tauri::{
@@ -44,10 +44,24 @@ pub(crate) fn outer_size_for_card(w: f64, h: f64) -> (f64, f64) {
 
 pub(crate) static ACTION_BAR_OPEN: AtomicBool = AtomicBool::new(false);
 pub(crate) static ACTIVE_SIDECAR: AtomicBool = AtomicBool::new(false);
+pub(crate) static ACTIVE_CLIENT_IDX: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static MAIN_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 pub(crate) static PROGRAMMATIC_RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
 pub(crate) static VISIBILITY_GEN: AtomicU64 = AtomicU64::new(0);
 pub(crate) static FOCUS_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) const SITE_LABELS: [&str; 4] = [
+    "site-deepseek",
+    "site-doubao",
+    "site-qianwen",
+    "site-kimi",
+];
+pub(crate) const SIDECAR_LABELS: [&str; 4] = [
+    "sidecar-deepseek",
+    "sidecar-doubao",
+    "sidecar-qianwen",
+    "sidecar-kimi",
+];
 
 pub(crate) type LayoutKey = (u32, u32, u32, u32);
 
@@ -112,11 +126,21 @@ pub(crate) fn top_chrome_height() -> f64 {
         }
 }
 
-pub(crate) fn active_webview_label(client_id: &str) -> String {
+pub(crate) fn active_webview_label(client_id: &str) -> &'static str {
+    let idx = client_index(client_id);
     if ACTIVE_SIDECAR.load(Ordering::SeqCst) {
-        format!("sidecar-{client_id}")
+        SIDECAR_LABELS[idx]
     } else {
-        format!("site-{client_id}")
+        SITE_LABELS[idx]
+    }
+}
+
+pub(crate) fn active_webview_label_fast() -> &'static str {
+    let idx = ACTIVE_CLIENT_IDX.load(Ordering::SeqCst).min(SITE_LABELS.len() - 1);
+    if ACTIVE_SIDECAR.load(Ordering::SeqCst) {
+        SIDECAR_LABELS[idx]
+    } else {
+        SITE_LABELS[idx]
     }
 }
 
@@ -142,8 +166,7 @@ pub(crate) fn layout(app: &AppHandle, window: &Window) {
     let site_key = encode_layout_key(inset, site_y, inner_w, site_h);
 
     let state = app.state::<AppState>();
-    let active_id = lock(&state.settings).client.clone();
-    let active_idx = client_index(&active_id);
+    let active_idx = ACTIVE_CLIENT_IDX.load(Ordering::SeqCst).min(SITE_LABELS.len() - 1);
     let in_sidecar = ACTIVE_SIDECAR.load(Ordering::SeqCst);
     #[cfg(windows)]
     let want_rounded = !is_max;
@@ -182,8 +205,13 @@ pub(crate) fn layout(app: &AppHandle, window: &Window) {
         });
     }
     // Only resize the currently active webview; hidden/suspended webviews sync lazily on switch.
+    let active_label = if in_sidecar {
+        SIDECAR_LABELS[active_idx]
+    } else {
+        SITE_LABELS[active_idx]
+    };
     if (need_site || need_round_sync)
-        && let Some(site) = app.get_webview(&active_webview_label(&active_id))
+        && let Some(site) = app.get_webview(active_label)
     {
         if need_site {
             let _ = site.set_bounds(Rect {
@@ -213,14 +241,16 @@ pub(crate) fn schedule_focus_composer(app: &AppHandle, client_id: String) {
             return;
         }
         let client = clients::find_or_default(&client_id);
+        let client_idx = client_index(client.id);
         let label = active_webview_label(client.id);
-        if let Some(v) = app.get_webview(&label) {
+        if let Some(v) = app.get_webview(label) {
             let _ = v.set_focus();
         }
         let script = clients::focus_composer_script(client);
-        for attempt in 0..3 {
-            let delay = if attempt == 0 { 100 } else { 180 };
-            tokio::time::sleep(Duration::from_millis(delay)).await;
+        for delay in [0u64, 80, 180] {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
             if FOCUS_GEN.load(Ordering::SeqCst) != my_gen {
                 return;
             }
@@ -228,12 +258,11 @@ pub(crate) fn schedule_focus_composer(app: &AppHandle, client_id: String) {
             if !w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
                 return;
             }
-            let active = app.state::<AppState>().settings.lock().unwrap().client.clone();
-            if active != client.id {
+            if ACTIVE_CLIENT_IDX.load(Ordering::SeqCst) != client_idx {
                 return;
             }
             let cur_label = active_webview_label(client.id);
-            let Some(v) = app.get_webview(&cur_label) else { return };
+            let Some(v) = app.get_webview(cur_label) else { return };
             match memory::eval_script_result(&v, script.clone()).await {
                 Ok(res) if matches!(res.as_str(), "focused" | "occupied" | "wrong-host") => return,
                 _ => {}

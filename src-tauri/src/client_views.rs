@@ -12,7 +12,8 @@ use crate::inject_scripts::site_corner_clip_script;
 use crate::layout::{MAIN_MAXIMIZED, SITE_CORNER_RADIUS};
 use crate::layout::{
     client_index, current_frame_inset, encode_layout_key, logical_size,
-    schedule_inactive_client_suspend, top_chrome_height, ACTIVE_SIDECAR,
+    schedule_inactive_client_suspend, top_chrome_height, ACTIVE_CLIENT_IDX, ACTIVE_SIDECAR,
+    SIDECAR_LABELS, SITE_LABELS,
 };
 use crate::settings_store::save_settings;
 use crate::{clients, lock, memory, AppState};
@@ -40,6 +41,7 @@ pub(crate) fn activate_client(app: &AppHandle, id: &str, sidecar: bool, fresh: b
     let w = app.get_window("main").ok_or("main window missing")?;
     let state = app.state::<AppState>();
     let previous = std::mem::replace(&mut lock(&state.settings).client, id.to_owned());
+    ACTIVE_CLIENT_IDX.store(client_index(id), Ordering::SeqCst);
     let result = if sidecar {
         show_sidecar(app, &w, id, fresh, url)
     } else {
@@ -49,6 +51,7 @@ pub(crate) fn activate_client(app: &AppHandle, id: &str, sidecar: bool, fresh: b
         let mut settings = lock(&state.settings);
         if settings.client == id {
             settings.client = previous.clone();
+            ACTIVE_CLIENT_IDX.store(client_index(&previous), Ordering::SeqCst);
             save_settings(app, &settings);
             drop(settings);
             let _ = app.emit_to("ui", "client-changed", &previous);
@@ -72,7 +75,8 @@ pub(crate) fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<
     hide_all_sidecars(app);
     let target = clients::find(id).ok_or_else(|| format!("unknown client: {id}"))?;
     let target_idx = client_index(target.id);
-    let label = format!("site-{}", target.id);
+    ACTIVE_CLIENT_IDX.store(target_idx, Ordering::SeqCst);
+    let label = SITE_LABELS[target_idx];
     let state = app.state::<AppState>();
     let (zoom_percent, suspend_bg) = {
         let s = lock(&state.settings);
@@ -90,10 +94,10 @@ pub(crate) fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<
     let want_rounded = !is_max;
 
     let mut just_created = false;
-    if app.get_webview(&label).is_none() {
+    if app.get_webview(label).is_none() {
         let url = Url::parse(target.home).map_err(|e| e.to_string())?;
         #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut wb = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        let mut wb = WebviewBuilder::new(label, WebviewUrl::External(url))
             .zoom_hotkeys_enabled(true)
             .accept_first_mouse(true);
         #[cfg(windows)]
@@ -168,7 +172,7 @@ pub(crate) fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<
                 slot.layout_key = Some(site_key);
                 (need_resume, need_zoom, need_layout, need_show, need_round_sync)
             };
-            if let Some(v) = app.get_webview(&label) {
+            if let Some(v) = app.get_webview(label) {
                 if need_resume {
                     memory::resume(&v);
                 }
@@ -208,7 +212,7 @@ pub(crate) fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<
                 }
                 (was_visible, need_low)
             };
-            if was_visible && let Some(v) = app.get_webview(&format!("site-{}", c.id)) {
+            if was_visible && let Some(v) = app.get_webview(SITE_LABELS[idx]) {
                 let _ = v.hide();
                 if need_low {
                     memory::set_memory_low(&v, true);
@@ -224,7 +228,7 @@ pub(crate) fn show_client(app: &AppHandle, window: &Window, id: &str) -> Result<
 
 pub(crate) fn hide_all_sidecars(app: &AppHandle) {
     let state = app.state::<AppState>();
-    for (idx, c) in clients::ALL.iter().enumerate() {
+    for (idx, _c) in clients::ALL.iter().enumerate() {
         let was_visible = {
             let mut rt = lock(&state.runtime);
             let slot = &mut rt.sidecars[idx];
@@ -232,7 +236,7 @@ pub(crate) fn hide_all_sidecars(app: &AppHandle) {
             slot.visible = false;
             was
         };
-        if was_visible && let Some(v) = app.get_webview(&format!("sidecar-{}", c.id)) {
+        if was_visible && let Some(v) = app.get_webview(SIDECAR_LABELS[idx]) {
             let _ = v.hide();
             memory::set_memory_low(&v, true);
         }
@@ -250,7 +254,8 @@ pub(crate) fn show_sidecar(
 ) -> Result<(), String> {
     let target = clients::find(id).ok_or_else(|| format!("unknown client: {id}"))?;
     let target_idx = client_index(target.id);
-    let label = format!("sidecar-{}", target.id);
+    ACTIVE_CLIENT_IDX.store(target_idx, Ordering::SeqCst);
+    let label = SIDECAR_LABELS[target_idx];
     let initial_url_str = target_url.unwrap_or(target.home);
     let state = app.state::<AppState>();
     let zoom_percent = lock(&state.settings).zoom_percent.clamp(70, 150);
@@ -266,19 +271,19 @@ pub(crate) fn show_sidecar(
     let want_rounded = !is_max;
 
     // Hide all main `site-*` tabs without disturbing their drafts or DOM.
-    for (idx, c) in clients::ALL.iter().enumerate() {
+    for (idx, _c) in clients::ALL.iter().enumerate() {
         let was_visible = {
             let mut rt = lock(&state.runtime);
             let was = rt.clients[idx].visible;
             rt.clients[idx].visible = false;
             was
         };
-        if was_visible && let Some(v) = app.get_webview(&format!("site-{}", c.id)) {
+        if was_visible && let Some(v) = app.get_webview(SITE_LABELS[idx]) {
             let _ = v.hide();
         }
     }
     // Hide other sidecar tabs.
-    for (idx, c) in clients::ALL.iter().enumerate() {
+    for (idx, _c) in clients::ALL.iter().enumerate() {
         if idx == target_idx {
             continue;
         }
@@ -288,16 +293,16 @@ pub(crate) fn show_sidecar(
             rt.sidecars[idx].visible = false;
             was
         };
-        if was_visible && let Some(v) = app.get_webview(&format!("sidecar-{}", c.id)) {
+        if was_visible && let Some(v) = app.get_webview(SIDECAR_LABELS[idx]) {
             let _ = v.hide();
         }
     }
 
     let mut just_created = false;
-    if app.get_webview(&label).is_none() {
+    if app.get_webview(label).is_none() {
         let url = Url::parse(initial_url_str).map_err(|e| e.to_string())?;
         #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut wb = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        let mut wb = WebviewBuilder::new(label, WebviewUrl::External(url))
             .zoom_hotkeys_enabled(true)
             .accept_first_mouse(true);
         #[cfg(windows)]
@@ -341,7 +346,7 @@ pub(crate) fn show_sidecar(
 
     ACTIVE_SIDECAR.store(true, Ordering::SeqCst);
 
-    if !just_created && let Some(v) = app.get_webview(&label) {
+    if !just_created && let Some(v) = app.get_webview(label) {
         let (need_resume, need_zoom, need_layout, need_show, need_round_sync) = {
             let mut rt = lock(&state.runtime);
             let slot = &mut rt.sidecars[target_idx];

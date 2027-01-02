@@ -176,22 +176,29 @@ pub(crate) async fn run_web_query(
             && let Ok(url) = Url::parse(target.home)
         {
             let _ = webview.navigate(url);
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            tokio::time::sleep(Duration::from_millis(120)).await;
         }
     } else {
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        tokio::time::sleep(Duration::from_millis(120)).await;
     }
 
     let fill_script = clients::web_query_fill_script(target, &prompt);
     let mut before_count = 0usize;
     let mut before_text = String::new();
     let mut filled = false;
-    for attempt in 0..28 {
+    for attempt in 0..36 {
         if is_stale() {
             return Err("请求已被新操作取消".into());
         }
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(350)).await;
+            let delay_ms = if attempt <= 5 {
+                80
+            } else if attempt <= 15 {
+                180
+            } else {
+                320
+            };
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
         if let Ok(raw) = memory::eval_script_result(&webview, fill_script.clone()).await
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -223,19 +230,19 @@ pub(crate) async fn run_web_query(
         return Err(format!("{} 尚未就绪，请检查网络或打开登录窗口", target.name));
     }
 
-    // Give React time to process the input event and enable the Send button.
-    tokio::time::sleep(Duration::from_millis(180)).await;
+    // Give React one micro-turn to process the input event and enable the Send button.
+    tokio::time::sleep(Duration::from_millis(65)).await;
     if is_stale() {
         return Err("请求已被新操作取消".into());
     }
     let submit_script = clients::web_query_submit_script(target);
     let mut submitted = false;
-    for attempt in 0..3 {
+    for attempt in 0..4 {
         if is_stale() {
             return Err("请求已被新操作取消".into());
         }
         if attempt > 0 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(110)).await;
         }
         if let Ok(raw) = memory::eval_script_result(&webview, submit_script.clone()).await
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -265,11 +272,12 @@ pub(crate) async fn run_web_query(
     let mut stable_ticks = 0u8;
     let mut last_text = String::new();
     let prompt_trim = prompt.trim();
-    for tick in 0..88 {
+    for tick in 0..200 {
         if is_stale() {
             return Err("请求已被新操作取消".into());
         }
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        let poll_ms = if tick < 80 { 110 } else { 220 };
+        tokio::time::sleep(Duration::from_millis(poll_ms)).await;
         if is_stale() {
             return Err("请求已被新操作取消".into());
         }
@@ -292,7 +300,7 @@ pub(crate) async fn run_web_query(
                 .trim()
                 .to_string();
             if txt.is_empty() || txt == prompt_trim {
-                if tick >= 35 && last_text.is_empty() {
+                if tick >= 105 && last_text.is_empty() {
                     break;
                 }
                 continue;
@@ -311,7 +319,7 @@ pub(crate) async fn run_web_query(
                 last_text = txt;
                 stable_ticks = 0;
             }
-        } else if tick >= 35 && last_text.is_empty() {
+        } else if tick >= 105 && last_text.is_empty() {
             break;
         }
     }

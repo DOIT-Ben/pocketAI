@@ -65,7 +65,7 @@ pub(crate) fn show_main_now(app: &AppHandle, target_monitor: Option<placement::M
             was
         };
         let label = active_webview_label(&active);
-        let view = app.get_webview(&label);
+        let view = app.get_webview(label);
         if let Some(v) = &view {
             if need_resume {
                 memory::resume(v);
@@ -704,12 +704,11 @@ pub(crate) fn build_main_window(
             let active_focused = *focused || placement::is_window_foreground(&w2);
             let _ = h2.emit_to("ui", "window-focused", active_focused);
             let state = h2.state::<AppState>();
-            let (active, suspend_bg) = {
-                let s = lock(&state.settings);
-                (s.client.clone(), s.suspend_in_background)
-            };
+            let suspend_bg = lock(&state.settings).suspend_in_background;
             if suspend_bg {
-                let idx = client_index(&active);
+                let idx = crate::layout::ACTIVE_CLIENT_IDX
+                    .load(Ordering::SeqCst)
+                    .min(crate::layout::SITE_LABELS.len() - 1);
                 let want_low = !active_focused;
                 let changed = {
                     let mut rt = lock(&state.runtime);
@@ -720,7 +719,7 @@ pub(crate) fn build_main_window(
                         false
                     }
                 };
-                if changed && let Some(v) = h2.get_webview(&format!("site-{active}")) {
+                if changed && let Some(v) = h2.get_webview(crate::layout::SITE_LABELS[idx]) {
                     memory::set_memory_low(&v, want_low);
                 }
             }

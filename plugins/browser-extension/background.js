@@ -2,15 +2,25 @@
 
 const DEFAULT_URL = "http://127.0.0.1:37123";
 
+let cachedCfg = null;
+
 async function loadBridgeCfg() {
+  if (cachedCfg) return cachedCfg;
   const stored = await chrome.storage.local.get({
     bridgeUrl: DEFAULT_URL,
     bridgeToken: "",
   });
   const url = String(stored.bridgeUrl || DEFAULT_URL).trim().replace(/\/+$/, "");
   const token = String(stored.bridgeToken || "").trim();
-  return { url, token };
+  cachedCfg = { url, token };
+  return cachedCfg;
 }
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area === "local" && (changes.bridgeUrl || changes.bridgeToken)) {
+    cachedCfg = null;
+  }
+});
 
 async function callBridge(path, method, body, needAuth) {
   const { url, token } = await loadBridgeCfg();
@@ -70,6 +80,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return await callBridge("/v1/bridge/ask", "POST", msg.payload || {}, true);
       case "BRIDGE_COMPLETE":
         return await callBridge("/v1/bridge/complete", "POST", msg.payload || {}, true);
+      case "BRIDGE_QUICK_ANSWER":
+        return await callBridge("/v1/bridge/quick-answer", "POST", msg.payload || {}, true);
       case "BRIDGE_OPEN_PREDICT":
         return await callBridge("/v1/bridge/open-predict", "POST", msg.payload || {}, true);
       default:

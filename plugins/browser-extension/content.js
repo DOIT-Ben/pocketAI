@@ -759,9 +759,22 @@
     if (!site) return;
 
     let settleTimer = null;
-    const observer = new MutationObserver(() => {
+    let composerProbePending = false;
+    const probeComposer = () => {
+      composerProbePending = false;
       const comp = findChatComposer();
-      if (comp) wireComposerGhost(comp);
+      if (comp) {
+        activeComposer = comp;
+        wireComposerGhost(comp);
+      }
+    };
+    const observer = new MutationObserver((records) => {
+      if (!activeComposer || !activeComposer.isConnected) {
+        if (!composerProbePending && records.some((r) => r.type === "childList")) {
+          composerProbePending = true;
+          requestAnimationFrame(probeComposer);
+        }
+      }
       if (!settings.autoPredictEnabled) return;
       clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
@@ -777,10 +790,7 @@
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
-    setTimeout(() => {
-      const comp = findChatComposer();
-      if (comp) wireComposerGhost(comp);
-    }, 1200);
+    setTimeout(probeComposer, 1200);
   }
 
   chrome?.storage?.onChanged?.addListener((changes) => {

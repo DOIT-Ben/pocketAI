@@ -1,9 +1,15 @@
 declare module "node:fs" {
+  export interface StatsLike {
+    mtimeMs: number;
+    size: number;
+  }
   export function existsSync(path: string): boolean;
   export function readFileSync(path: string, encoding: "utf8"): string;
+  export function statSync(path: string): StatsLike;
   const fsDefault: {
     existsSync: typeof existsSync;
     readFileSync: typeof readFileSync;
+    statSync: typeof statSync;
   };
   export default fsDefault;
 }

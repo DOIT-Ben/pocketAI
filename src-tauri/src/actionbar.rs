@@ -208,7 +208,7 @@ pub(crate) async fn apply_selection_action_inner(app: AppHandle, expected_versio
 
     let client = clients::find_or_default(&client_id);
     let label = active_webview_label(client.id);
-    let Some(webview) = app.get_webview(&label) else {
+    let Some(webview) = app.get_webview(label) else {
         emit_selection_ui(&app, true, "页面尚未就绪，可点击「复制」", true, true, false);
         return;
     };

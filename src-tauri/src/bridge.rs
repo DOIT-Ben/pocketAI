@@ -640,6 +640,7 @@ async fn loopback_http_request(
         let mut stream = TcpStream::connect((host, port))
             .await
             .map_err(|_| format!("无法连接本机服务 {host}:{port}"))?;
+        let _ = stream.set_nodelay(true);
         let payload = body.unwrap_or("");
         let req = if body.is_some() {
             format!(
@@ -948,7 +949,10 @@ pub fn generate_heuristic_next_prompts(conversation: &[ChatTurn], count: usize) 
 struct ParsedHttpRequest {
     method: String,
     path: String,
-    headers: HashMap<String, String>,
+    host: Option<String>,
+    origin: Option<String>,
+    authorization: Option<String>,
+    x_pocketai_token: Option<String>,
     body: Vec<u8>,
 }
 
@@ -989,20 +993,31 @@ async fn read_http_frame(stream: &mut TcpStream) -> Result<ParsedHttpRequest, (u
     let raw_target = parts.next().ok_or((400, "missing_target"))?;
     let path = raw_target.split('?').next().unwrap_or(raw_target).to_string();
 
-    let mut headers = HashMap::new();
+    let mut host: Option<String> = None;
+    let mut origin: Option<String> = None;
+    let mut authorization: Option<String> = None;
+    let mut x_pocketai_token: Option<String> = None;
+    let mut seen_content_len = false;
     let mut content_len = 0;
+
     for line in lines {
         let (name, value) = line.split_once(':').ok_or((400, "bad_header"))?;
         if name.is_empty() || name.trim() != name {
             return Err((400, "bad_header"));
         }
-        let name = name.to_ascii_lowercase();
-        if name == "transfer-encoding"
-            || (matches!(name.as_str(), "host" | "content-length") && headers.contains_key(&name))
-        {
+        if name.eq_ignore_ascii_case("transfer-encoding") {
             return Err((400, "ambiguous_header"));
         }
-        if name == "content-length" {
+        if name.eq_ignore_ascii_case("host") {
+            if host.is_some() {
+                return Err((400, "ambiguous_header"));
+            }
+            host = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if seen_content_len {
+                return Err((400, "ambiguous_header"));
+            }
+            seen_content_len = true;
             // Allow the normal single separator after ':', never trim a signed
             // or whitespace-padded value into a different framing decision.
             let digits = value.strip_prefix(' ').unwrap_or(value);
@@ -1010,8 +1025,13 @@ async fn read_http_frame(stream: &mut TcpStream) -> Result<ParsedHttpRequest, (u
                 return Err((400, "bad_content_length"));
             }
             content_len = digits.parse::<usize>().map_err(|_| (400, "bad_content_length"))?;
+        } else if name.eq_ignore_ascii_case("origin") {
+            origin = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("authorization") {
+            authorization = Some(value.trim().to_string());
+        } else if name.eq_ignore_ascii_case("x-pocketai-token") {
+            x_pocketai_token = Some(value.trim().to_string());
         }
-        headers.insert(name, value.trim().to_string());
     }
 
     if content_len > MAX_BODY_BYTES {
@@ -1030,16 +1050,19 @@ async fn read_http_frame(stream: &mut TcpStream) -> Result<ParsedHttpRequest, (u
     Ok(ParsedHttpRequest {
         method,
         path,
-        headers,
+        host,
+        origin,
+        authorization,
+        x_pocketai_token,
         body,
     })
 }
 
-async fn write_json_response(
+async fn write_raw_json_response(
     stream: &mut TcpStream,
     status: u16,
     cors_origin: Option<&str>,
-    body: &Value,
+    payload: &str,
 ) {
     let reason = match status {
         200 => "OK",
@@ -1056,11 +1079,6 @@ async fn write_json_response(
         503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
-    let payload = if status == 204 {
-        String::new()
-    } else {
-        body.to_string()
-    };
     let mut head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nVary: Origin\r\nConnection: close\r\n",
         payload.len()
@@ -1072,7 +1090,7 @@ async fn write_json_response(
     }
     head.push_str("\r\n");
     if payload.len() <= 4096 {
-        head.push_str(&payload);
+        head.push_str(payload);
         let _ = stream.write_all(head.as_bytes()).await;
     } else {
         let _ = stream.write_all(head.as_bytes()).await;
@@ -1081,14 +1099,30 @@ async fn write_json_response(
     let _ = stream.shutdown().await;
 }
 
-fn extract_auth_token(headers: &HashMap<String, String>) -> Option<&str> {
-    if let Some(auth) = headers.get("authorization")
+async fn write_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    cors_origin: Option<&str>,
+    body: &Value,
+) {
+    if status == 204 {
+        write_raw_json_response(stream, status, cors_origin, "").await;
+    } else {
+        let payload = body.to_string();
+        write_raw_json_response(stream, status, cors_origin, &payload).await;
+    }
+}
+
+fn extract_auth_token(req: &ParsedHttpRequest) -> Option<&str> {
+    if let Some(auth) = req.authorization.as_deref()
         && let Some(rest) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer "))
     {
         return Some(rest.trim());
     }
-    headers.get("x-pocketai-token").map(String::as_str)
+    req.x_pocketai_token.as_deref()
 }
+
+const STATIC_CLIENTS_JSON: &str = r#"[{"id":"deepseek","name":"DeepSeek"},{"id":"doubao","name":"豆包"},{"id":"qianwen","name":"千问"},{"id":"kimi","name":"Kimi"}]"#;
 
 async fn handle_connection(
     mut stream: TcpStream,
@@ -1104,7 +1138,7 @@ async fn handle_connection(
         }
     };
 
-    let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+    let host = req.host.as_deref().unwrap_or("");
     if !is_valid_loopback_host(host) {
         write_json_response(
             &mut stream,
@@ -1116,7 +1150,7 @@ async fn handle_connection(
         return;
     }
 
-    let origin_hdr = req.headers.get("origin").map(String::as_str);
+    let origin_hdr = req.origin.as_deref();
     let cors_origin = origin_hdr.filter(|o| is_allowed_cors_origin(o));
     if origin_hdr.is_some() && cors_origin.is_none() {
         write_json_response(
@@ -1148,30 +1182,18 @@ async fn handle_connection(
 
     if req.method == "GET" && req.path == "/v1/bridge/health" {
         let port = shared.bound_port.load(Ordering::SeqCst);
-        let clients: Vec<Value> = crate::clients::ALL
-            .iter()
-            .map(|c| json!({ "id": c.id, "name": c.name }))
-            .collect();
-        write_json_response(
-            &mut stream,
-            200,
-            cors_origin,
-            &json!({
-                "ok": true,
-                "app": "pocketAI",
-                "version": handler.version(),
-                "bridge_enabled": cfg.enabled,
-                "port": port,
-                "silent_complete_enabled": cfg.allow_silent_complete,
-                "ollama_configured": !cfg.ollama_model.trim().is_empty(),
-                "clients": clients
-            }),
-        )
-        .await;
+        let version_json =
+            serde_json::to_string(&handler.version()).unwrap_or_else(|_| "\"\"".to_string());
+        let ollama_configured = !cfg.ollama_model.trim().is_empty();
+        let payload = format!(
+            r#"{{"ok":true,"app":"pocketAI","version":{version_json},"bridge_enabled":{},"port":{port},"silent_complete_enabled":{},"ollama_configured":{ollama_configured},"clients":{STATIC_CLIENTS_JSON}}}"#,
+            cfg.enabled, cfg.allow_silent_complete
+        );
+        write_raw_json_response(&mut stream, 200, cors_origin, &payload).await;
         return;
     }
 
-    let provided = extract_auth_token(&req.headers).unwrap_or("");
+    let provided = extract_auth_token(&req).unwrap_or("");
     if !constant_time_eq(provided.as_bytes(), cfg.token.as_bytes()) {
         write_json_response(
             &mut stream,
@@ -1810,6 +1832,7 @@ pub async fn start_server(
             let Ok((stream, _addr)) = listener.accept().await else {
                 continue;
             };
+            let _ = stream.set_nodelay(true);
             let Ok(permit) = sem.clone().acquire_owned().await else {
                 continue;
             };
@@ -2107,6 +2130,16 @@ mod tests {
             assert!(matches!(result, Err((400, _))), "truncated body accepted");
             let oversized = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "x".repeat(32768));
             assert!(matches!(parse(vec![oversized.into_bytes()]).await, Err((431, _))));
+
+            // Case-insensitive headers + large ignored probe header without allocating HashMap
+            let probe_hdr = format!(
+                "GET /v1/bridge/health HTTP/1.1\r\nhOsT: 127.0.0.1:37123\r\nOrIgIn: http://localhost:3080\r\nX-Local-Probe: {}\r\nx-pOcKeTaI-tOkEn: tok123\r\n\r\n",
+                "a".repeat(20_000)
+            );
+            let parsed = parse(vec![probe_hdr.into_bytes()]).await.unwrap();
+            assert_eq!(parsed.host.as_deref(), Some("127.0.0.1:37123"));
+            assert_eq!(parsed.origin.as_deref(), Some("http://localhost:3080"));
+            assert_eq!(parsed.x_pocketai_token.as_deref(), Some("tok123"));
         });
     }
 

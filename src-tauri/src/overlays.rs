@@ -74,6 +74,7 @@ pub(crate) async fn ensure_quickbar_window(app: &AppHandle) -> Result<tauri::Web
             if QUICKBAR_PROGRAMMATIC_MOVE.load(Ordering::SeqCst) {
                 return;
             }
+            selbar::update_popup_origin(pos.x, pos.y);
             let state = app_moved.state::<AppState>();
             let mut qb = lock(&state.quickbar);
             if qb.visible && qb.last_programmatic_pos != Some((pos.x, pos.y)) {
@@ -124,6 +125,7 @@ pub(crate) fn apply_quickbar_bounds(
         lock(&state.quickbar).last_programmatic_pos = Some((bounds.x, bounds.y));
     }
     placement::apply_webview_bounds_atomic(window, bounds);
+    selbar::update_popup_rect(bounds);
 }
 
 pub(crate) async fn present_quickbar(
@@ -244,13 +246,14 @@ pub(crate) fn apply_orb_mode_bounds(app: &AppHandle, window: &tauri::WebviewWind
     };
     let (work, scale) = orb_monitor_work_and_scale(app, window);
     let before_scale = window.scale_factor().unwrap_or(scale);
-    let rect = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
-    placement::apply_webview_bounds_atomic(window, rect);
+    let mut final_rect = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
+    placement::apply_webview_bounds_atomic(window, final_rect);
     let after_scale = window.scale_factor().unwrap_or(before_scale);
     if (after_scale - before_scale).abs() > 0.001 {
-        let rect2 = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
-        placement::apply_webview_bounds_atomic(window, rect2);
+        final_rect = compute_orb_mode_rect(work, &side, x_ratio, y_ratio, mode, scale);
+        placement::apply_webview_bounds_atomic(window, final_rect);
     }
+    selbar::update_orb_rect(final_rect);
 }
 
 pub(crate) async fn ensure_orb_window(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
@@ -489,6 +492,7 @@ pub(crate) fn set_orb_drag_pos_win(
             );
         }
     }
+    selbar::update_orb_rect(bounds);
 }
 
 #[cfg(windows)]
@@ -603,12 +607,9 @@ pub(crate) fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_ge
         .max((target_rect.y - start_rect.y).abs());
     if !docked || dist <= 24 {
         placement::apply_webview_bounds_atomic(&w, target_rect);
+        selbar::update_orb_rect(target_rect);
         selbar::set_activatable(&w, false);
-        let _ = app.emit_to(
-            "orb",
-            "orb-drag-ended",
-            json!({ "side": new_side, "docked": docked }),
-        );
+        let _ = app.emit_to("orb", "orb-drag-ended", json!({ "side": new_side, "docked": docked }));
         return;
     }
 
@@ -634,13 +635,10 @@ pub(crate) fn finish_orb_drag_win(app: &AppHandle, release_pt: (i32, i32), my_ge
                 }
                 if let Some(win) = app_ui.get_webview_window("orb") {
                     placement::apply_webview_bounds_atomic(&win, rect);
+                    selbar::update_orb_rect(rect);
                     if is_final {
                         selbar::set_activatable(&win, false);
-                        let _ = app_ui.emit_to(
-                            "orb",
-                            "orb-drag-ended",
-                            json!({ "side": side_final, "docked": true }),
-                        );
+                        let _ = app_ui.emit_to("orb", "orb-drag-ended", json!({ "side": side_final, "docked": true }));
                     }
                 }
             });
@@ -655,8 +653,6 @@ pub(crate) fn snap_orb_to_edge(app: &AppHandle) {
         return;
     };
     let (work, scale) = window_monitor_work_and_scale(app, &w);
-    let phys_w = (ORB_EXPANDED_W * scale).round().max(1.0) as u32;
-    let phys_h = (ORB_EXPANDED_H * scale).round().max(1.0) as u32;
     let current_rect = if let (Ok(pos), Ok(sz)) = (w.outer_position(), w.outer_size()) {
         placement::SavedBounds {
             x: pos.x,
@@ -667,16 +663,8 @@ pub(crate) fn snap_orb_to_edge(app: &AppHandle) {
     } else {
         let state = app.state::<AppState>();
         let s = lock(&state.settings);
-        compute_orb_mode_rect(
-            work,
-            &s.floating_orb_side,
-            s.floating_orb_x_ratio,
-            s.floating_orb_y_ratio,
-            "expanded",
-            scale,
-        )
+        compute_orb_mode_rect(work, &s.floating_orb_side, s.floating_orb_x_ratio, s.floating_orb_y_ratio, "expanded", scale)
     };
-    let _ = (phys_w, phys_h);
     let decision = decide_orb_drop(work, current_rect, scale);
     let new_side = decision.side.to_string();
     let home_mon = w
@@ -695,6 +683,7 @@ pub(crate) fn snap_orb_to_edge(app: &AppHandle) {
     }
 
     placement::apply_webview_bounds_atomic(&w, decision.target_rect);
+    selbar::update_orb_rect(decision.target_rect);
     selbar::set_activatable(&w, false);
     ORB_DRAGGING.store(false, Ordering::SeqCst);
     let _ = app.emit_to(
@@ -715,7 +704,7 @@ pub(crate) fn sync_floating_orb_runtime(app: &AppHandle, enabled: bool) {
         tauri::async_runtime::spawn(async move {
             show_floating_orb(app_show).await;
         });
-    } else if let Some(w) = app.get_webview_window("orb") {
+    } else if app.get_webview_window("orb").is_some() {
         let app_ui = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(win) = app_ui.get_webview_window("orb") {
@@ -723,7 +712,6 @@ pub(crate) fn sync_floating_orb_runtime(app: &AppHandle, enabled: bool) {
                 selbar::sync_orb_state(webview_window_hwnd(&win), false);
             }
         });
-        let _ = w;
     } else {
         selbar::sync_orb_state(0, false);
     }

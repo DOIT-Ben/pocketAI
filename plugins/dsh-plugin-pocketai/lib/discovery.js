@@ -17,16 +17,32 @@ export function resolvePocketAIConfigDir(custom) {
     }
     return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "cloud.doitbenai.pocketai");
 }
+let discoveryCache = null;
 export function discoverLocalBridge(configDir) {
     const file = path.join(resolvePocketAIConfigDir(configDir), "bridge-state.json");
-    if (!fs.existsSync(file))
+    let stat;
+    try {
+        stat = fs.statSync(file);
+    }
+    catch {
+        if (discoveryCache?.file === file)
+            discoveryCache = null;
         return null;
+    }
+    if (discoveryCache &&
+        discoveryCache.file === file &&
+        discoveryCache.mtimeMs === stat.mtimeMs &&
+        discoveryCache.size === stat.size) {
+        return discoveryCache.value;
+    }
     try {
         const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
         const obj = JSON.parse(raw);
-        if (!obj || typeof obj.url !== "string" || typeof obj.token !== "string")
+        if (!obj || typeof obj.url !== "string" || typeof obj.token !== "string") {
+            discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: null };
             return null;
-        return {
+        }
+        const parsed = {
             url: obj.url.replace(/\/+$/, ""),
             port: Number(obj.port || 0),
             token: obj.token.trim(),
@@ -34,8 +50,11 @@ export function discoverLocalBridge(configDir) {
             version: String(obj.version || ""),
             enabled: obj.enabled !== false,
         };
+        discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: parsed };
+        return parsed;
     }
     catch {
+        discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: null };
         return null;
     }
 }

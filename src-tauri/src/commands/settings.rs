@@ -106,7 +106,7 @@ pub(crate) fn set_zoom_percent(app: AppHandle, state: State<AppState>, percent: 
         }
     }
     let label = active_webview_label(&active_id);
-    if let Some(v) = app.get_webview(&label) {
+    if let Some(v) = app.get_webview(label) {
         memory::set_zoom(&v, clamped);
     }
     clamped
@@ -500,6 +500,10 @@ pub(crate) fn reset_all_settings_now(app: AppHandle, state: State<AppState>) -> 
         *s = defaults.clone();
         save_settings(&app, &s);
     }
+    crate::layout::ACTIVE_CLIENT_IDX.store(
+        client_index(&defaults.client),
+        Ordering::SeqCst,
+    );
 
     let (fresh_actions, actions_error) = {
         let mut cat = lock(&state.actions);

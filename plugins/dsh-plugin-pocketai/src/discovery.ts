@@ -31,14 +31,40 @@ export function resolvePocketAIConfigDir(custom?: string): string {
   );
 }
 
+interface DiscoveryCacheEntry {
+  file: string;
+  mtimeMs: number;
+  size: number;
+  value: DiscoveredBridge | null;
+}
+
+let discoveryCache: DiscoveryCacheEntry | null = null;
+
 export function discoverLocalBridge(configDir?: string): DiscoveredBridge | null {
   const file = path.join(resolvePocketAIConfigDir(configDir), "bridge-state.json");
-  if (!fs.existsSync(file)) return null;
+  let stat: { mtimeMs: number; size: number };
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    if (discoveryCache?.file === file) discoveryCache = null;
+    return null;
+  }
+  if (
+    discoveryCache &&
+    discoveryCache.file === file &&
+    discoveryCache.mtimeMs === stat.mtimeMs &&
+    discoveryCache.size === stat.size
+  ) {
+    return discoveryCache.value;
+  }
   try {
     const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
     const obj = JSON.parse(raw) as Partial<DiscoveredBridge>;
-    if (!obj || typeof obj.url !== "string" || typeof obj.token !== "string") return null;
-    return {
+    if (!obj || typeof obj.url !== "string" || typeof obj.token !== "string") {
+      discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: null };
+      return null;
+    }
+    const parsed: DiscoveredBridge = {
       url: obj.url.replace(/\/+$/, ""),
       port: Number(obj.port || 0),
       token: obj.token.trim(),
@@ -46,7 +72,10 @@ export function discoverLocalBridge(configDir?: string): DiscoveredBridge | null
       version: String(obj.version || ""),
       enabled: obj.enabled !== false,
     };
+    discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: parsed };
+    return parsed;
   } catch {
+    discoveryCache = { file, mtimeMs: stat.mtimeMs, size: stat.size, value: null };
     return null;
   }
 }

@@ -151,7 +151,10 @@ pub fn build_payload(
         contact: clean_contact,
         images: clean_images,
     };
-    serde_json::to_string(&obj).map_err(|_| "构造反馈内容失败".into())
+    let img_bytes: usize = obj.images.iter().map(|i| i.data.len() + i.name.len() + 48).sum();
+    let mut buf = Vec::with_capacity(256 + obj.text.len() + img_bytes);
+    serde_json::to_writer(&mut buf, &obj).map_err(|_| "构造反馈内容失败".to_string())?;
+    String::from_utf8(buf).map_err(|_| "构造反馈内容失败".into())
 }
 
 pub fn map_http_status(code: u32) -> Result<(), String> {

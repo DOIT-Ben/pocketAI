@@ -312,8 +312,9 @@ const userSel='[data-testid="send_message"],[data-message-author-role="user"],[c
 const hidden='[hidden],[aria-hidden="true" i]';
 const omit='button,style,script,svg,.citation,.citation-ref,.citation-marker,[data-citation-id],[role="button" i],'+hidden+','+thinkSel+','+userSel+',[class*="search-view" i]';
 const visibility=new WeakMap();
+const nonWs=/\S/;
 function included(el){
- if(el.matches(omit))return false;
+ if(el.hidden||el.matches(omit))return false;
  const css=getComputedStyle(el);
  return css.display!=='none'&&css.visibility!=='hidden';
 }
@@ -334,6 +335,23 @@ function visible(el){
   visibility.set(cur,ok);
  }
  return ok;
+}
+function hasText(root){
+ if(!root.firstElementChild)return nonWs.test(root.textContent);
+ let node=root.firstChild;
+ while(node){
+  if(node.nodeType===3){
+   if(nonWs.test(node.data))return true;
+  }else if(node.nodeType===1&&included(node)){
+   if(node.firstChild){node=node.firstChild;continue;}
+  }
+  while(node!==root&&!node.nextSibling){
+   node=node.parentNode;
+   if(node===root)return false;
+  }
+  node=node.nextSibling;
+ }
+ return false;
 }
 const block=/^(DIV|P|PRE|LI|UL|OL|H[1-6]|SECTION|ARTICLE|BLOCKQUOTE|TABLE|TR|DL|DT|DD|FIGURE|FIGCAPTION)$/;
 function extract(root){
@@ -366,16 +384,15 @@ function extract(root){
 }
 // Only a previously accepted outermost root can swallow a later candidate.
 // A conversation wrapper spanning user and assistant messages is not an answer.
-let root=null,count=0,last='';
+let root=null,count=0,lastRoot=null;
 for(const n of document.querySelectorAll(sel)){
  if(root&&root.contains(n))continue;
  if(!visible(n))continue;
  if(n.querySelector(userSel)&&n.querySelector(sel))continue;
  root=n;
- const t=extract(n);
- if(t){count++;last=t;}
+ if(hasText(n)){count++;lastRoot=n;}
 }
-return {count,last};
+return {count,last:lastRoot?extract(lastRoot):''};
 }"#;
 
 const WEB_CHALLENGE_CHECK_JS: &str = r#"()=>{

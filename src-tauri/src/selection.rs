@@ -75,22 +75,46 @@ pub fn matches_excluded_app(basename: &str, excluded_apps: &[String]) -> bool {
     })
 }
 
+#[inline]
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
+    )
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_meaningful_selection(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.len() > MAX_SELECTION_CHARS * 4 {
         return false;
     }
-    let char_count = trimmed.chars().count();
+    if trimmed.len() <= MAX_SELECTION_CHARS {
+        let mut chars = trimmed.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        let Some(second) = chars.next() else {
+            return is_cjk_char(first);
+        };
+        return is_cjk_char(first)
+            || first.is_alphanumeric()
+            || is_cjk_char(second)
+            || second.is_alphanumeric()
+            || chars.any(|c| is_cjk_char(c) || c.is_alphanumeric());
+    }
+    // Byte length > MAX_SELECTION_CHARS: count UTF-8 scalar leading bytes (SIMD-friendly).
+    let char_count = trimmed
+        .as_bytes()
+        .iter()
+        .filter(|&&b| (b & 0xC0) != 0x80)
+        .count();
     if char_count > MAX_SELECTION_CHARS {
         return false;
     }
-    trimmed.chars().any(|c| {
-        matches!(
-            c as u32,
-            0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-        ) || (char_count >= 2 && c.is_alphanumeric())
-    })
+    trimmed
+        .chars()
+        .any(|c| is_cjk_char(c) || (char_count >= 2 && c.is_alphanumeric()))
 }
 
 fn validate_text(raw: String, method: &'static str) -> SelectionOutcome {
@@ -110,6 +134,7 @@ mod win {
     use super::*;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
+    use std::sync::{mpsc, Mutex, OnceLock};
     use windows::Win32::Foundation::{
         CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, WPARAM,
     };
@@ -129,12 +154,12 @@ mod win {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_ButtonControlTypeId,
-        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_HeaderControlTypeId,
-        UIA_HeaderItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuItemControlTypeId,
-        UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId,
-        UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId, UIA_TabControlTypeId,
-        UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ThumbControlTypeId,
+        CUIAutomation, IUIAutomation, IUIAutomationTextPattern, IUIAutomationTreeWalker,
+        UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId,
+        UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId, UIA_MenuBarControlTypeId,
+        UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId,
+        UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId,
+        UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ThumbControlTypeId,
         UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -150,6 +175,55 @@ mod win {
 
     const CF_UNICODETEXT: u32 = 13;
     const MAX_BACKUP_TOTAL_BYTES: usize = 24 * 1024 * 1024;
+    const PROC_CACHE_CAP: usize = 16;
+
+    struct ProcCache {
+        entries: Vec<(isize, u32, String)>,
+        next_evict: usize,
+    }
+
+    static PROC_NAME_CACHE: OnceLock<Mutex<ProcCache>> = OnceLock::new();
+    static SELF_PID: OnceLock<u32> = OnceLock::new();
+
+    #[inline]
+    fn self_pid() -> u32 {
+        *SELF_PID.get_or_init(|| unsafe { GetCurrentProcessId() })
+    }
+
+    type UiaJob = Box<dyn FnOnce(Option<(&IUIAutomation, &IUIAutomationTreeWalker)>) + Send>;
+    static UIA_WORKER_TX: OnceLock<mpsc::Sender<UiaJob>> = OnceLock::new();
+
+    /// Single persistent MTA COM thread holding a warm `IUIAutomation` + `ControlViewWalker`.
+    /// Eliminates per-selection OS thread spawn + cold COM proxy instantiation (~15-45ms/drag).
+    fn dispatch_uia_job(job: UiaJob) {
+        let tx = UIA_WORKER_TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<UiaJob>();
+            let _ = std::thread::Builder::new()
+                .name("pocketai-uia".into())
+                .spawn(move || unsafe {
+                    let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+                    let need_uninit = hr.is_ok();
+                    let uia_pair: Option<(IUIAutomation, IUIAutomationTreeWalker)> =
+                        CoCreateInstance::<_, IUIAutomation>(
+                            &CUIAutomation,
+                            None,
+                            CLSCTX_INPROC_SERVER,
+                        )
+                        .ok()
+                        .and_then(|u| u.ControlViewWalker().ok().map(|w| (u, w)));
+                    while let Ok(task) = rx.recv() {
+                        let arg = uia_pair.as_ref().map(|(u, w)| (u, w));
+                        task(arg);
+                    }
+                    drop(uia_pair);
+                    if need_uninit {
+                        CoUninitialize();
+                    }
+                });
+            tx
+        });
+        let _ = tx.send(job);
+    }
 
     fn same_window(source: isize) -> bool {
         if source == 0 {
@@ -228,7 +302,34 @@ mod win {
             return None;
         }
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
-        process_basename_for_pid(window_pid(hwnd))
+        let pid = window_pid(hwnd);
+        if pid == 0 {
+            return None;
+        }
+        let cache = PROC_NAME_CACHE.get_or_init(|| {
+            Mutex::new(ProcCache {
+                entries: Vec::with_capacity(PROC_CACHE_CAP),
+                next_evict: 0,
+            })
+        });
+        if let Ok(guard) = cache.lock()
+            && let Some((_, _, name)) = guard.entries.iter().find(|(h, p, _)| *h == hwnd_raw && *p == pid)
+        {
+            return Some(name.clone());
+        }
+        let resolved = process_basename_for_pid(pid)?;
+        if let Ok(mut guard) = cache.lock() {
+            if let Some(slot) = guard.entries.iter_mut().find(|(h, _, _)| *h == hwnd_raw) {
+                *slot = (hwnd_raw, pid, resolved.clone());
+            } else if guard.entries.len() < PROC_CACHE_CAP {
+                guard.entries.push((hwnd_raw, pid, resolved.clone()));
+            } else {
+                let idx = guard.next_evict % PROC_CACHE_CAP;
+                guard.entries[idx] = (hwnd_raw, pid, resolved.clone());
+                guard.next_evict = (idx + 1) % PROC_CACHE_CAP;
+            }
+        }
+        Some(resolved)
     }
 
     pub fn list_running_apps() -> Vec<RunningAppEntry> {
@@ -322,6 +423,7 @@ mod win {
     fn is_excluded_popup_window(
         hwnd: HWND,
         pid: u32,
+        pre_resolved_app: Option<&str>,
         excluded_apps: &[String],
         bypass_exclusions: bool,
     ) -> bool {
@@ -330,6 +432,9 @@ mod win {
         }
         if bypass_exclusions {
             return false;
+        }
+        if let Some(name) = pre_resolved_app {
+            return matches_excluded_app(name, excluded_apps);
         }
         process_basename_for_pid(pid)
             .is_some_and(|name| matches_excluded_app(&name, excluded_apps))
@@ -359,14 +464,11 @@ mod win {
     }
 
     fn extract_text_from_uia_chain(
-        uia: &IUIAutomation,
+        walker: &IUIAutomationTreeWalker,
         start: windows::Win32::UI::Accessibility::IUIAutomationElement,
         max_depth: usize,
         check_chrome_ancestors: bool,
     ) -> UiaPopupProbe {
-        let Ok(walker) = (unsafe { uia.ControlViewWalker() }) else {
-            return UiaPopupProbe::TryCopyFallback;
-        };
         let mut el = start;
         for depth in 0..max_depth {
             if unsafe { el.CurrentIsPassword() }
@@ -437,7 +539,9 @@ mod win {
         UiaPopupProbe::TryCopyFallback
     }
 
-    fn read_uia_for_mouse_popup(
+    fn read_uia_for_mouse_popup_with(
+        uia: &IUIAutomation,
+        walker: &IUIAutomationTreeWalker,
         source_hwnd: isize,
         down_x: i32,
         down_y: i32,
@@ -451,96 +555,75 @@ mod win {
             return UiaPopupProbe::Skip;
         }
         unsafe {
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let need_uninit = hr.is_ok();
-            let result = (|| -> UiaPopupProbe {
-                let Ok(uia) =
-                    CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
-                else {
-                    return UiaPopupProbe::TryCopyFallback;
-                };
-                if let Ok(down_el) = uia.ElementFromPoint(POINT {
-                    x: down_x,
-                    y: down_y,
-                }) && matches!(
-                    extract_text_from_uia_chain(&uia, down_el, 6, true),
-                    UiaPopupProbe::Skip
-                ) {
-                    return UiaPopupProbe::Skip;
-                }
-                if let Ok(pt_el) = uia.ElementFromPoint(POINT {
-                    x: cursor_x,
-                    y: cursor_y,
-                }) {
-                    match extract_text_from_uia_chain(&uia, pt_el, 6, true) {
-                        UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
-                        UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
-                        UiaPopupProbe::TryCopyFallback => {}
-                    }
-                }
-                if let Ok(focused) = uia.GetFocusedElement() {
-                    match extract_text_from_uia_chain(&uia, focused, 5, false) {
-                        UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
-                        UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
-                        UiaPopupProbe::TryCopyFallback => {}
-                    }
-                }
-                UiaPopupProbe::TryCopyFallback
-            })();
-            if need_uninit {
-                CoUninitialize();
+            if let Ok(down_el) = uia.ElementFromPoint(POINT {
+                x: down_x,
+                y: down_y,
+            }) && matches!(
+                extract_text_from_uia_chain(walker, down_el, 6, true),
+                UiaPopupProbe::Skip
+            ) {
+                return UiaPopupProbe::Skip;
             }
-            result
+            if let Ok(pt_el) = uia.ElementFromPoint(POINT {
+                x: cursor_x,
+                y: cursor_y,
+            }) {
+                match extract_text_from_uia_chain(walker, pt_el, 6, true) {
+                    UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
+                    UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
+                    UiaPopupProbe::TryCopyFallback => {}
+                }
+            }
+            if let Ok(focused) = uia.GetFocusedElement() {
+                match extract_text_from_uia_chain(walker, focused, 5, false) {
+                    UiaPopupProbe::Selected(s) => return UiaPopupProbe::Selected(s),
+                    UiaPopupProbe::Skip => return UiaPopupProbe::Skip,
+                    UiaPopupProbe::TryCopyFallback => {}
+                }
+            }
+            UiaPopupProbe::TryCopyFallback
         }
     }
 
-    fn read_uia_sync() -> Result<Option<SelectionOutcome>, ()> {
+    fn read_uia_with(
+        uia: &IUIAutomation,
+        walker: &IUIAutomationTreeWalker,
+    ) -> Result<Option<SelectionOutcome>, ()> {
         unsafe {
-            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let need_uninit = hr.is_ok();
-            let result = (|| -> Result<Option<SelectionOutcome>, ()> {
-                let uia: IUIAutomation =
-                    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(|_| ())?;
-                let mut el = match uia.GetFocusedElement() {
-                    Ok(e) => e,
-                    Err(_) => return Ok(None),
-                };
-                let walker = uia.ControlViewWalker().map_err(|_| ())?;
-                for _ in 0..5 {
-                    if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
-                        return Ok(Some(SelectionOutcome::err("密码输入框不支持取词。")));
-                    }
-                    if let Ok(pat) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-                        && let Ok(ranges) = pat.GetSelection()
-                    {
-                        let len = ranges.Length().unwrap_or(0);
-                        let mut combined = String::new();
-                        let mut total_chars = 0;
-                        for i in 0..len {
-                            if let Ok(r) = ranges.GetElement(i)
-                                && let Ok(bstr) = r.GetText((MAX_SELECTION_CHARS + 1) as i32)
-                            {
-                                let part = bstr.to_string();
-                                total_chars += part.chars().count();
-                                combined.push_str(&part);
-                                if total_chars > MAX_SELECTION_CHARS {
-                                    break;
-                                }
+            let mut el = match uia.GetFocusedElement() {
+                Ok(e) => e,
+                Err(_) => return Ok(None),
+            };
+            for _ in 0..5 {
+                if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(false) {
+                    return Ok(Some(SelectionOutcome::err("密码输入框不支持取词。")));
+                }
+                if let Ok(pat) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                    && let Ok(ranges) = pat.GetSelection()
+                {
+                    let len = ranges.Length().unwrap_or(0);
+                    let mut combined = String::new();
+                    let mut total_chars = 0;
+                    for i in 0..len {
+                        if let Ok(r) = ranges.GetElement(i)
+                            && let Ok(bstr) = r.GetText((MAX_SELECTION_CHARS + 1) as i32)
+                        {
+                            let part = bstr.to_string();
+                            total_chars += part.chars().count();
+                            combined.push_str(&part);
+                            if total_chars > MAX_SELECTION_CHARS {
+                                break;
                             }
                         }
-                        return Ok(Some(validate_text(combined, "UI Automation")));
                     }
-                    match walker.GetParentElement(&el) {
-                        Ok(parent) => el = parent,
-                        Err(_) => break,
-                    }
+                    return Ok(Some(validate_text(combined, "UI Automation")));
                 }
-                Ok(None)
-            })();
-            if need_uninit {
-                CoUninitialize();
+                match walker.GetParentElement(&el) {
+                    Ok(parent) => el = parent,
+                    Err(_) => break,
+                }
             }
-            result
+            Ok(None)
         }
     }
 
@@ -743,7 +826,7 @@ mod win {
                 is_terminal_window(source_hwnd),
             )
         };
-        let self_pid = unsafe { GetCurrentProcessId() };
+        let self_pid = self_pid();
         if source == 0 || source_pid == 0 || source_pid == self_pid {
             return SelectionOutcome::err("请在其他窗口选中文字后，按取词快捷键。");
         }
@@ -766,11 +849,14 @@ mod win {
         }
 
         let (tx, rx) = tokio::sync::oneshot::channel();
-        std::thread::spawn(move || {
+        dispatch_uia_job(Box::new(move |uia_pair| {
             let _auto_guard = BusyGuard(&AUTOMATION_BUSY);
-            let res = read_uia_sync();
+            let res = match uia_pair {
+                Some((uia, walker)) => read_uia_with(uia, walker),
+                None => Err(()),
+            };
             let _ = tx.send(res);
-        });
+        }));
 
         match tokio::time::timeout(Duration::from_millis(900), rx).await {
             Ok(Ok(Ok(Some(outcome)))) => {
@@ -830,8 +916,8 @@ mod win {
         }
 
         let mut copied_seq = 0u32;
-        for _ in 0..25 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        for _ in 0..125 {
+            tokio::time::sleep(Duration::from_millis(4)).await;
             let seq = unsafe { GetClipboardSequenceNumber() };
             if seq == before {
                 continue;
@@ -871,8 +957,10 @@ mod win {
     /// Fast, document-friendly selection capture triggered right after a mouse drag or double-click.
     /// Layer 1: UI Automation (ElementFromPoint + FocusedElement) — zero clipboard touch (Word/Notepad/web).
     /// Layer 2: Fast guarded Ctrl+C + full multi-format clipboard restore (WeChat/Chrome PDF/WPS/Adobe/Electron).
+    #[allow(clippy::too_many_arguments)]
     pub async fn capture_for_mouse_popup(
         source_hwnd: isize,
+        pre_resolved_app: Option<&str>,
         down_x: i32,
         down_y: i32,
         cursor_x: i32,
@@ -885,33 +973,50 @@ mod win {
         }
         let hwnd = HWND(source_hwnd as *mut std::ffi::c_void);
         let source_pid = window_pid(hwnd);
-        let self_pid = unsafe { GetCurrentProcessId() };
+        let my_pid = self_pid();
         if source_pid == 0
-            || source_pid == self_pid
+            || source_pid == my_pid
             || !same_window(source_hwnd)
             || is_terminal_window(hwnd)
-            || is_excluded_popup_window(hwnd, source_pid, excluded_apps, bypass_exclusions)
+            || is_excluded_popup_window(
+                hwnd,
+                source_pid,
+                pre_resolved_app,
+                excluded_apps,
+                bypass_exclusions,
+            )
         {
             return None;
         }
 
-        // Wait briefly for target document app to finalize selection & user to release Ctrl/Alt if held.
-        tokio::time::sleep(Duration::from_millis(55)).await;
+        // Wait one frame (18ms) for target app to finalize selection before probing warm UIA.
+        tokio::time::sleep(Duration::from_millis(18)).await;
         if !same_window(source_hwnd) {
             return None;
         }
 
+        let mut uia_fallback = false;
         if AUTOMATION_BUSY
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
         {
             let (tx, rx) = tokio::sync::oneshot::channel();
-            std::thread::spawn(move || {
+            dispatch_uia_job(Box::new(move |uia_pair| {
                 let _guard = BusyGuard(&AUTOMATION_BUSY);
-                let probe =
-                    read_uia_for_mouse_popup(source_hwnd, down_x, down_y, cursor_x, cursor_y);
+                let probe = match uia_pair {
+                    Some((uia, walker)) => read_uia_for_mouse_popup_with(
+                        uia,
+                        walker,
+                        source_hwnd,
+                        down_x,
+                        down_y,
+                        cursor_x,
+                        cursor_y,
+                    ),
+                    None => UiaPopupProbe::TryCopyFallback,
+                };
                 let _ = tx.send(probe);
-            });
+            }));
             match tokio::time::timeout(Duration::from_millis(280), rx).await {
                 Ok(Ok(UiaPopupProbe::Selected(text))) => {
                     if !same_window(source_hwnd) {
@@ -921,19 +1026,26 @@ mod win {
                     return is_meaningful_selection(&clean).then_some(clean);
                 }
                 Ok(Ok(UiaPopupProbe::Skip)) => return None,
-                _ => {}
+                _ => {
+                    uia_fallback = true;
+                }
             }
+        }
+
+        if uia_fallback {
+            // Give non-UIA apps (PDF/Electron/WeChat) an extra frame to finalize before Ctrl+C.
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
         if !same_window(source_hwnd) {
             return None;
         }
         // Wait briefly if Ctrl/Alt/Shift is still pressed (e.g. Alt+drag or Ctrl+drag mode).
-        for _ in 0..20 {
+        for _ in 0..40 {
             if !modifier_down() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
         if modifier_down() || !same_window(source_hwnd) {
             return None;
@@ -946,10 +1058,10 @@ mod win {
             return None;
         }
         let _clip_guard = BusyGuard(&CLIPBOARD_BUSY);
-        copy_selection_for_mouse_popup(source_hwnd, self_pid).await
+        copy_selection_for_mouse_popup(source_hwnd, my_pid).await
     }
 
-    async fn copy_selection_for_mouse_popup(source: isize, self_pid: u32) -> Option<String> {
+    async fn copy_selection_for_mouse_popup(source: isize, my_pid: u32) -> Option<String> {
         let before = unsafe { GetClipboardSequenceNumber() };
         let backup = snapshot_safe_clipboard().ok()?;
         if !same_window(source)
@@ -971,14 +1083,14 @@ mod win {
         }
 
         let mut copied_seq = 0u32;
-        for _ in 0..16 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(4)).await;
             let seq = unsafe { GetClipboardSequenceNumber() };
             if seq == before {
                 continue;
             }
             let owner_pid = unsafe { GetClipboardOwner() }.map(window_pid).unwrap_or(0);
-            if owner_pid != 0 && owner_pid == self_pid {
+            if owner_pid != 0 && owner_pid == my_pid {
                 return None;
             }
             copied_seq = seq;
@@ -1218,8 +1330,10 @@ pub fn process_basename(_hwnd_raw: isize) -> Option<String> {
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
 pub async fn capture_for_mouse_popup(
     _source_hwnd: isize,
+    _pre_resolved_app: Option<&str>,
     _down_x: i32,
     _down_y: i32,
     _cursor_x: i32,
@@ -1258,6 +1372,13 @@ mod tests {
         assert!(is_meaningful_selection("字"));
         assert!(is_meaningful_selection("AI"));
         assert!(is_meaningful_selection("Transformer attention mechanism"));
+        assert!(is_meaningful_selection(&"a".repeat(MAX_SELECTION_CHARS)));
+        assert!(!is_meaningful_selection(&"a".repeat(MAX_SELECTION_CHARS + 1)));
+        assert!(is_meaningful_selection(&"中".repeat(MAX_SELECTION_CHARS)));
+        assert!(!is_meaningful_selection(&"中".repeat(MAX_SELECTION_CHARS + 1)));
+        assert!(is_meaningful_selection(&format!("{}x", ".".repeat(19_999))));
+        assert!(!is_meaningful_selection(&".".repeat(20_000)));
+        assert!(!is_meaningful_selection(&"中".repeat(MAX_SELECTION_CHARS * 2)));
     }
 
     #[test]

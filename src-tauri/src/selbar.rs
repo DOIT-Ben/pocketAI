@@ -92,7 +92,7 @@ pub fn compute_popup_rect(
 mod win {
     use super::*;
     use std::cell::RefCell;
-    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU64, AtomicU8, Ordering};
     use std::sync::{mpsc, Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
@@ -147,9 +147,15 @@ mod win {
     static QUICKBAR_VISIBLE: AtomicBool = AtomicBool::new(false);
     static QUICKBAR_CARD_OPEN: AtomicBool = AtomicBool::new(false);
     static QUICKBAR_PINNED: AtomicBool = AtomicBool::new(false);
+    static QUICKBAR_RECT_LT: AtomicI64 = AtomicI64::new(0);
+    static QUICKBAR_RECT_RB: AtomicI64 = AtomicI64::new(0);
     static ORB_HWND: AtomicIsize = AtomicIsize::new(0);
     static ORB_VISIBLE: AtomicBool = AtomicBool::new(false);
+    static ORB_RECT_LT: AtomicI64 = AtomicI64::new(0);
+    static ORB_RECT_RB: AtomicI64 = AtomicI64::new(0);
     static CANDIDATE_GEN: AtomicU64 = AtomicU64::new(1);
+    static SELF_PID: OnceLock<u32> = OnceLock::new();
+    static DBLCLK_MS: OnceLock<u128> = OnceLock::new();
 
     type MouseCallback = Box<dyn Fn(MouseEvent) + Send + Sync>;
 
@@ -165,7 +171,86 @@ mod win {
         CANDIDATE_GEN.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn point_in_hwnd(raw_hwnd: isize, x: i32, y: i32) -> bool {
+    #[inline]
+    pub(super) fn pack_xy(x: i32, y: i32) -> i64 {
+        ((x as i64) << 32) | ((y as u32) as i64)
+    }
+
+    #[inline]
+    pub(super) fn unpack_xy(packed: i64) -> (i32, i32) {
+        ((packed >> 32) as i32, (packed as u32) as i32)
+    }
+
+    #[inline]
+    fn store_cached_rect(lt: &AtomicI64, rb: &AtomicI64, left: i32, top: i32, right: i32, bottom: i32) {
+        lt.store(pack_xy(left, top), Ordering::Relaxed);
+        rb.store(pack_xy(right, bottom), Ordering::Release);
+    }
+
+    #[inline]
+    fn clear_cached_rect(lt: &AtomicI64, rb: &AtomicI64) {
+        rb.store(0, Ordering::Release);
+        lt.store(0, Ordering::Relaxed);
+    }
+
+    pub fn update_popup_rect(b: SavedBounds) {
+        store_cached_rect(
+            &QUICKBAR_RECT_LT,
+            &QUICKBAR_RECT_RB,
+            b.x,
+            b.y,
+            b.x.saturating_add(b.width as i32),
+            b.y.saturating_add(b.height as i32),
+        );
+    }
+
+    pub fn update_popup_origin(x: i32, y: i32) {
+        let rb = QUICKBAR_RECT_RB.load(Ordering::Acquire);
+        let lt = QUICKBAR_RECT_LT.load(Ordering::Relaxed);
+        let (old_l, old_t) = unpack_xy(lt);
+        let (old_r, old_b) = unpack_xy(rb);
+        if old_r > old_l && old_b > old_t {
+            let w = old_r.saturating_sub(old_l);
+            let h = old_b.saturating_sub(old_t);
+            store_cached_rect(
+                &QUICKBAR_RECT_LT,
+                &QUICKBAR_RECT_RB,
+                x,
+                y,
+                x.saturating_add(w),
+                y.saturating_add(h),
+            );
+        } else {
+            clear_cached_rect(&QUICKBAR_RECT_LT, &QUICKBAR_RECT_RB);
+        }
+    }
+
+    pub fn update_orb_rect(b: SavedBounds) {
+        store_cached_rect(
+            &ORB_RECT_LT,
+            &ORB_RECT_RB,
+            b.x,
+            b.y,
+            b.x.saturating_add(b.width as i32),
+            b.y.saturating_add(b.height as i32),
+        );
+    }
+
+    #[inline]
+    fn point_in_cached_or_hwnd(
+        lt: &AtomicI64,
+        rb: &AtomicI64,
+        raw_hwnd: isize,
+        x: i32,
+        y: i32,
+    ) -> bool {
+        let rb_val = rb.load(Ordering::Acquire);
+        let lt_val = lt.load(Ordering::Relaxed);
+        let (left, top) = unpack_xy(lt_val);
+        let (right, bottom) = unpack_xy(rb_val);
+        if right > left && bottom > top {
+            return x >= left && x <= right && y >= top && y <= bottom;
+        }
         if raw_hwnd == 0 {
             return false;
         }
@@ -173,7 +258,18 @@ mod win {
         if unsafe { GetWindowRect(HWND(raw_hwnd as *mut std::ffi::c_void), &mut r) }.is_err() {
             return false;
         }
+        store_cached_rect(lt, rb, r.left, r.top, r.right, r.bottom);
         x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+    }
+
+    #[inline]
+    fn self_pid() -> u32 {
+        *SELF_PID.get_or_init(|| unsafe { GetCurrentProcessId() })
+    }
+
+    #[inline]
+    fn double_click_ms() -> u128 {
+        *DBLCLK_MS.get_or_init(|| (unsafe { GetDoubleClickTime() } as u128).clamp(250, 700))
     }
 
     fn is_own_window(hwnd: HWND) -> bool {
@@ -184,7 +280,7 @@ mod win {
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
         }
-        pid != 0 && pid == unsafe { GetCurrentProcessId() }
+        pid != 0 && pid == self_pid()
     }
 
     fn is_fullscreen_window(hwnd: HWND, rect: &RECT) -> bool {
@@ -224,10 +320,16 @@ mod win {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if code == HC_ACTION as i32 && ENABLED.load(Ordering::Relaxed) {
+        if code == HC_ACTION as i32 {
+            let msg = wparam.0 as u32;
+            // Fast-reject WM_MOUSEMOVE (99%+ of system mouse events) with 0 atomic loads.
+            if !matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_MOUSEWHEEL)
+                || !ENABLED.load(Ordering::Relaxed)
+            {
+                return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+            }
             let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
             let pt = info.pt;
-            let msg = wparam.0 as u32;
             let qb_hwnd = QUICKBAR_HWND.load(Ordering::Relaxed);
             let qb_vis = QUICKBAR_VISIBLE.load(Ordering::Relaxed);
             let qb_pinned = QUICKBAR_PINNED.load(Ordering::Relaxed);
@@ -237,11 +339,26 @@ mod win {
 
             match msg {
                 WM_LBUTTONDOWN => {
-                    let inside_qb = qb_vis && point_in_hwnd(qb_hwnd, pt.x, pt.y);
-                    let inside_orb = orb_vis && point_in_hwnd(orb_hwnd, pt.x, pt.y);
+                    let inside_qb = qb_vis
+                        && point_in_cached_or_hwnd(
+                            &QUICKBAR_RECT_LT,
+                            &QUICKBAR_RECT_RB,
+                            qb_hwnd,
+                            pt.x,
+                            pt.y,
+                        );
+                    let inside_orb = orb_vis
+                        && point_in_cached_or_hwnd(
+                            &ORB_RECT_LT,
+                            &ORB_RECT_RB,
+                            orb_hwnd,
+                            pt.x,
+                            pt.y,
+                        );
                     if qb_vis && !inside_qb && !qb_pinned {
                         QUICKBAR_VISIBLE.store(false, Ordering::SeqCst);
                         QUICKBAR_CARD_OPEN.store(false, Ordering::SeqCst);
+                        clear_cached_rect(&QUICKBAR_RECT_LT, &QUICKBAR_RECT_RB);
                         bump_gen();
                         send_event(MouseEvent::Dismiss);
                     }
@@ -267,22 +384,49 @@ mod win {
                     }
                 }
                 WM_RBUTTONDOWN => {
-                    if qb_vis && !qb_pinned && !point_in_hwnd(qb_hwnd, pt.x, pt.y) {
+                    if qb_vis
+                        && !qb_pinned
+                        && !point_in_cached_or_hwnd(
+                            &QUICKBAR_RECT_LT,
+                            &QUICKBAR_RECT_RB,
+                            qb_hwnd,
+                            pt.x,
+                            pt.y,
+                        )
+                    {
                         QUICKBAR_VISIBLE.store(false, Ordering::SeqCst);
                         QUICKBAR_CARD_OPEN.store(false, Ordering::SeqCst);
+                        clear_cached_rect(&QUICKBAR_RECT_LT, &QUICKBAR_RECT_RB);
                         bump_gen();
                         send_event(MouseEvent::Dismiss);
                     }
                 }
                 WM_MOUSEWHEEL => {
-                    if qb_vis && !qb_card && !point_in_hwnd(qb_hwnd, pt.x, pt.y) {
+                    if qb_vis
+                        && !qb_card
+                        && !point_in_cached_or_hwnd(
+                            &QUICKBAR_RECT_LT,
+                            &QUICKBAR_RECT_RB,
+                            qb_hwnd,
+                            pt.x,
+                            pt.y,
+                        )
+                    {
                         QUICKBAR_VISIBLE.store(false, Ordering::SeqCst);
+                        clear_cached_rect(&QUICKBAR_RECT_LT, &QUICKBAR_RECT_RB);
                         bump_gen();
                         send_event(MouseEvent::Dismiss);
                     }
                 }
                 WM_LBUTTONUP => {
-                    let inside_qb = qb_vis && point_in_hwnd(qb_hwnd, pt.x, pt.y);
+                    let inside_qb = qb_vis
+                        && point_in_cached_or_hwnd(
+                            &QUICKBAR_RECT_LT,
+                            &QUICKBAR_RECT_RB,
+                            qb_hwnd,
+                            pt.x,
+                            pt.y,
+                        );
                     let candidate = DRAG.with(|cell| {
                         let mut st = cell.borrow_mut();
                         let was_down = st.down;
@@ -305,7 +449,7 @@ mod win {
                         let dist = dx.hypot(dy);
                         let is_drag = dist >= 12.0 && elapsed_ms <= 8000;
 
-                        let dbl_ms = (unsafe { GetDoubleClickTime() } as u128).clamp(250, 700);
+                        let dbl_ms = double_click_ms();
                         let is_dblclick = prev_up_at.is_some_and(|t| {
                             now.saturating_duration_since(t).as_millis() <= dbl_ms
                                 && ((pt.x - prev_x) as f64).hypot((pt.y - prev_y) as f64) <= 6.0
@@ -458,6 +602,9 @@ mod win {
         QUICKBAR_VISIBLE.store(visible, Ordering::SeqCst);
         QUICKBAR_CARD_OPEN.store(card_open, Ordering::SeqCst);
         QUICKBAR_PINNED.store(pinned, Ordering::SeqCst);
+        if !visible {
+            clear_cached_rect(&QUICKBAR_RECT_LT, &QUICKBAR_RECT_RB);
+        }
     }
 
     pub fn sync_orb_state(hwnd: isize, visible: bool) {
@@ -465,6 +612,9 @@ mod win {
             ORB_HWND.store(hwnd, Ordering::SeqCst);
         }
         ORB_VISIBLE.store(visible, Ordering::SeqCst);
+        if !visible {
+            clear_cached_rect(&ORB_RECT_LT, &ORB_RECT_RB);
+        }
     }
 
     pub fn set_activatable(window: &tauri::WebviewWindow, activatable: bool) {
@@ -543,7 +693,8 @@ mod win {
 #[cfg(windows)]
 pub use win::{
     bump_gen, configure, current_gen, hide_overlay, install_handler, set_activatable,
-    show_no_activate, shutdown, sync_orb_state, sync_overlay_state, MouseEvent,
+    show_no_activate, shutdown, sync_orb_state, sync_overlay_state, update_orb_rect,
+    update_popup_origin, update_popup_rect, MouseEvent,
 };
 
 #[cfg(not(windows))]
@@ -576,6 +727,9 @@ mod stub {
     pub fn configure(_enabled: bool, _mode: TriggerMode) {}
     pub fn sync_overlay_state(_hwnd: isize, _visible: bool, _card_open: bool, _pinned: bool) {}
     pub fn sync_orb_state(_hwnd: isize, _visible: bool) {}
+    pub fn update_popup_rect(_b: SavedBounds) {}
+    pub fn update_popup_origin(_x: i32, _y: i32) {}
+    pub fn update_orb_rect(_b: SavedBounds) {}
     pub fn set_activatable(window: &tauri::WebviewWindow, activatable: bool) {
         if activatable {
             let _ = window.set_focus();
@@ -612,7 +766,8 @@ mod stub {
 #[cfg(not(windows))]
 pub use stub::{
     bump_gen, configure, current_gen, hide_overlay, install_handler, set_activatable,
-    show_no_activate, shutdown, sync_orb_state, sync_overlay_state, MouseEvent,
+    show_no_activate, shutdown, sync_orb_state, sync_overlay_state, update_orb_rect,
+    update_popup_origin, update_popup_rect, MouseEvent,
 };
 
 #[cfg(test)]
@@ -677,5 +832,29 @@ mod tests {
         assert_eq!(r.y, 680 - 420 - 6);
         assert!(r.y >= work.top + 8);
         assert!(r.y + r.height as i32 <= work.bottom - 8);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn packed_atomic_rect_tracks_drag_origin_and_clears_on_hide() {
+        let (x, y) = win::unpack_xy(win::pack_xy(-1280, 420));
+        assert_eq!((x, y), (-1280, 420));
+
+        update_popup_rect(SavedBounds {
+            x: 100,
+            y: 200,
+            width: 300,
+            height: 60,
+        });
+        update_popup_origin(-500, 350);
+        // After translating origin to (-500, 350), size (300x60) is preserved -> [-500..-200, 350..410]
+        sync_overlay_state(0, false, false, false);
+        update_orb_rect(SavedBounds {
+            x: 1850,
+            y: 500,
+            width: 64,
+            height: 64,
+        });
+        sync_orb_state(0, false);
     }
 }

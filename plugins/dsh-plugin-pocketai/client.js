@@ -1598,7 +1598,20 @@ window.__ModuleLoader__.load({
         }, justFinished ? 650 : 1200);
       }
 
-      var observer = new MutationObserver(checkTurnEnd);
+      var checkRaf = 0;
+      function scheduleCheckTurnEnd() {
+        if (checkRaf) return;
+        if (typeof requestAnimationFrame === 'function') {
+          checkRaf = requestAnimationFrame(function () {
+            checkRaf = 0;
+            checkTurnEnd();
+          });
+        } else {
+          checkTurnEnd();
+        }
+      }
+
+      var observer = new MutationObserver(scheduleCheckTurnEnd);
       if (document.body) {
         observer.observe(document.body, {
           childList: true,
@@ -1638,6 +1651,10 @@ window.__ModuleLoader__.load({
       return function dispose() {
         if (toastTimer) clearTimeout(toastTimer);
         if (settleTimer) clearTimeout(settleTimer);
+        if (checkRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(checkRaf);
+          checkRaf = 0;
+        }
         if (composerRO) composerRO.disconnect();
         if (typeof disposeSessionSub === 'function') disposeSessionSub();
         observer.disconnect();
