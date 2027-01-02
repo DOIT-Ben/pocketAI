@@ -550,7 +550,7 @@ impl SettingsWriter {
         }
     }
 
-    fn enqueue(self: &Arc<Self>, settings: &MutexGuard<'_, Settings>) {
+    pub(crate) fn enqueue(self: &Arc<Self>, settings: &MutexGuard<'_, Settings>) {
         // Dirty and scheduled are separate: a failed write can leave a dirty
         // snapshot with no worker, so the next enqueue must restart the worker.
         *lock(&self.pending) = Some((**settings).clone());
@@ -560,7 +560,7 @@ impl SettingsWriter {
         }
     }
 
-    fn flush(&self) {
+    pub(crate) fn flush(&self) {
         let _io = lock(&self.io);
         self.scheduled.store(false, Ordering::Release);
         let Some(snapshot) = lock(&self.pending).take() else { return };
